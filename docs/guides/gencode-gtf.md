@@ -7,14 +7,14 @@ mona search reference --provider gencode --species human --release 46 \
   --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
 ```
 
-The matching row identifies assembly `GRCh38.p14`. Check that it is appropriate for your reference sequence. If you need another annotation set, omit `--file` to inspect the GTFs in this release, then choose the published filename.
+The matching row identifies assembly `GRCh38.p14`. Check that it is appropriate for your reference sequence. If you need another annotation set, omit `--file` to inspect the GTFs in this release, then copy the desired `relative_path` into `add reference --file`.
 
 In the directory with your `mona.toml` (run `mona init` for a new project), add and install the annotation:
 
 ```sh
 mona add reference genes --provider gencode --species human --release 46 \
   --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
-mona install --locked --only genes
+mona install --only genes
 ls data/genes/
 ```
 

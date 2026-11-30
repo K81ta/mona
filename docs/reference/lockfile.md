@@ -9,7 +9,7 @@
 | `packages` | Resolved packages, each with its name, category, provider, declaration (`spec`) and selected files. |
 | `packages.files` | File records with the source `url`, archive `filename`, installed `path` relative to the root, extraction setting and available verification information (`checksum`, `size_bytes`, or both). Read records identify the run. |
 
-`mona add` and `mona lock` generate these records. After changing a manifest by hand, run `mona lock` to resolve it. [Lock updates](../commands.md#resolve-or-refresh-a-lock) · [Install modes](../commands.md#install-files)
+`mona add` and `mona lock` generate these records. After changing a manifest by hand, run `mona lock` to resolve it. [Lock updates](../commands.md#resolve-or-refresh-a-lock) · [Installation behavior](../commands.md#install-files)
 
 ## Metadata cache
 

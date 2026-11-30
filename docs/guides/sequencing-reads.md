@@ -23,7 +23,7 @@ In your analysis directory, run `mona init` if it is a new project. In the same 
 
 ```sh
 mona add reads study "$accession" --format ena_fastq
-mona install --locked --only study
+mona install --only study
 ls data/study/
 ```
 

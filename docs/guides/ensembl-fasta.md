@@ -7,14 +7,14 @@ mona search reference --provider ensembl --species homo_sapiens --release 116 \
   --format fasta --file '*.dna.chromosome.22.fa.gz'
 ```
 
-Check the assembly and filename in the result. To explore another release or species, change those filters. Omit `--file` to list candidate FASTAs if you do not know the filename.
+Check the assembly and use the `relative_path` column for `add --file`. To explore another release or species, change those filters. Omit `--file` to list candidate FASTAs if you do not know the filename.
 
 In your analysis directory, run `mona init` if you are starting a new project. Register the file under a local name, then install it:
 
 ```sh
 mona add reference chr22 --provider ensembl --species homo_sapiens --release 116 \
   --format fasta --file '*.dna.chromosome.22.fa.gz'
-mona install --locked --only chr22
+mona install --only chr22
 ls data/chr22/
 ```
 

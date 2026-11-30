@@ -8,7 +8,7 @@ title: Home
 
 mona is a command-line tool for reference genomes, gene annotations and sequencing reads. Record the files you use in an analysis so a collaborator can fetch the same inputs from public archives.
 
-For example, select the human mitochondrial FASTA from Ensembl release 116. mona records the exact file in `mona.lock`. A colleague who receives your project runs `mona install --locked` to get that FASTA in the same project-relative location.
+For example, select the human mitochondrial FASTA from Ensembl release 116. mona records the exact file in `mona.lock`. A colleague who receives your project runs `mona install` to get that FASTA in the same project-relative location.
 
 ## Start with what you have
 

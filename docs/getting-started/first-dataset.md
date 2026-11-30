@@ -33,4 +33,4 @@ Look for a FASTA header beginning with `>MT`. The file is ready for tools that r
 
 ## Share the result
 
-Send `mona.toml` and `mona.lock` to a colleague. With mona installed, they can put both files in a new directory and run `mona install --locked` there to fetch the same sequence. [Instructions for the recipient](../guides/shared-project.md) · [How mona reproduces a dataset](reproducibility.md)
+Send `mona.toml` and `mona.lock` to a colleague. With mona installed, they can put both files in a new directory and run `mona install` there to fetch the same sequence. [Instructions for the recipient](../guides/shared-project.md) · [How mona reproduces a dataset](reproducibility.md)

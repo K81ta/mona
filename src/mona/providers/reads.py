@@ -123,6 +123,8 @@ def _catalogue(client, accession):
                 raise DataError(f"Invalid experiment accession for {run}: {experiment}")
             if runs.setdefault(run, (row, sample)) != (row, sample):
                 raise DataError(f"Conflicting ENA records for {run}")
+    if not sources:
+        unresolved.append(accession)
     return runs, unresolved
 
 
@@ -368,24 +370,52 @@ def _formats(format):
     return [format]
 
 
+def _available(client, runs, format):
+    available = []
+    missing = []
+    for run, (row, sample) in sorted(runs.items()):
+        archive, files = _distribution(client, row, format)
+        if files:
+            available.append((run, row, sample, archive, files))
+        else:
+            missing.append(run)
+    return available, missing
+
+
+def _missing_errors(unresolved, format, missing):
+    errors = []
+    if unresolved:
+        errors.append(f"No public runs for: {', '.join(unresolved)}")
+    if missing:
+        errors.append(f"No public {format} files for: {', '.join(missing)}")
+    return errors
+
+
 def search_reads(client, accession, format=None):
     formats = _formats(format)
-    runs, _ = _catalogue(client, accession)
+    runs, unresolved = _catalogue(client, accession)
     rows = []
-    for run, (row, _) in sorted(runs.items()):
-        for distribution in formats:
-            archive, files = _distribution(client, row, distribution)
-            if files:
-                rows.append(
-                    {
-                        "run": run,
-                        "archive": archive,
-                        "format": distribution,
-                        "files": len(files),
-                        "size_bytes": sum(f["size_bytes"] for f in files),
-                    }
-                )
-    return rows
+    diagnostics = []
+    incomplete = bool(unresolved)
+    for distribution in formats:
+        available, missing = _available(client, runs, distribution)
+        for run, _, _, archive, files in available:
+            rows.append({
+                "run": run,
+                "archive": archive,
+                "format": distribution,
+                "files": len(files),
+                "size_bytes": sum(f["size_bytes"] for f in files),
+            })
+        diagnostics.append(
+            f"{distribution}: {len(runs)} known run(s), {len(available)} available, {len(missing)} missing"
+        )
+        diagnostics.extend(_missing_errors([], distribution, missing))
+        if format and missing:
+            incomplete = True
+    diagnostics.extend(_missing_errors(unresolved, format, []))
+    rows.sort(key=lambda row: row["run"])
+    return rows, diagnostics, incomplete
 
 
 def resolve_reads(client, name, spec):
@@ -394,16 +424,14 @@ def resolve_reads(client, name, spec):
     if format not in FORMATS:
         raise SpecError(f"Unsupported reads format: {format}")
     runs, unresolved = _catalogue(client, accession)
-    if not runs:
-        raise SpecError(f"No public runs for: {', '.join(unresolved or [accession])}")
-    missing = []
+    available, missing = _available(client, runs, format)
+    errors = _missing_errors(unresolved, format, missing)
+    if errors:
+        raise SpecError("\n".join(errors))
     paths = set()
     files = []
     extract = spec.get("extract", False)
-    for run, (row, sample) in sorted(runs.items()):
-        _, entries = _distribution(client, row, format)
-        if not entries:
-            missing.append(run)
+    for run, row, sample, _, entries in available:
         for entry in sorted(entries, key=lambda f: f["filename"]):
             filename = entry["filename"]
             installed = filename
@@ -421,13 +449,6 @@ def resolve_reads(client, name, spec):
             if row.get("experiment_accession"):
                 entry["experiment"] = row["experiment_accession"]
             files.append(entry)
-    errors = []
-    if unresolved:
-        errors.append(f"No public runs for: {', '.join(unresolved)}")
-    if missing:
-        errors.append(f"No public {format} files for: {', '.join(missing)}")
-    if errors:
-        raise SpecError("\n".join(errors))
     return {
         "name": name,
         "category": "reads",

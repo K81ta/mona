@@ -190,66 +190,18 @@ def _matches(final, record, source):
         return hashlib.file_digest(stream, "sha256").hexdigest() == record.get("sha256")
 
 
-def _layout_blockers(root, finals, stale):
-    """Identify only managed paths that a file/directory layout change displaces."""
-    files = set()
-    directories = set()
-    for final in finals:
-        for parent in final.parents:
-            if parent == root:
-                break
-            if parent.exists() and not parent.is_dir():
-                if parent not in stale:
-                    raise DataError(f"Unmanaged file blocks installation: {parent}")
-                files.add(parent)
-        if final.is_dir():
-            managed_dirs = {
-                p for old in stale if final in old.parents for p in old.parents
-            }
-            if final not in managed_dirs:
-                raise DataError(f"Unmanaged directory blocks installation: {final}")
-            # Even an empty local directory may contain user-managed state.
-            for entry in final.rglob("*"):
-                if entry.is_symlink():
-                    raise DataError(f"Symbolic link blocks installation: {entry}")
-                if entry.is_dir() and entry in managed_dirs:
-                    directories.add(entry)
-                elif entry.is_file() and entry in stale:
-                    files.add(entry)
-                else:
-                    raise DataError(f"Unmanaged path blocks installation: {entry}")
-            directories.add(final)
-    return files, directories
-
-
-def _publish(verified):
-    # Keep the staging links until the entire group has been published. On a
-    # late collision the next install can reuse them, even for extracted files.
-    linked = []
+def _publish(content, final, archive):
+    final.parent.mkdir(parents=True, exist_ok=True)
     try:
-        for content, final, archive, replace in verified:
-            final.parent.mkdir(parents=True, exist_ok=True)
-            if replace:
-                os.replace(content, final)
-            else:
-                try:
-                    os.link(content, final)
-                except FileExistsError as exc:
-                    raise DataError(f"Unmanaged path blocks installation: {final}") from exc
-                linked.append((content, final))
-    except (DataError, OSError, KeyboardInterrupt):
-        for content, final in linked:
-            if not final.is_symlink() and final.exists() and content.samefile(final):
-                final.unlink()
-        raise
-    for content, final, archive, replace in verified:
-        if not replace:
-            content.unlink()
-        archive.unlink(missing_ok=True)
+        os.link(content, final)
+    except FileExistsError as exc:
+        raise DataError(f"Existing path blocks installation: {final}") from exc
+    content.unlink()
+    if archive != content:
+        archive.unlink()
 
 
 def _install_locked(lock, root, work, selected, jobs):
-    claimed = {f["path"] for p in lock["packages"] for f in p["files"]}
     packages = []
     transfers = []
     recovered = {}
@@ -261,12 +213,23 @@ def _install_locked(lock, root, work, selected, jobs):
         receipt = _child(work, _key(name) + ".json")
         previous = _read_receipt(receipt, name)
         records = {}
+        claimed = {file["path"] for file in package["files"]}
+        for relative in sorted(previous.keys() - claimed):
+            path = root / relative
+            if os.path.lexists(path):
+                print(f"Retained file outside the lock: {path}", file=sys.stderr)
+                records[relative] = previous[relative]
         staged = []
         for file in package["files"]:
             relative = file["path"]
             if Path(relative).parts[:1] != (name,) or name == ".tmp":
                 raise DataError(f"Invalid installation path: {relative}")
             final = _child(root, relative)
+            for parent in final.parents:
+                if parent == root:
+                    break
+                if parent.exists() and not parent.is_dir():
+                    raise DataError(f"Existing path blocks installation: {parent}")
             regular = final.is_file()
             if regular:
                 info = final.stat()
@@ -275,26 +238,33 @@ def _install_locked(lock, root, work, selected, jobs):
                     raise DataError(f"Installation paths share a file: {destinations[identity]} and {final}")
                 destinations[identity] = final
             source = _key([package["provider"], file])
+            archive = _child(work, source + ".download")
+            control = _child(work, archive.name + ".aria2")
+            expanded = _child(work, source + ".expanded")
             if _matches(final, previous.get(relative, {}), source):
                 records[relative] = previous[relative]
+                # A process may have exited just after linking the verified file.
+                archive.unlink(missing_ok=True)
+                expanded.unlink(missing_ok=True)
                 continue
-            if relative not in previous and final.exists() and not final.is_dir():
+            if final.exists():
+                if previous.get(relative, {}).get("source") == source:
+                    raise DataError(f"Installed file has changed: {final}")
                 if not regular or file["extract"] or not file.get("checksum"):
-                    raise DataError(f"Unmanaged path blocks installation: {final}")
+                    raise DataError(f"Existing path blocks installation: {final}")
                 try:
                     digest = _verify(final, file, None)
                 except DataError as exc:
-                    raise DataError(f"Unmanaged file blocks installation: {final}. {exc}") from exc
+                    raise DataError(f"Existing file blocks installation: {final}. {exc}") from exc
                 records[relative] = {
                     "source": source,
                     "sha256": digest,
                     "size": final.stat().st_size,
                 }
                 continue
-            archive = _child(work, source + ".download")
-            control = _child(work, archive.name + ".aria2")
-            expanded = _child(work, source + ".expanded")
-            staged.append((file, source, final, archive, expanded, relative in previous and regular))
+            staged.append((file, source, archive, expanded))
+            # A leftover staging link can still refer to a user-visible inode.
+            expanded.unlink(missing_ok=True)
             if archive.is_file() and not control.exists():
                 # A previous invocation may have stopped after its transfer.
                 try:
@@ -304,14 +274,12 @@ def _install_locked(lock, root, work, selected, jobs):
                     archive.unlink()
                     expanded.unlink(missing_ok=True)
             transfers.append((file, archive))
-        stale = {_child(root, rel) for rel in previous.keys() - claimed}
-        _layout_blockers(root, (item[2] for item in staged), stale)
-        packages.append((receipt, previous, records, staged, stale))
+        packages.append((receipt, previous, records, staged))
     if transfers:
         _transfer(transfers, work, jobs)
-    for receipt, previous, records, staged, stale in packages:
+    for receipt, previous, records, staged in packages:
         verified = []
-        for file, source, final, archive, expanded, replace in staged:
+        for file, source, archive, expanded in staged:
             if not archive.is_file() or archive.with_suffix(".download.aria2").exists():
                 raise DataError(f"Incomplete transfer for {file['path']}")
             try:
@@ -327,20 +295,15 @@ def _install_locked(lock, root, work, selected, jobs):
                 "size": content.stat().st_size,
             }
             final = _child(root, file["path"])
-            if not replace and final.exists() and not final.is_dir():
-                raise DataError(f"Unmanaged path blocks installation: {final}")
-            verified.append((content, final, archive, replace))
-        files, directories = _layout_blockers(root, (item[1] for item in verified), stale)
-        for path in files:
-            path.unlink()
-        for path in sorted(directories, key=lambda p: len(p.parts), reverse=True):
-            path.rmdir()
-        _publish(verified)
-        for path in stale:
-            if path.is_file():
-                path.unlink()
+            if final.exists():
+                raise DataError(f"Existing path blocks installation: {final}")
+            verified.append((content, final, archive))
+        # Persist identities before publishing. A retry can verify either the
+        # staged archive or an already installed (possibly extracted) output.
         if previous != records:
             _write_receipt(receipt, records)
+        for content, final, archive in verified:
+            _publish(content, _child(root, final.relative_to(root)), archive)
 
 
 @contextmanager
@@ -375,13 +338,17 @@ def install(lock, root: Path, only=None, jobs=4):
     unknown = selected - names
     if unknown:
         raise SpecError("Unknown package(s): " + ", ".join(sorted(unknown)))
-    if not selected:
-        return
     try:
         root = Path(root).resolve()
         work = _child(root, ".tmp")
+        if not selected and not work.is_dir():
+            return
         work.mkdir(mode=0o700, parents=True, exist_ok=True)
         with exclusive_lock(_child(work, "install.lock")):
+            if only is None:
+                for path in sorted(root.iterdir()):
+                    if path.name not in names and (work / (_key(path.name) + ".json")).is_file():
+                        print(f"Retained package outside the lock: {path}", file=sys.stderr)
             _install_locked(lock, root, work, selected, jobs)
     except (OSError, json.JSONDecodeError) as exc:
         raise DataError(str(exc)) from exc

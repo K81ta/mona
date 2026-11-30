@@ -97,7 +97,7 @@ def test_gsm_excludes_siblings_and_series_accessions():
         assert params["accession"] == "SRX2"
         return [pair("SRR2", "SRX2")]
 
-    result = reads.search_reads(client_for(handler), "GSM2", "ena_fastq")
+    result, _, _ = reads.search_reads(client_for(handler), "GSM2", "ena_fastq")
     assert result == [
         {
             "run": "SRR2",
@@ -139,9 +139,9 @@ def test_direct_accessions(accession):
             )
         ]
 
-    assert (
-        reads.search_reads(client_for(handler), accession, "ena_fastq")[0]["files"] == 2
-    )
+    rows, _, incomplete = reads.search_reads(client_for(handler), accession, "ena_fastq")
+    assert rows[0]["files"] == 2
+    assert not incomplete
 
 
 def test_resolve_reports_every_missing_run():
@@ -225,7 +225,9 @@ def test_no_partial_or_paid_only_originals(http_status, other_missing):
             return originals("DRR1", other_missing)
         return [row("DRR1")]
 
-    assert reads.search_reads(client_for(handler), "DRR1", "submitted") == []
+    rows, messages, incomplete = reads.search_reads(client_for(handler), "DRR1", "submitted")
+    assert not rows and incomplete
+    assert "No public submitted files for: DRR1" in messages
 
 
 def sdl(links, size=123):
@@ -338,7 +340,7 @@ def test_shared_experiment_and_unresolved_geo_relationships():
 @pytest.mark.parametrize("size", [0, 12])
 def test_json_integer_ena_size(size):
     fields = {"fastq_ftp": "host/f", "fastq_md5": MD5, "fastq_bytes": size}
-    result = reads.search_reads(
+    result, _, _ = reads.search_reads(
         client_for(lambda req: [row(**fields)]), "SRR1", "ena_fastq"
     )
     assert result[0]["size_bytes"] == size
@@ -405,3 +407,22 @@ def test_upstream_server_failure_exits_one(monkeypatch, capsys, format):
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
     assert cli.main(["search", "reads", "SRR1", "--format", format]) == 1
     assert "503" in capsys.readouterr().err
+
+@pytest.mark.parametrize("filtered", [True, False])
+def test_search_reports_partial_study_without_hiding_rows(monkeypatch, capsys, filtered):
+    from mona import cli
+
+    def handler(request):
+        if request.url.path.endswith("filereport"):
+            return [pair(), row("ERR2")]
+        return 404
+
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
+    args = ["search", "reads", "SRP1"]
+    if filtered:
+        args.extend(["--format", "ena_fastq"])
+    assert cli.main(args) == (2 if filtered else 0)
+    captured = capsys.readouterr()
+    assert "SRR1\tena\tena_fastq\t2\t210" in captured.out
+    assert "ena_fastq: 2 known run(s), 1 available, 1 missing" in captured.err
+    assert "No public ena_fastq files for: ERR2" in captured.err
