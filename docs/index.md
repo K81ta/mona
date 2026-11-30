@@ -29,8 +29,8 @@ mona init
 mona add reference mt \
   --provider ensembl --release 116 \
   --species homo_sapiens \
-  --format fasta --extract \
-  --file '*.chromosome.MT.fa.gz'
+  --format fasta --extract --file \
+  '*.dna.chromosome.MT.fa.gz'
 mona install --locked
 ls data/mt/
 ```
