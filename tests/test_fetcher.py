@@ -90,14 +90,15 @@ def test_multi_member_and_skip_same_size_changes(tmp_path, aria, extract):
     fetcher.install(lock, tmp_path)
     assert len(calls) == 1
     final.write_bytes(b"x" * final.stat().st_size)
-    fetcher.install(lock, tmp_path)
-    assert len(calls) == 2
-    assert final.read_bytes() == (contents if extract else wire)
-    # Same basename and size, new source. The previous receipt no longer qualifies.
+    with pytest.raises(DataError, match="changed") as error:
+        fetcher.install(lock, tmp_path)
+    assert str(final) in str(error.value)
+    assert len(calls) == 1
+    assert final.read_bytes() == b"x" * final.stat().st_size
     file["url"] += "?revision=2"
-    files[file["url"]] = wire
-    fetcher.install(lock, tmp_path)
-    assert len(calls) == 3
+    with pytest.raises(DataError, match="blocks installation"):
+        fetcher.install(lock, tmp_path)
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -119,15 +120,16 @@ def test_bad_gzip_never_overwrites_final(tmp_path, aria, failure):
         wire.extend(b"invalid")
     file = distribution("test.fa.gz", wire, extract=True)
     installed = gzip.compress(b"installed release")
-    original = distribution("test.fa.gz", installed, extract=True)
+    original = distribution("prior.fa.gz", installed, extract=True)
     files, _ = aria
     files[original["url"]] = installed
     fetcher.install(locked(original), tmp_path)
-    final = tmp_path / file["path"]
+    final = tmp_path / original["path"]
     files[file["url"]] = wire
     with pytest.raises(DataError, match="gzip"):
         fetcher.install(locked(file), tmp_path)
     assert final.read_bytes() == b"installed release"
+    assert not (tmp_path / file["path"]).exists()
     assert not list((tmp_path / ".tmp").glob("*.download"))
     assert not list((tmp_path / ".tmp").glob("*.expanded"))
 
@@ -151,7 +153,7 @@ def test_bsd_blocks_and_published_digest(tmp_path, aria):
         fetcher.install(locked(file), tmp_path)
 
 
-def test_remove_only_stale_managed_files_after_success(tmp_path, aria):
+def test_retains_and_reports_stale_files_and_packages(tmp_path, aria, capsys):
     a = distribution("a", b"a")
     b = distribution("b", b"b")
     c = distribution("c", b"c")
@@ -161,6 +163,7 @@ def test_remove_only_stale_managed_files_after_success(tmp_path, aria):
     fetcher.install(locked(a, b), tmp_path)
     unrelated = tmp_path / "genome" / "notes"
     unrelated.write_text("local")
+    (tmp_path / b["path"]).write_bytes(b"edited")
     payloads[d["url"]] = b"!"
     with pytest.raises(DataError, match="Checksum mismatch"):
         fetcher.install(locked(a, c, d), tmp_path)
@@ -169,7 +172,11 @@ def test_remove_only_stale_managed_files_after_success(tmp_path, aria):
     payloads[d["url"]] = b"d"
     fetcher.install(locked(a, c, d), tmp_path)
     assert len(calls[-1][1]) == 1  # c was staged before d failed.
-    assert not (tmp_path / b["path"]).exists()
+    assert (tmp_path / b["path"]).read_bytes() == b"edited"
+    assert str(tmp_path / b["path"]) in capsys.readouterr().err
+    fetcher.install({"packages": []}, tmp_path)
+    assert str(tmp_path / "genome") in capsys.readouterr().err
+    assert (tmp_path / b["path"]).read_bytes() == b"edited"
     assert unrelated.read_text() == "local"
 
 
@@ -336,9 +343,10 @@ def test_adopt_existing_archive_then_detect_edit(tmp_path, aria):
     fetcher.install(locked(file), tmp_path)
     assert not calls
     final.write_bytes(b"X" * len(wire))
-    fetcher.install(locked(file), tmp_path)
-    assert len(calls) == 1
-    assert final.read_bytes() == wire
+    with pytest.raises(DataError, match="changed"):
+        fetcher.install(locked(file), tmp_path)
+    assert not calls
+    assert final.read_bytes() == b"X" * len(wire)
 
 
 def test_update_between_file_and_directory(tmp_path, aria):
@@ -348,17 +356,22 @@ def test_update_between_file_and_directory(tmp_path, aria):
     payloads, _ = aria
     payloads.update({flat["url"]: b"table", nested["url"]: b"data"})
     fetcher.install(locked(flat), tmp_path)
+    with pytest.raises(DataError, match="catalog"):
+        fetcher.install(locked(nested), tmp_path)
+    assert (tmp_path / flat["path"]).read_bytes() == b"table"
+    (tmp_path / flat["path"]).unlink()
     fetcher.install(locked(nested), tmp_path)
     assert (tmp_path / nested["path"]).read_bytes() == b"data"
     notes = tmp_path / "genome/catalog/local"
     notes.write_text("local data")
-    with pytest.raises(DataError, match="Unmanaged"):
+    with pytest.raises(DataError, match="Existing"):
         fetcher.install(locked(flat), tmp_path)
     assert notes.read_text() == "local data"
     assert (tmp_path / nested["path"]).read_bytes() == b"data"
     notes.unlink()
-    fetcher.install(locked(flat), tmp_path)
-    assert (tmp_path / flat["path"]).read_bytes() == b"table"
+    with pytest.raises(DataError, match="catalog"):
+        fetcher.install(locked(flat), tmp_path)
+    assert (tmp_path / nested["path"]).read_bytes() == b"data"
 
 
 def test_same_basename_across_packages(tmp_path, aria):
@@ -390,7 +403,7 @@ def test_unmanaged_destination_requires_published_checksum_match(tmp_path, aria,
     final.write_bytes(output)
     pending = distribution("pending", b"ok")
     _, calls = aria
-    with pytest.raises(DataError, match="Unmanaged") as error:
+    with pytest.raises(DataError, match="Existing") as error:
         fetcher.install(locked(pending, file), tmp_path)
     assert str(final) in str(error.value)
     assert not calls
@@ -415,12 +428,14 @@ def test_file_appearing_after_initial_check_survives(tmp_path, aria, monkeypatch
         return original(*args, **kwargs)
 
     monkeypatch.setattr(owner, operation, occupy)
-    with pytest.raises(DataError, match="Unmanaged") as error:
+    with pytest.raises(DataError, match="Existing") as error:
         fetcher.install(locked(file), tmp_path)
     assert str(final) in str(error.value)
     assert final.read_bytes() == b"local"
     assert len(calls) == 1
-    assert not list((tmp_path / ".tmp").glob("*.json"))
+    with pytest.raises(DataError):
+        fetcher.install(locked(file), tmp_path)
+    assert final.read_bytes() == b"local"
 
 
 def test_existing_aliases_cannot_claim_one_file_twice(tmp_path, aria):
@@ -439,7 +454,7 @@ def test_existing_aliases_cannot_claim_one_file_twice(tmp_path, aria):
     assert not list((tmp_path / ".tmp").glob("*.json"))
 
 
-def test_frozen_install_reports_unmanaged_collision(tmp_path, monkeypatch, capsys, aria):
+def test_install_reports_unmanaged_collision(tmp_path, monkeypatch, capsys, aria):
     from mona import cli
     from mona.models import dump_lock
 
@@ -448,12 +463,13 @@ def test_frozen_install_reports_unmanaged_collision(tmp_path, monkeypatch, capsy
     lock.update(lock_version=1, directory="data")
     lock["packages"][0]["spec"] = {"provider": "ensembl"}
     monkeypatch.chdir(tmp_path)
+    Path("mona.toml").write_text('version = 1\ndirectory = "data"\n[reference.genome]\nprovider = "ensembl"\n')
     Path("mona.lock").write_text(dump_lock(lock))
     final = tmp_path / "data" / file["path"]
     final.parent.mkdir(parents=True)
     final.write_bytes(b"mine!!")
 
-    assert cli.main(["install", "--frozen"]) == 1
+    assert cli.main(["install"]) == 1
     captured = capsys.readouterr()
     assert str(final) in captured.err
     assert captured.out == ""
@@ -481,13 +497,45 @@ def test_partial_publication_recovers_after_late_collision(tmp_path, aria, monke
 
     with monkeypatch.context() as context:
         context.setattr(os, "link", compete)
-        with pytest.raises(DataError, match="Unmanaged"):
+        with pytest.raises(DataError, match="Existing"):
             fetcher.install(lock, tmp_path)
     assert local.read_bytes() == b"mine"
-    assert not (tmp_path / first["path"]).exists()
-    assert not list((tmp_path / ".tmp").glob("*.json"))
+    assert (tmp_path / first["path"]).read_bytes() == payload
+    with pytest.raises(DataError, match="changed"):
+        fetcher.install(lock, tmp_path)
+    assert local.read_bytes() == b"mine"
     local.unlink()
     fetcher.install(lock, tmp_path)
     assert (tmp_path / first["path"]).read_bytes() == payload
     assert local.read_bytes() == b"locked"
     assert len(calls) == 1
+
+@pytest.mark.parametrize("boundary", ["receipt", "link", "after-link"])
+def test_retry_extracted_file_at_publication_boundaries(tmp_path, aria, monkeypatch, boundary):
+    payload = b"reference"
+    wire = gzip.compress(payload)
+    file = distribution("genes.gz", wire, extract=True, checksum=False)
+    lock = locked(file)
+    blobs, calls = aria
+    blobs[file["url"]] = wire
+    final = tmp_path / file["path"]
+    link = os.link
+
+    def fail(*args):
+        if boundary == "after-link":
+            link(*args)
+        raise OSError("simulated interruption")
+
+    with monkeypatch.context() as patch:
+        if boundary == "receipt":
+            patch.setattr(fetcher, "_write_receipt", fail)
+        else:
+            patch.setattr(os, "link", fail)
+        with pytest.raises(DataError, match="simulated interruption"):
+            fetcher.install(lock, tmp_path)
+    assert final.exists() == (boundary == "after-link")
+    fetcher.install(lock, tmp_path)
+    assert final.read_bytes() == payload
+    assert len(calls) == 1
+    assert not list((tmp_path / ".tmp").glob("*.download"))
+    assert not list((tmp_path / ".tmp").glob("*.expanded"))

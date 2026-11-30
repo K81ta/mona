@@ -77,3 +77,43 @@ def test_gzip_cached_and_missing_metadata_replayed():
             with pytest.raises(httpx.HTTPStatusError) as exc:
                 client.head("https://example.org/missing")
             assert exc.value.response.status_code == 404
+
+
+@pytest.mark.parametrize(("status", "ttl"), [(200, 86400), (404, 300), (410, 300)])
+def test_online_metadata_expires_and_offline_replays(status, ttl, monkeypatch):
+    from mona import http
+
+    now = 10**18
+    monkeypatch.setattr(http, "time_ns", lambda: now)
+    url = "https://example.org/release"
+    calls = []
+
+    def respond(request):
+        calls.append(request.method)
+        return httpx.Response(status if len(calls) == 1 else 200, text=str(len(calls)))
+
+    def check(client):
+        if status == 200:
+            assert client.get(url).text == "1"
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as exc:
+                client.get(url)
+            assert exc.value.response.status_code == status
+
+    with MetadataClient(transport=httpx.MockTransport(respond)) as client:
+        check(client)
+        now += ttl * 10**9 - 1
+        check(client)
+        now += 1
+        with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as offline:
+            check(offline)
+        assert client.get(url).text == "2"
+        assert calls == ["GET", "GET"]
+
+
+def test_forbidden_response_is_rechecked():
+    statuses = iter([403, 200])
+    with MetadataClient(transport=httpx.MockTransport(lambda r: httpx.Response(next(statuses)))) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client.get("https://example.org/data")
+        assert client.get("https://example.org/data").status_code == 200

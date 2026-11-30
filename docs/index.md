@@ -31,7 +31,7 @@ mona add reference mt \
   --species homo_sapiens \
   --format fasta --extract --file \
   '*.dna.chromosome.MT.fa.gz'
-mona install --locked
+mona install
 ls data/mt/
 ```
 

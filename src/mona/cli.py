@@ -1,12 +1,9 @@
 """Command-line interface for managing a Mona project."""
 
 import argparse
-import hashlib
-import json
 from contextlib import ExitStack, contextmanager
 from json import JSONDecodeError
 import os
-import re
 from pathlib import Path
 import sqlite3
 import sys
@@ -21,7 +18,7 @@ from .models import DataError, SpecError
 from .providers import reads
 
 
-REFERENCE_COLUMNS = ("provider", "release", "taxon", "species", "assembly", "annotation", "format", "filename", "url")
+REFERENCE_COLUMNS = ("provider", "release", "taxon", "species", "assembly", "annotation", "format", "filename", "relative_path", "url")
 READ_COLUMNS = ("run", "archive", "format", "files", "size_bytes")
 
 
@@ -65,12 +62,10 @@ def _parser():
     lock = commands.add_parser("lock", help="resolve declarations into mona.lock", allow_abbrev=False)
     lock.add_argument("--refresh", nargs="+", metavar="NAME", default=[])
     lock.add_argument("--offline", action="store_true")
-    install = commands.add_parser("install", help="install locked files", allow_abbrev=False)
-    mode = install.add_mutually_exclusive_group()
-    mode.add_argument("--locked", action="store_true")
-    mode.add_argument("--frozen", action="store_true")
-    install.add_argument("--only", metavar="NAME,...")
-    install.add_argument("--jobs", type=_positive, default=4)
+    description = "Install files from mona.lock after checking the entire manifest. Run mona lock after edits."
+    install = commands.add_parser("install", help=description, description=description, allow_abbrev=False)
+    install.add_argument("--only", metavar="NAME,...", help="download only these locked packages")
+    install.add_argument("--jobs", type=_positive, default=4, help="maximum simultaneous transfers (default: 4)")
     return parser
 
 
@@ -80,12 +75,14 @@ def _spec(args):
 
 
 def _search(args):
+    diagnostics = []
+    incomplete = False
     with MetadataClient(offline=args.offline, refresh=args.refresh) as client:
         if args.category == "reference":
             rows = providers.search_reference(client, _spec(args), args.query)
             columns = REFERENCE_COLUMNS
         else:
-            rows = reads.search_reads(client, args.accession, args.format)
+            rows, diagnostics, incomplete = reads.search_reads(client, args.accession, args.format)
             columns = READ_COLUMNS
     print("\t".join(columns))
     for row in rows:
@@ -95,6 +92,9 @@ def _search(args):
             cell = "" if value is None else str(value)
             cells.append(cell.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n"))
         print("\t".join(cells))
+    for message in diagnostics:
+        print(message, file=sys.stderr)
+    return 2 if incomplete else 0
 
 
 def _resolve(manifest, old, refresh=(), offline=False):
@@ -147,79 +147,24 @@ def _stage(path, content, stack):
     return staged
 
 
-def _digest(content):
-    return None if content is None else hashlib.sha256(content).hexdigest()
-
-
-def _recover_add(project):
-    marker = project / ".mona-add-transaction"
-    record = _snapshot(marker)
-    if record is None:
-        return
-    journal = json.loads(record)
-    if (not isinstance(journal, dict)
-            or not isinstance(journal.get("old_manifest"), str)
-            or not isinstance(journal.get("temporary"), list)
-            or not re.fullmatch("[0-9a-f]{64}", str(journal.get("new_manifest")))
-            or "old_lock" not in journal
-            or (journal["old_lock"] is not None and not re.fullmatch("[0-9a-f]{64}", str(journal["old_lock"])))):
-        raise DataError(f"invalid add transaction in {marker}")
-    temporary = journal["temporary"]
-    if not all(isinstance(name, str) and re.fullmatch(r"\.mona\.(?:lock|toml)\.[a-zA-Z0-9_-]+", name)
-               for name in temporary):
-        raise DataError(f"invalid temporary file in {marker}")
-    manifest = project / "mona.toml"
-    # The lock rename commits the pair. Roll the manifest back only when
-    # both files match the interrupted state, preserving later manual edits.
-    if (_digest(_snapshot(project / "mona.lock")) == journal["old_lock"]
-            and _digest(_snapshot(manifest)) == journal["new_manifest"]):
-        with ExitStack() as stack:
-            saved = _stage(manifest, journal["old_manifest"].encode("utf-8"), stack)
-            os.replace(saved, manifest)
-    for name in temporary:
-        (project / name).unlink(missing_ok=True)
-    marker.unlink()
-
-
 def _commit(before, new):
-    # Stage both replacements and rollback files before changing either target.
+    # Stage all writes first. For add, the manifest goes first so lock can recover.
     with ExitStack() as stack:
         pending = []
         for path, content in new.items():
             data = content.encode("utf-8")
             if data != before[path]:
-                saved = _stage(path, before[path], stack) if before[path] is not None else None
-                pending.append((path, _stage(path, data, stack), saved))
+                pending.append((path, _stage(path, data, stack)))
         if any(_snapshot(path) != previous for path, previous in before.items()):
             raise DataError("project changed while resolving; retry the command")
-        marker = None
-        if len(pending) == 2:
-            manifest, lock = (item[0] for item in pending)
-            marker = manifest.parent / ".mona-add-transaction"
-            journal = {
-                "old_manifest": before[manifest].decode("utf-8"),
-                "new_manifest": _digest(new[manifest].encode("utf-8")),
-                "old_lock": _digest(before[lock]),
-                "temporary": [tmp.name for _, staged, saved in pending for tmp in (staged, saved) if tmp],
-            }
-            staged_marker = _stage(marker, json.dumps(journal).encode("utf-8"), stack)
-            os.replace(staged_marker, marker)
-        try:
-            for path, staged, saved in pending:
+        for path, staged in pending:
+            try:
                 os.replace(staged, path)
-        except BaseException:
-            for path, staged, saved in reversed(pending):
-                if staged.exists():
-                    continue
-                if saved is None:
-                    path.unlink()
-                else:
-                    os.replace(saved, path)
-            if marker:
-                marker.unlink()
-            raise
-        if marker:
-            marker.unlink()
+            except OSError as exc:
+                if len(pending) == 2 and path.name == "mona.lock":
+                    raise DataError(f"mona.toml saved, lock update failed: {exc}. Run mona lock") from exc
+                raise
+
 
 def _document(before):
     try:
@@ -244,8 +189,6 @@ def _project(args):
     project = Path.cwd()
     manifest_file, lock_file = project / "mona.toml", project / "mona.lock"
     with _project_lock(project):
-        if args.command != "install" or not args.frozen:
-            _recover_add(project)
         if args.command == "init":
             if manifest_file.exists():
                 raise SpecError("mona.toml already exists")
@@ -254,15 +197,19 @@ def _project(args):
             _commit({manifest_file: None}, {manifest_file: tomlkit.dumps(doc)})
             return
 
-        if args.command == "install" and args.frozen:
-            if not lock_file.is_file():
-                raise SpecError("missing mona.lock")
-            lock = models.read_lock(lock_file)
-            only = _install_selection(args, lock)
-        else:
-            lock, only = _sync_project(args, manifest_file, lock_file)
         if args.command == "install":
+            if not manifest_file.is_file():
+                raise SpecError("missing mona.toml")
+            if not lock_file.is_file():
+                raise SpecError("missing mona.lock; run mona lock")
+            manifest = models.read_manifest(manifest_file)
+            lock = models.read_lock(lock_file)
+            if not planner.locked_matches(manifest, lock):
+                raise SpecError("mona.lock differs from mona.toml; run mona lock")
+            only = _install_selection(args, lock)
             fetcher.install(lock, project / lock["directory"], only=only, jobs=args.jobs)
+            return
+        _sync_project(args, manifest_file, lock_file)
 
 
 def _sync_project(args, manifest_file, lock_file):
@@ -281,25 +228,34 @@ def _sync_project(args, manifest_file, lock_file):
         doc[args.category][args.name] = _spec(args)
         manifest = models.normalize_manifest(doc.unwrap())
         updates[manifest_file] = tomlkit.dumps(doc)
-    if args.command == "install" and args.locked:
-        if old is None or not planner.locked_matches(manifest, old):
-            raise SpecError("mona.lock differs from mona.toml; run mona lock")
-        lock = old
-    else:
-        lock = _resolve(manifest, old, getattr(args, "refresh", ()), getattr(args, "offline", False))
-        updates[lock_file] = models.dump_lock(lock)
-    only = _install_selection(args, lock) if args.command == "install" else None
+    lock = _resolve(manifest, old, getattr(args, "refresh", ()), getattr(args, "offline", False))
+    updates[lock_file] = models.dump_lock(lock)
     _commit(before, updates)
-    return lock, only
+    if args.command == "add":
+        package = next(p for p in lock["packages"] if p["name"] == args.name)
+        files = package["files"]
+        counts = []
+        if args.category == "reads":
+            counts.append(f"{len({f['run'] for f in files})} run(s)")
+        counts.append(f"{len(files)} file(s)")
+        counts.append(f"{sum(f.get('size_bytes', 0) for f in files)} known bytes")
+        unknown = sum("size_bytes" not in f for f in files)
+        if unknown:
+            counts.append(f"{unknown} file(s) of unknown size")
+        print(f"{args.name}: " + ", ".join(counts))
+    else:
+        files = [f for p in lock["packages"] for f in p["files"]]
+    size_only = sum("checksum" not in f for f in files)
+    if size_only:
+        print(f"mona: {size_only} file(s) verified by size alone", file=sys.stderr)
 
 
 def main(argv=None):
     try:
         args = _parser().parse_args(argv)
         if args.command == "search":
-            _search(args)
-        else:
-            _project(args)
+            return _search(args)
+        _project(args)
         return 0
     except KeyboardInterrupt:
         return 130

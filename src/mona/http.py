@@ -64,19 +64,25 @@ class MetadataClient:
         if entries and (self.offline or not self.refresh):
             latest = max(entries, key=lambda entry: int(entry.request.headers["mona-stored-at"]))
             cached = latest.response
-            return httpx.Response(
-                cached.status_code,
-                headers=dict(cached.headers),
-                content=b"".join(cached.stream),
-                request=httpx.Request(method, latest.request.url),
-            ).raise_for_status()
+            ttl = 300 if cached.status_code in (404, 410) else 86400
+            age = time_ns() - int(latest.request.headers["mona-stored-at"])
+            if cached.status_code != 403 and (self.offline or age < ttl * 1_000_000_000):
+                return httpx.Response(
+                    cached.status_code,
+                    headers=dict(cached.headers),
+                    content=b"".join(cached.stream),
+                    request=httpx.Request(method, latest.request.url),
+                ).raise_for_status()
         if self.offline:
             raise DataError(f"offline metadata cache miss: {key}")
         response = self.http.send(request)
         # Keep credentials out of errors and persisted metadata.
         final_url = _without_api_key(response.url)
         response.request = httpx.Request(method, final_url)
-        if response.status_code not in (403, 404, 410):
+        if response.status_code == 403:
+            for entry in entries:
+                self.storage.remove_entry(entry.id)
+        if response.status_code not in (404, 410):
             response.raise_for_status()
         headers = dict(response.headers)
         if method == "GET" and headers.pop("content-encoding", None):

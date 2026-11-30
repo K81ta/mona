@@ -17,8 +17,13 @@ Edit the Markdown in `docs/` and the navigation in `zensical.toml`. From the sam
 
 ```sh
 python -m pip install zensical==0.1.4
+bash scripts/build-changelog.sh
 zensical build --clean --strict
 zensical serve
 ```
 
 Open the local address printed by the server. Check that the page is reachable from the relevant task or reference and that its examples match the CLI before opening a pull request. For suspected vulnerabilities, follow the [project security policy](https://github.com/K81ta/mona/blob/main/SECURITY.md).
+
+## Release history
+
+The Pages build generates the [Changelog](changelog.md) from published GitHub Releases, newest first. Previewing the history locally requires the GitHub CLI (authenticated) and jq. To correct a published entry, edit the release on GitHub. When a workflow publishes a release with its own `GITHUB_TOKEN`, dispatch `docs.yml` on `main` after publication to rebuild Pages.
