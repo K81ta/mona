@@ -1,0 +1,75 @@
+---
+layout: default
+title: Manifest reference
+---
+
+# Manifest reference
+
+[mona documentation](index.md)
+
+Declare the data packages for a project in `mona.toml`. This example selects the mitochondrial chromosome from Ensembl release 116 and installs the decompressed FASTA at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa`.
+
+```toml
+version = 1
+
+[reference.mt]
+provider = "ensembl"
+species = "homo_sapiens"
+release = "116"
+format = "fasta"
+file = "*.dna.chromosome.MT.fa.gz"
+extract = true
+```
+
+## Project settings
+
+| Field | TOML type | Meaning |
+| --- | --- | --- |
+| `version` | Integer, required | Set to `1`. |
+| `directory` | String, default `"data"` | Installation root. Relative paths start at the project directory. |
+| `[reference.<name>]` | Table, optional | Declare one reference package. |
+| `[reads.<name>]` | Table, optional | Declare one sequencing reads package. |
+
+Choose a unique name across both table types. mona uses the name as a directory under `directory`. Use a single path component such as `mt` or `reads`. The names `.`, `..`, and `.tmp`, path separators, and drive prefixes are invalid. Quote a name containing a literal dot, for example `[reference."mt.v1"]`.
+
+## Reference packages
+
+Combine the filters below to select files from one published distribution. Every supplied filter must match. All fields are optional, but if you omit both `file` and `files`, the filters must select exactly one file.
+
+| Field | TOML type | Selection |
+| --- | --- | --- |
+| `provider` | String | One of `"ncbi_refseq"`, `"ncbi_genbank"`, `"ensembl"`, or `"gencode"`. |
+| `release` | String | Provider release identifier. Quote numeric releases, for example `"116"`. |
+| `taxon` | Positive integer | NCBI taxonomy ID, for example `9606` for humans. |
+| `species` | String | Species name recognized by the provider. |
+| `assembly` | String | Assembly name or accession recognized by the provider. |
+| `annotation` | String | Provider annotation identifier or release label. |
+| `format` | String | Published file format, for example `"fasta"`, `"gtf"`, or `"gff3"`. Available formats depend on the distribution. |
+| `file` | String | One glob pattern that must match exactly one file. |
+| `files` | Nonempty array of strings | Each pattern must match at least one file. mona selects their union and counts overlapping matches once. |
+| `extract` | Boolean, default `false` | Set to `true` to decompress every selected file. Each filename must end in `.gz` or `.bgz`. |
+
+Use either `file` or `files`. Patterns match the full, case-sensitive path relative to the distribution directory. Use `/` between components. The wildcard `*` matches any number of characters, including `/`, and `?` matches one character. For example, `files = ["*.dna.chromosome.*.fa.gz"]` selects matching chromosome FASTAs.
+
+| Provider | Release and assembly filters |
+| --- | --- |
+| NCBI RefSeq | Use a `GCF_` assembly accession. The `release` field selects the assembly release date. To select an archived annotation, set `annotation` to its release ID, such as `<assembly>-RS_YYYY_MM`. |
+| NCBI GenBank | Use a `GCA_` assembly accession. As with RefSeq, `release` selects the assembly release date. |
+| Ensembl | Use a numbered release such as `"116"` or a calendar release in `"YYYY-MM"` form. Omitting `release` selects the current integrated release. |
+| GENCODE | Select human or mouse using `species` or `taxon`. Human releases use labels such as `"46"` and mouse releases use labels such as `"M36"`. Omitting `release` selects the latest listed release for the species. |
+
+## Sequencing reads packages
+
+| Field | TOML type | Meaning |
+| --- | --- | --- |
+| `accession` | String, required | An uppercase accession prefix followed by digits. [Supported accession prefixes](commands.md#search-public-data) |
+| `format` | String, required | `"ena_fastq"` for archive-distributed FASTQ files, `"submitted"` for original submitted files, or `"sra"` for SRA Normalized files. |
+| `extract` | Boolean, default `false` | Set to `true` to decompress gzip files. Every selected file must have a `.gz` or `.bgz` suffix. |
+
+mona resolves the accession to its public sequencing runs and records the files for every run in `mona.lock`. If any run lacks the requested format, resolution stops and reports the affected runs.
+
+## Lock and install paths
+
+Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and checksums or byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
+
+Run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. With `extract = true`, mona removes the compression suffix from the installed filename. The lock retains the original filename for download and verification.
