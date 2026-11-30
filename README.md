@@ -1,8 +1,6 @@
 # mona
 
-Declare. Lock. Reproduce.
-
-A package manager for reproducible biological datasets. Declare reference genomes, annotations, and sequencing reads in `mona.toml` and commit the generated `mona.lock` alongside your analysis.
+mona is a data package manager that reads `mona.toml` and records the selected reference genomes, gene annotations, and sequencing reads in `mona.lock`.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
