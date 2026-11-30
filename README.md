@@ -1,6 +1,6 @@
 # mona
 
-mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. It is in active development. Select datasets in `mona.toml` and record the selected files in `mona.lock`.
+mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. Select datasets in `mona.toml` and record the selected files in `mona.lock`.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
