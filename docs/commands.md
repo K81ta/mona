@@ -4,7 +4,7 @@ title: Command reference
 
 # Command reference
 
-For the documentation overview, see the [guide index](index.md). Run project commands in the directory containing `mona.toml`. Search works without a project. Use `--help` after any command or subcommand to display its options.
+Run project commands in the directory containing `mona.toml`. Search works without a project. Use `--help` after any command or subcommand to display its options.
 
 ## Initialize a project
 
@@ -104,3 +104,5 @@ Set `NCBI_API_KEY` to use an API key for HTTPS requests to NCBI Datasets and Ent
 | 130 | Interrupted by the user |
 
 Errors are written to standard error.
+
+For worked examples, see the [task guides](guides/index.md).
