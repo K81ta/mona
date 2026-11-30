@@ -27,3 +27,5 @@ Open the local address printed by the server. Check that the page is reachable f
 ## Release history
 
 The Pages build generates the [Changelog](changelog.md) from published GitHub Releases, newest first. Previewing the history locally requires the GitHub CLI (authenticated) and jq. To correct a published entry, edit the release on GitHub. When a workflow publishes a release with its own `GITHUB_TOKEN`, dispatch `docs.yml` on `main` after publication to rebuild Pages.
+
+To release a version, update `project.version` in `pyproject.toml` and the package version in `conda/recipe.yaml` together. After merging, tag the release commit with `v` followed by that version and push the tag. The tag workflow tests the installed wheel on Linux and macOS, checks both version numbers, publishes GitHub-generated release notes, and refreshes the Changelog.

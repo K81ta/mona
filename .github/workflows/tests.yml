@@ -50,3 +50,29 @@ jobs:
           python -m pip check
           mona --help
           python -I -m pytest -o pythonpath= tests
+      - name: Check tagged distribution versions
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          test "$(python -c 'from importlib.metadata import version; print(version("mona-biodata"))')" = "$version"
+          test "$(awk '/^  version:/ {print $2}' conda/recipe.yaml)" = "$version"
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: pytest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish release notes from merged pull requests
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "mona $GITHUB_REF_NAME"
+          fi
+      - name: Refresh the published changelog
+        run: gh workflow run docs.yml --ref main
