@@ -1,18 +1,43 @@
 ---
-layout: default
 title: mona documentation
 ---
 
 # mona documentation
 
-For a first download, follow the Pixi Quickstart in the project README. It installs mona and downloads the human mitochondrial chromosome from Ensembl. [Start the Quickstart](https://github.com/K81ta/mona#quickstart)
+mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. Declare the data you need in `mona.toml` and share `mona.lock` so collaborators can install the same files.
 
-- [Command reference](commands.md) — search archives, declare datasets, resolve versions, and install files.
-- [Manifest and lockfile reference](manifest.md) — choose providers and accession types, select files with glob patterns, and read the locked file records.
+## Quickstart
 
-## Data sources
+### Install mona with Pixi
 
-For reference assemblies and gene annotations, mona supports NCBI RefSeq, NCBI GenBank, Ensembl, and GENCODE. For sequencing reads, start with a run, experiment, study, BioProject, BioSample, or GEO accession. The command reference describes the available read formats.
+Install Git first. If you need Pixi on Linux or macOS, run the installer below and reopen your terminal. [Pixi installation instructions](https://pixi.sh/latest/installation/)
+
+```sh
+curl -fsSL https://pixi.sh/install.sh | sh
+```
+
+Create a workspace and install mona and its downloader.
+
+```sh
+pixi init mona-example
+cd mona-example
+pixi add 'python>=3.11' 'aria2>=1.35.0'
+pixi add --pypi 'mona-biodata @ git+https://github.com/K81ta/mona.git@main'
+```
+
+### Download your first reference
+
+In the same workspace, download the human mitochondrial chromosome from Ensembl release 116.
+
+```sh
+pixi run mona init
+pixi run mona add reference mt \
+  --provider ensembl --species homo_sapiens --release 116 \
+  --format fasta --file '*.dna.chromosome.MT.fa.gz' --extract
+pixi run mona install
+```
+
+The extracted FASTA is at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa`.
 
 ## Install with pip or uv
 
@@ -37,3 +62,10 @@ uv tool install --python 3.15 'git+https://github.com/K81ta/mona.git@main'
 The examples install from the `main` branch. To install a tagged release, use its tag in the Git URL, for example `@v0.1.0`.
 
 If you are modifying mona, activate a virtual environment and run `python -m pip install -e .` from the repository root.
+
+## Data sources
+
+For reference assemblies and gene annotations, mona supports NCBI RefSeq, NCBI GenBank, Ensembl, and GENCODE. For sequencing reads, start with a run, experiment, study, BioProject, BioSample, or GEO accession. The command reference describes the available read formats.
+
+- [Command reference](commands.md) — search archives, declare datasets, resolve versions, and install files.
+- [Manifest and lockfile reference](manifest.md) — choose providers and accession types, select files with glob patterns, and read the locked file records.
