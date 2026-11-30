@@ -1,5 +1,7 @@
 [project]
 site_name = "mona"
+repo_url = "https://github.com/K81ta/mona"
+repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
 copyright = '<a href="/mona/THIRD-PARTY-NOTICES.txt">Third-party notices</a>'
 use_directory_urls = false
