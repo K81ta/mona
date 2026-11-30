@@ -28,7 +28,6 @@ nav = [
   { "Project" = [
     { "Changelog" = "project/changelog.md" },
     { "Contributing" = "project/contributing.md" },
-    { "GitHub repository" = "https://github.com/K81ta/mona" },
   ] },
 ]
 
