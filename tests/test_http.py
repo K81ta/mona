@@ -54,6 +54,9 @@ def test_ncbi_key_scoped_to_https_api_and_removed_on_redirect(tmp_path, monkeypa
         client.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
         client.head("https://ftp.ncbi.nlm.nih.gov/genomes")
         client.get("http://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        response = client.get("https://api.ncbi.nlm.nih.gov/datasets/v2/genome")
+        assert str(response.url) == "https://other.org/data"
     assert calls == [
         ("api.ncbi.nlm.nih.gov", key, None), ("other.org", None, None),
         ("eutils.ncbi.nlm.nih.gov", None, key), ("ftp.ncbi.nlm.nih.gov", None, None),

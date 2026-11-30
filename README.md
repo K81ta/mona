@@ -4,77 +4,74 @@
 
 ## Installation
 
-Use Python 3.11 or later and Git. Downloads require the `aria2c` executable from the aria2 package. On a cluster without sudo access, use `conda install -c conda-forge aria2` in your active environment or `pixi global install aria2`. On macOS you can use `brew install aria2`, and on Debian or Ubuntu you can use `sudo apt install aria2`. Check your installation with `aria2c --version`.
+Install Git and the latest stable Python 3 release. The examples use Python 3.15, and mona supports Python 3.11 or later. [Python downloads](https://www.python.org/downloads/)
 
-The following commands install mona directly from GitHub in a virtual environment.
+Downloads require `aria2c` from aria2 1.35.0 or later. On a cluster without sudo access, use `conda install -c conda-forge 'aria2>=1.35.0'` in your active environment or `pixi global install 'aria2>=1.35.0'`. On macOS you can use `brew install aria2`, and on Debian or Ubuntu you can use `sudo apt install aria2`. Check your installation with `aria2c --version`.
+
+To install the latest development code and dependency updates from `main`, use a virtual environment.
 
 ```sh
-python3 -m venv ~/.venvs/mona
+python3.15 -m venv ~/.venvs/mona
 . ~/.venvs/mona/bin/activate
-python -m pip install 'git+https://github.com/K81ta/mona.git@v0.1.0'
+python -m pip install --upgrade pip
+python -m pip install 'git+https://github.com/K81ta/mona.git@main'
 ```
 
-Alternatively, use `uv tool install 'git+https://github.com/K81ta/mona.git@v0.1.0'` to install the command in its own environment. Omit `@v0.1.0` to install the default branch.
+Alternatively, use `uv tool install --python 3.15 'git+https://github.com/K81ta/mona.git@main'` to install the command in its own environment. For the published release, replace `@main` with `@v0.1.0` in either command.
 
 For an editable installation from source, start in the directory where you keep your checkouts.
 
 ```sh
 git clone https://github.com/K81ta/mona.git
 cd mona
-python3 -m venv .venv
+python3.15 -m venv .venv
 . .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -e .
 ```
 
-## Install a cattle assembly report
+## Quickstart
 
-From a directory where you keep analysis projects, run the following commands to download one small text report for the *Bos taurus* ARS-UCD2.0 assembly.
+Try a complete installation with the human mitochondrial chromosome from Ensembl release 116. The compressed FASTA is only 5,400 bytes, so you can download it and inspect the result in a new project.
 
 ```sh
 mkdir mona-example
 cd mona-example
 mona init
 
-report=GCF_002263795.3_ARS-UCD2.0_assembly_report.txt
-mona search reference --provider ncbi_refseq --assembly GCF_002263795.3 --file "$report"
-mona add reference cow_report --provider ncbi_refseq --assembly GCF_002263795.3 --file "$report"
+mt=Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz
+mona search reference --provider ensembl --release 116 --species homo_sapiens --format fasta --file "$mt"
+mona add reference human_mt --provider ensembl --release 116 --species homo_sapiens --format fasta --file "$mt" --extract
 mona install --locked
-head -n 6 "data/cow_report/$report"
+head -n 1 data/human_mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa
 ```
 
-Search prints a tab-separated table of matching files and their URLs. `add` writes the declaration below to `mona.toml` and records the selected file in `mona.lock`. The name `cow_report` determines the subdirectory under `data/`.
+The FASTA header starts with `>MT`. Search prints matching files and their URLs as a tab-separated table. `add` records the declaration below in `mona.toml` and locks the selected file in `mona.lock`. The package name sets the output directory, and `--extract` removes the `.gz` or `.bgz` suffix when mona installs the verified file.
 
 ```toml
 version = 1
 directory = "data"
 
-[reference.cow_report]
-provider = "ncbi_refseq"
-assembly = "GCF_002263795.3"
-file = "GCF_002263795.3_ARS-UCD2.0_assembly_report.txt"
+[reference.human_mt]
+provider = "ensembl"
+release = "116"
+species = "homo_sapiens"
+format = "fasta"
+file = "Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+extract = true
 ```
 
 You can also edit the manifest directly and run `mona lock`. A reference declaration selects one distribution from NCBI RefSeq, NCBI GenBank, Ensembl, or GENCODE. Use `--file` when a pattern matches exactly one file. With `--files`, each pattern must match at least one file, and mona selects the union of the matches. Omitting both options works when the other filters identify exactly one file. Patterns match case-sensitive paths relative to the distribution directory. Quote them to prevent shell expansion.
 
-For example, append these two declarations to the manifest above and run `mona lock` to resolve a mitochondrial sequence from Ensembl and a human gene annotation from GENCODE.
+To include a human gene annotation from GENCODE, append this declaration to the manifest and run `mona lock`.
 
 ```toml
-[reference.human_mt]
-provider = "ensembl"
-species = "homo_sapiens"
-release = "116"
-format = "fasta"
-file = "Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
-extract = true
-
 [reference.human_gtf]
 provider = "gencode"
 species = "human"
 release = "47"
 file = "gencode.v47.basic.annotation.gtf.gz"
 ```
-
-`extract = true` (CLI flag `--extract`) removes the `.gz` or `.bgz` suffix when installing the verified file. For example, `mona install --locked --only human_mt` writes `data/human_mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa`.
 
 ## Discover and lock sequencing reads
 
