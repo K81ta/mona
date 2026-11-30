@@ -8,3 +8,4 @@ build/
 dist/
 /site/
 /.cache/
+/docs/project/changelog.md
