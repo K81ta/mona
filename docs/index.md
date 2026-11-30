@@ -1,37 +1,38 @@
 ---
 title: Home
+hide:
+  - navigation
+  - toc
 ---
 
-<span id="mona-documentation"></span>
+# Pin genomic datasets to your analysis
 
-# Use the same genomic data across your team
+mona downloads reference genomes, gene annotations and sequencing reads from public archives. Commit `mona.toml` and `mona.lock` to reproduce the same files at the same project-relative paths.
 
-mona is a command-line tool for reference genomes, gene annotations and sequencing reads. Record the files you use in an analysis so a collaborator can fetch the same inputs from public archives.
+## Install mona
 
-For example, select the human mitochondrial FASTA from Ensembl release 116. mona records the exact file in `mona.lock`. A colleague who receives your project runs `mona install --locked` to get that FASTA in the same project-relative location.
+Run in a new directory with Python 3.11+, Git and aria2 1.35+ installed. [Installation with Pixi, uv or pip](getting-started/install.md)
 
-## Start with what you have
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install \
+  git+https://github.com/K81ta/mona
+```
 
-<div class="grid cards" markdown>
+## Download an Ensembl FASTA
 
--   <span id="quickstart"></span><span id="download-your-first-reference"></span>**Try mona with a small FASTA**
+Pin the human mitochondrial reference to Ensembl release 116 and install it from the lockfile.
 
-    Follow the mitochondrial example, then check the sequence on disk. [Download your first dataset](getting-started/first-dataset.md)
+```sh
+mona init
+mona add reference mt \
+  --provider ensembl --release 116 \
+  --species homo_sapiens \
+  --format fasta --extract --file \
+  '*.dna.chromosome.MT.fa.gz'
+mona install --locked
+ls data/mt/
+```
 
--   **I know the species and release**
-
-    Choose the reference files your analysis expects. [Get an Ensembl FASTA](guides/ensembl-fasta.md) · [Get a GENCODE annotation](guides/gencode-gtf.md)
-
--   **I have a GEO or SRA accession**
-
-    See which runs have FASTQ files and how large the download is. [Find reads for an accession](guides/sequencing-reads.md)
-
--   **I received a mona project**
-
-    Install the files your colleague recorded. [Reproduce a shared project](guides/shared-project.md)
-
-</div>
-
-<span id="install-mona-with-pixi"></span><span id="install-with-pip-or-uv"></span>**Need the CLI?** [Install mona with Pixi, uv or pip](getting-started/install.md).
-
-<span id="data-sources"></span>[Check supported archives and file formats](reference/supported-data.md) · [See how the manifest, lockfile and data directory fit together](getting-started/reproducibility.md)
+The extracted FASTA is in `data/mt/`.
