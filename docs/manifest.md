@@ -4,8 +4,6 @@ title: Manifest reference
 
 # Manifest reference
 
-[mona documentation](index.md)
-
 Declare the data packages for a project in `mona.toml`. This example selects the mitochondrial chromosome from Ensembl release 116 and installs the decompressed FASTA at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa`.
 
 ```toml
@@ -72,3 +70,5 @@ mona resolves the accession to its public sequencing runs and records the files 
 Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and checksums or byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
 
 Run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. With `extract = true`, mona removes the compression suffix from the installed filename. The lock retains the original filename for download and verification.
+
+[Lockfile fields and metadata cache](reference/lockfile.md) · [Reproduce a shared project](guides/shared-project.md)

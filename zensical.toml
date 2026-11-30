@@ -4,7 +4,32 @@ site_url = "https://k81ta.github.io/mona/"
 copyright = '<a href="/mona/THIRD-PARTY-NOTICES.txt">Third-party notices</a>'
 use_directory_urls = false
 nav = [
-  { "mona documentation" = "index.md" },
-  { "Command reference" = "commands.md" },
-  { "Manifest reference" = "manifest.md" },
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    { "Install mona" = "getting-started/install.md" },
+    { "Your first dataset" = "getting-started/first-dataset.md" },
+    { "How mona reproduces a dataset" = "getting-started/reproducibility.md" },
+  ] },
+  { "Guides" = [
+    { "Find a guide" = "guides/index.md" },
+    { "Ensembl reference FASTA" = "guides/ensembl-fasta.md" },
+    { "GENCODE gene annotation" = "guides/gencode-gtf.md" },
+    { "Reads from a GEO or SRA accession" = "guides/sequencing-reads.md" },
+    { "Reproduce a shared project" = "guides/shared-project.md" },
+  ] },
+  { "Reference" = [
+    { "Command reference" = "commands.md" },
+    { "Manifest reference" = "manifest.md" },
+    { "Lockfile and metadata cache" = "reference/lockfile.md" },
+    { "Supported data" = "reference/supported-data.md" },
+  ] },
+  { "Project" = [
+    { "Changelog" = "project/changelog.md" },
+    { "Contributing" = "project/contributing.md" },
+  ] },
 ]
+
+[project.theme]
+logo = "assets/mona-hat.png"
+favicon = "assets/favicon.ico"
+features = ["navigation.tabs", "content.code.copy"]
