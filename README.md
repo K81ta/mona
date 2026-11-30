@@ -1,6 +1,6 @@
 # mona
 
-mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. Declare the data you need in `mona.toml` and share it together with `mona.lock` so collaborators can install the same files.
+mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. It is in active development. Select datasets in `mona.toml` and record the selected files in `mona.lock`.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
@@ -46,7 +46,7 @@ pixi run mona install
 head -n 1 data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa
 ```
 
-The header should read
+The example produces this FASTA header.
 
 ```text
 >MT dna:chromosome chromosome:GRCh38:MT:1:16569:1 REF
