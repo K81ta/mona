@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from time import time_ns
 
 import hishel
 import httpx
@@ -31,7 +32,7 @@ class MetadataClient:
         self.refresh = refresh
         cache = Path(os.environ.get("MONA_CACHE_DIR", Path.home() / ".cache" / "mona"))
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.storage = hishel.SyncSqliteStorage(database_path=cache / "metadata.db")
+        self.storage = hishel.SqliteStorage(database_path=cache / "metadata-v2.db", max_size=None)
         self.http = httpx.Client(
             transport=transport,
             follow_redirects=True,
@@ -61,12 +62,13 @@ class MetadataClient:
         key = f"{method} {public_url}"
         entries = self.storage.get_entries(key)
         if entries and (self.offline or not self.refresh):
-            cached = max(entries, key=lambda entry: entry.meta.created_at).response
+            latest = max(entries, key=lambda entry: int(entry.request.headers["mona-stored-at"]))
+            cached = latest.response
             return httpx.Response(
                 cached.status_code,
-                headers=dict(cached.headers.items()),
-                content=cached.read(),
-                request=httpx.Request(method, cached.metadata["url"]),
+                headers=dict(cached.headers),
+                content=b"".join(cached.stream),
+                request=httpx.Request(method, latest.request.url),
             ).raise_for_status()
         if self.offline:
             raise DataError(f"offline metadata cache miss: {key}")
@@ -84,13 +86,18 @@ class MetadataClient:
             status_code=response.status_code,
             headers=hishel.Headers(headers),
             stream=iter([response.content]),
-            metadata={"url": str(final_url)},
         )
-        saved = self.storage.create_entry(hishel.Request(method, str(public_url)), cached, key)
+        # The cache key is the original request. Store its final redirect URL for
+        # offline callers that resolve relative links against the returned response.
+        stored_request = hishel.Request(method, str(final_url), hishel.Headers({"mona-stored-at": str(time_ns())}))
+        saved = self.storage.create_entry(stored_request, cached, key)
         # Hishel commits the stream as its iterator is consumed. Keep the older
         # entry readable until the entire replacement is available.
         for _ in saved.response.stream:
             pass
-        for entry in entries:
-            self.storage.remove_entry(entry.id)
+        # Hishel can pass the network body through if persistence fails. Only
+        # retire old entries after a complete replacement is visible to readers.
+        if entries and any(entry.id == saved.id for entry in self.storage.get_entries(key)):
+            for entry in entries:
+                self.storage.remove_entry(entry.id)
         return response.raise_for_status()
