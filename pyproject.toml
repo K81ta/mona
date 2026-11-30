@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mona-biodata"
+version = "0.1.0"
+description = "A declarative package manager for biological reference data and sequencing reads"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "hishel>=1.4,<2",
+  "httpx[socks]>=0.28.1,<1",
+  "tomlkit>=0.13,<1",
+]
+
+[project.scripts]
+mona = "mona.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mona"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

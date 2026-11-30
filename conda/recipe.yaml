@@ -1,0 +1,37 @@
+schema_version: 1
+
+package:
+  name: mona-biodata
+  version: 0.1.0
+
+source:
+  path: ..
+
+build:
+  noarch: python
+  script: python -m pip install . --no-deps --no-build-isolation -v
+  python:
+    entry_points:
+      - mona = mona.cli:main
+
+requirements:
+  host:
+    - python 3.11.*
+    - pip
+    - hatchling >=1.27
+  run:
+    - python >=3.11
+    - aria2
+    - hishel >=1.4,<2
+    - httpx >=0.28.1,<1
+    - socksio
+    - tomlkit >=0.13,<1
+
+tests:
+  - script:
+      - mona --help
+      - aria2c --version
+
+about:
+  license: MIT
+  license_file: LICENSE
