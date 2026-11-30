@@ -7,8 +7,6 @@ mona is a command-line package manager for reference genomes, gene annotations, 
 [![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Quickstart](#quickstart) · [Documentation](https://k81ta.github.io/mona/) · [Browse the docs on GitHub](docs/index.md)
-
 ## Quickstart
 
 ### Install mona with Pixi
