@@ -4,7 +4,8 @@ import csv
 import re
 from pathlib import PurePosixPath
 
-from . import catalog_text, checksums, file_format, make_row, metadata_matches, normalized
+from . import (catalog_text, checksum_member, checksums, file_format, make_row,
+               metadata_matches, normalized, private_get, safe_relative)
 from ..models import DataError
 
 FTP = "https://ftp.ensembl.org/pub"
@@ -66,7 +67,8 @@ def _legacy(client, spec, release, query):
         if named:
             genomes = named
     for species, taxon, assembly, accession, names in genomes:
-        unit = f"{FTP}/release-{release}/{species}"
+        root = f"{FTP}/release-{release}"
+        unit = _numbered_unit(release, species, assembly)
         metadata = dict(provider="ensembl", species=species, taxon=int(taxon), assembly=assembly,
                         release=release, annotation=release, unit=unit)
         aliases = {"species": names, "assembly": [accession], "annotation": [f"Ensembl {release}"]}
@@ -75,20 +77,28 @@ def _legacy(client, spec, release, query):
         terms = [species, taxon, assembly, accession, *names, release]
         matched_genome = not query or normalized(query) in normalized(" ".join(str(t) for t in terms if t))
         for path in directories:
-            directory = f"{FTP}/release-{release}/{path.format(species=species)}"
-            url = directory + "/CHECKSUMS"
+            directory = path.format(species=species)
+            url = f"{root}/{directory}/CHECKSUMS"
             document = catalog_text(client, url)
             if not document:
                 continue
             for filename, checksum in checksums(document, url, bsd=True).items():
                 if filename.lower().startswith("readme"):
                     continue
-                row = make_row(metadata, directory, filename, checksum)
+                row = make_row(metadata, root, f"{directory}/{filename}", checksum)
                 if requested_format and row["format"] != requested_format:
                     continue
                 if matched_genome or normalized(query) in normalized(filename + " " + row["format"]):
                     rows.append(row)
     return rows
+
+
+def _numbered_unit(release, species, assembly):
+    return f"numbered:{release}:{species}:{assembly}"
+
+
+def _integrated_unit(release, accession, provider, version):
+    return f"integrated:{release}:{accession}:{provider}:{version}"
 
 
 def _file_paths(node):
@@ -117,10 +127,16 @@ def _indexed_assembly(client, spec, release, query):
             root = hit["ftp_url"].replace("http://", "https://", 1).rstrip("/")
             if not root.startswith(ORGANISMS + "/"):
                 raise DataError(f"Unexpected Ensembl FTP root: {root}")
-            provider, version = root.split("/")[-2:]
+            path = safe_relative(root.removeprefix(ORGANISMS + "/")).split("/")
+            if len(path) != 7 or not re.fullmatch(r"GC[AF]/\d{3}/\d{3}/\d{3}/\d+/[^/]+/\d{4}_\d{2}", "/".join(path)):
+                raise DataError(f"Unexpected Ensembl FTP root: {root}")
+            source, first, second, third, revision, provider, version = path
+            accession = f"{source}_{first}{second}{third}.{revision}"
+            if accession != assembly["accession_id"]:
+                raise DataError(f"Ensembl FTP root does not match assembly {assembly['accession_id']}")
             metadata = dict(provider="ensembl", release=release, assembly=assembly["name"],
                             species=hit["scientific_name"], taxon=int(hit["taxonomy_id"]),
-                            annotation=version, unit=f"{release}/{root}")
+                            annotation=version, unit=_integrated_unit(release, accession, provider, version))
             aliases = {"species": [hit.get("common_name")], "assembly": alias,
                        "taxon": [hit.get("species_taxonomy_id")],
                        "annotation": [hit.get("annotation_provider"), provider, version.replace("_", "-")]}
@@ -134,7 +150,7 @@ def _indexed_assembly(client, spec, release, query):
                 if not directory.startswith(root + "/"):
                     continue
                 folder = directory[len(root) + 1:]
-                globs = spec.get("files", [spec["file"]] if "file" in spec else [])
+                globs = spec.get("files", [])
                 if globs and all("/" in glob and not any(c in glob.split("/")[0] for c in "*?[")
                                  and glob.split("/")[0] != folder.split("/")[0] for glob in globs):
                     continue
@@ -144,6 +160,7 @@ def _indexed_assembly(client, spec, release, query):
                     continue
                 for filename, digest in checksums(document, checksum_url).items():
                     row = make_row(metadata, root, f"{folder}/{filename}", digest)
+                    row.update(checksum_url=checksum_url, checksum_member=filename)
                     if "format" in spec and row["format"] != file_format("f." + str(spec["format"])):
                         continue
                     terms = [*metadata.values(), *alias, hit.get("common_name"), row["relative_path"], row["format"]]
@@ -159,7 +176,7 @@ def _indexed_assembly(client, spec, release, query):
 def _calendar(client, spec, release, query):
     if "assembly" in spec:
         indexed = _indexed_assembly(client, spec, release, query)
-        if indexed is not None:
+        if indexed:
             return indexed
     # An integrated changelog lists the assembly/provider pair and the publication
     # date of its geneset for this release. species.json supplies the FTP paths.
@@ -200,7 +217,7 @@ def _calendar(client, spec, release, query):
                 metadata = dict(provider="ensembl", release=release,
                                 taxon=int(organism["taxid"]), species=organism["scientific_name"],
                                 assembly=assembly["name"], annotation=version,
-                                unit=f"{release}/{accession}/{provider}/{version}")
+                                unit=_integrated_unit(release, accession, provider, version))
                 aliases = {"species": [key, organism.get("common_name"), item.get("scientific_name")],
                            "assembly": [accession, assembly["name"].split(".p")[0]],
                            "annotation": [provider, version.replace("_", "-"), f"{provider}/{version}"],
@@ -221,6 +238,7 @@ def _calendar(client, spec, release, query):
                             continue
                     elif parts[7] not in ("genome", "geneset"):
                         continue
+                    safe_relative(path)
                     directory = ORGANISMS + "/" + "/".join(parts[:7])
                     row = make_row(metadata, directory, "/".join(parts[7:]))
                     if "format" in spec and row["format"] != file_format("f." + str(spec["format"])):
@@ -235,6 +253,8 @@ def _calendar(client, spec, release, query):
 
 def search(client, spec, query=None):
     release = str(spec.get("release", ""))
+    if not release and re.fullmatch(r"\d{2,3}|\d{4}-\d{2}", query or ""):
+        release = query
     try:
         if release.isdecimal():
             return _legacy(client, spec, release, query)
@@ -249,3 +269,45 @@ def search(client, spec, query=None):
         return []
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise DataError(f"Invalid Ensembl catalogue for release {release}: {exc}") from exc
+
+
+class _FreshCatalogue:
+    def __init__(self, client):
+        self.client = client
+        self.responses = {}
+
+    def get(self, url, params=None):
+        key = (url, tuple(sorted((params or {}).items())))
+        if key not in self.responses:
+            self.responses[key] = private_get(self.client, url, params, fresh=True)
+        return self.responses[key]
+
+
+def locate(client, resolved, member):
+    release = resolved.get("release", "")
+    species = resolved.get("species", "")
+    assembly = resolved.get("assembly", "")
+    distribution = resolved.get("distribution", "")
+    if release.isdecimal() and distribution == _numbered_unit(release, species, assembly):
+        for directory in (entry.format(species=species) for paths in LEGACY_TYPES.values() for entry in paths):
+            if member.startswith(directory + "/"):
+                return checksum_member(client, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
+                                       member.removeprefix(directory + "/"), bsd=True)
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}", release):
+        return None
+    # Use the locked release, assembly, build and member only. Do not query the
+    # current release or repeat the original declaration's discovery filters.
+    spec = {key: resolved[key] for key in ("assembly", "species", "taxon", "annotation") if key in resolved}
+    spec.update(release=release, files=[member])
+    fresh = _FreshCatalogue(client)
+    matches = [row for row in search(fresh, spec) if row["unit"] == distribution and row["relative_path"] == member]
+    if len(matches) == 1:
+        row = matches[0]
+        if "checksum_url" in row:
+            published = checksum_member(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]))
+            if published is not None:
+                return published
+            row.pop("checksum_url")
+        return row
+    return None

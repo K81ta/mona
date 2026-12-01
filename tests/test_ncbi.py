@@ -2,7 +2,8 @@ import httpx
 import pytest
 
 from mona.models import DataError
-from mona.providers import ncbi
+from mona.planner import plan
+from mona.providers import ProviderClient, ncbi
 
 
 REF = "GCF_002263795.3"
@@ -61,7 +62,7 @@ def test_pin_real_flat_release_even_if_current_release_changes():
                      **catalog(url, filename, "Assembly/chr1.fna.gz")})
     spec = {"provider": "ncbi_refseq", "assembly": REF, "annotation": ANN, "format": "gtf"}
     assert ncbi.search(client, spec) == [{
-        "unit": url, "provider": "ncbi_refseq", "species": "Bos taurus", "taxon": 9913,
+        "unit": f"annotation:{REF}:{ANN}", "provider": "ncbi_refseq", "species": "Bos taurus", "taxon": 9913,
         "assembly": REF, "release": "2023-07-01", "annotation": ANN, "format": "gtf",
         "relative_path": filename, "filename": filename, "url": url + filename,
         "checksum": "md5:" + SUM,
@@ -142,9 +143,6 @@ def test_repeated_page_token_and_invalid_checksums_raise():
 
 
 def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
-    from mona.models import validate_lock
-    from mona.providers import resolve_reference
-
     parent = f"{ncbi.FTP}/GCA/002/263/795/"
     directory = f"{GEN}_ARS-UCD2.0/"
     filename = f"{GEN}_ARS-UCD2.0_genomic.fna.gz"
@@ -162,13 +160,48 @@ def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
             return httpx.Response(200, headers={"content-length": "982643210"})
 
     client = SizeClient(routes)
-    spec = {"provider": "ncbi_genbank", "assembly": GEN, "file": filename}
-    package = resolve_reference(client, "cow", spec)
-    lock = validate_lock({"lock_version": 2, "directory": "data", "packages": [package]})
-    entry, = lock["packages"][0]["files"]
-    assert "annotation" not in package
-    assert entry == {"path": "cow/" + filename, "filename": filename, "url": url + filename,
+    spec = {"provider": "ncbi_genbank", "assembly": GEN, "files": [filename]}
+    lock = plan({"version": 3, "reference": {"cow": spec}}, None, ProviderClient(client).resolve)
+    package = lock["datasets"]["cow"]
+    entry, = package["files"]
+    assert "annotation" not in package["resolved"]
+    assert entry == {"path": "data/cow/" + filename, "member": filename, "url": url + filename,
                      "size_bytes": 982643210, "checksum": "md5:" + digest}
+
+
+def test_implicit_refseq_annotation_selects_official_archived_distribution():
+    parent = f"{ncbi.FTP}/GCF/002/263/795/"
+    assembly = f"{REF}_ARS-UCD2.0/"
+    member = f"{REF}_ARS-UCD2.0_genomic.gff.gz"
+    archive = f"{ncbi.FTP}/annotation_releases/9913/{ANN}/"
+    routes = {api("accession", REF): {"reports": [report(REF)]}, parent: index(assembly),
+              **catalog(parent + assembly, member), **catalog(archive, member)}
+
+    class Archive(Client):
+        def head(self, url):
+            assert url == archive + member
+            return httpx.Response(200, headers={"Content-Length": "0"})
+
+    provider = ProviderClient(Archive(routes))
+    spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
+    dataset = provider.resolve("reference", "annotation", spec)
+    assert dataset["resolved"]["annotation"] == ANN
+    file, = dataset["files"]
+    assert file == {"member": member, "url": archive + member, "size_bytes": 0, "checksum": "md5:" + SUM}
+    assert provider.locate(dataset["resolved"], spec, file) == archive + member
+
+
+def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory():
+    parent = f"{ncbi.FTP}/GCA/002/263/795/"
+    moved = f"{GEN}_RENAMED/"
+    member = "segments/chr1.fna.gz"
+    routes = {parent: index(moved, f"{GEN[:-1]}5_OTHER/"), **catalog(parent + moved, member)}
+    provider = ProviderClient(Client(routes))
+    resolved = {"provider": "ncbi_genbank", "assembly": GEN, "distribution": f"assembly:{GEN}"}
+    file = {"member": member, "url": parent + GEN + "_ORIGINAL/" + member, "checksum": "md5:" + SUM}
+    assert provider.locate(resolved, {"taxon": 9913}, file) == parent + moved + member
+    with pytest.raises(DataError, match="no longer matches"):
+        provider.locate(resolved, {"taxon": 9913}, file | {"member": "elsewhere/chr1.fna.gz"})
 
 
 @pytest.mark.parametrize("body", ["broken", "[]", {"reports": 1}, {"reports": [{}]},

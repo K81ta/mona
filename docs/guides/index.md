@@ -4,7 +4,7 @@
 | --- | --- |
 | A species and an Ensembl release | [Find the reference FASTA for your analysis](ensembl-fasta.md) |
 | A GENCODE release and an annotation set | [Download a matching GTF](gencode-gtf.md) |
-| A GEO series, sample, BioProject or sequencing run ID | [Inspect available reads and download a format](sequencing-reads.md) |
-| A project from a collaborator | [Install the files recorded in its lockfile](shared-project.md) |
+| A GEO series, sample, BioProject, or sequencing run ID | [Inspect available reads and download a format](sequencing-reads.md) |
+| A manifest and matching, fully pinned lock | [Restore the recorded paths and bytes](reproduce-a-dataset.md) |
 
-For a guided first run, [try the mitochondrial FASTA tutorial](../getting-started/first-dataset.md). To check whether an archive or accession is supported, see [Supported data](../reference/supported-data.md).
+For a guided first run, [pin the mitochondrial FASTA](../getting-started/first-dataset.md). To find an archive or accession type, see [Supported data](../reference/supported-data.md).

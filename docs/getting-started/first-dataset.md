@@ -1,37 +1,40 @@
 # Your first dataset
 
-Download the human mitochondrial chromosome from Ensembl release 116 and inspect its FASTA header. Start in a terminal where [mona and aria2 are installed](install.md).
+Download the human mitochondrial chromosome from Ensembl release 116 and read its FASTA header. Start in a terminal with [mona and aria2 installed](install.md).
 
-## Create a project
+## Search for the sequence
+
+Search the catalog from any directory. The `file` column reports the member path relative to the distribution.
+
+```sh
+mona search reference --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz'
+```
+
+## Register the dataset
 
 ```sh
 mkdir mona-example
 cd mona-example
 mona init
+mona add reference --name mt --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
 ```
 
-You now have a `mona.toml` in this directory. Run the rest of the example here.
+`mt` is the dataset name. `mona add` writes the declaration to `mona.toml` and records the selected file at `refs/mt.fa.gz` in `mona.lock`. It reads archive metadata without downloading the FASTA. If you edit the manifest by hand, run `mona lock` to reconcile the changes.
 
-## Select the sequence
+## Install and verify the FASTA
+
+This numbered Ensembl release provides a BSD sum for the FASTA. Use `--pin` to verify that metadata during the first download and record the SHA-256 of the source bytes.
 
 ```sh
-mona add reference mt \
-  --provider ensembl --species homo_sapiens --release 116 \
-  --format fasta --file '*.dna.chromosome.MT.fa.gz'
+mona install --pin
+mona install --check --only mt
+gzip -dc refs/mt.fa.gz | head -n 1
 ```
 
-`mt` is the local name for this dataset. Open `mona.toml` to see your declaration. The next command, `mona lock`, downloads this Ensembl archive to calculate its SHA-256.
-
-## Download and check the FASTA
-
-```sh
-mona lock
-mona install
-gzip -dc data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz | head -n 1
-```
-
-Look for a FASTA header beginning with `>MT`. Tools that require uncompressed FASTA can decompress it downstream.
+The offline check reports status `ok` for `refs/mt.fa.gz`. The FASTA header starts with `>MT`. mona keeps the archive bytes compressed. Decompress a separate copy downstream if a tool needs uncompressed FASTA.
 
 ## Share the result
 
-Send `mona.toml` and `mona.lock` to a colleague. With mona installed, they can put both files in a new directory and run `mona install` there to [fetch the same sequence](../guides/shared-project.md).
+Run `mona lock` to list every dataset and check that each `unpinned_files` value is zero. Commit `mona.toml` and the fully pinned `mona.lock` to Git alongside the analysis. Use plain `mona install` to restore the same bytes in another checkout or in CI. [Reproduce a dataset from a manifest and lock](../guides/reproduce-a-dataset.md)

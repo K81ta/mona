@@ -1,22 +1,21 @@
 # Get a gene annotation from GENCODE
 
-For an analysis that needs human GENCODE release 46 basic annotation, first check the GTF and its assembly. Search works outside a mona project.
+For an analysis that needs the human GENCODE release 46 basic annotation, search for the GTF and its assembly. Search works outside a project.
 
 ```sh
 mona search reference --provider gencode --species human --release 46 \
   --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
 ```
 
-The matching row identifies assembly `GRCh38.p14`. Check that it is appropriate for your reference sequence. If you need another annotation set, omit `--file` to inspect the GTFs in this release, then copy the desired `relative_path` into `add reference --file`.
+The matching row identifies assembly `GRCh38.p14`. Compare it with the reference sequence for the analysis. For another annotation set, omit `--file` to list the GTFs in this release, then use the desired `file` value in `add reference --file`.
 
-In the directory with your `mona.toml` (run `mona init` for a new project), add and install the annotation:
+In the directory with `mona.toml` (run `mona init` for a new project), register and install the annotation.
 
 ```sh
-mona add reference genes --provider gencode --species human --release 46 \
+mona add reference --name genes --provider gencode --species human --release 46 \
   --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
-mona lock
 mona install --only genes
-ls data/genes/
+mona install --check --only genes
 ```
 
-With the default installation directory, the compressed annotation is at `data/genes/gencode.v46.basic.annotation.gtf.gz`. You can keep a FASTA and this GTF in one project by giving each package a distinct name. [Supported sources and formats](../reference/supported-data.md)
+GENCODE publishes an MD5 for this file, so the lock already has a digest after registration. With the default installation directory, the compressed annotation is at `data/genes/gencode.v46.basic.annotation.gtf.gz`. To keep a FASTA and this GTF in one project, use a distinct dataset name for each. [Supported sources and formats](../reference/supported-data.md)

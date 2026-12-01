@@ -1,20 +1,47 @@
-"""Download into resumable staging files and install verified distribution files."""
+"""Verify and publish distribution bytes without replacing an existing file."""
 
 import errno
 import hashlib
 import json
 import os
+import secrets
+import shutil
+import signal
+import stat
 import subprocess
-import sys
-import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
+from threading import Event
 from urllib.parse import urlsplit
 
+import httpx
+
+from . import models
 from .models import DataError, SpecError
 
 _CHUNK = 1024 * 1024
+_WORK = ".mona"
+# aria2 reports local disk, path, and control-file failures with these codes.
+_LOCAL_FAILURES = frozenset(range(9, 19)) | {28}
+
+
+class _Mismatch(DataError):
+    pass
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _TransportError(DataError):
+    def __init__(self, code, path):
+        self.code = code
+        self.renewable = code > 0 and code not in _LOCAL_FAILURES
+        kind = "Local aria2c failure" if code in _LOCAL_FAILURES else "Transfer failed"
+        super().__init__(f"{kind} for {path} (aria2c status {code})")
 
 
 def _key(value):
@@ -22,232 +49,498 @@ def _key(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _child(root, relative):
-    parts = Path(relative).parts
-    if not parts or Path(relative).is_absolute() or ".." in parts:
-        raise DataError(f"Unsafe installation path: {relative}")
-    path = root
-    for part in parts:
-        path = path / part
-        if path.is_symlink():
-            raise DataError(f"Unexpected symbolic link: {path}")
-    return path
+@contextmanager
+def _open_regular(path, *, dir_fd=None):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags) if dir_fd is None else os.open(path, flags, dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file", path)
+        stream = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        yield stream
 
 
-def _measure(path, file):
-    """Read once, checking any upstream evidence while computing the digest."""
-    if not path.is_file():
-        raise DataError(f"Missing or non-regular file: {path}")
-    expected = file.get("checksum", "")
-    algorithm = expected.partition(":")[0]
-    digest = hashlib.md5() if algorithm == "md5" else hashlib.sha256()
-    bsd = 0
-    size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(_CHUNK):
+def _measure(path, checksum=None, *, bsd_sum=False, dir_fd=None, stop=None):
+    """Read a regular file once and calculate the requested digest and size."""
+    digest = hashlib.md5(usedforsecurity=False) if (checksum or "").startswith("md5:") else hashlib.sha256()
+    bsd, size = 0, 0
+    with _open_regular(path, dir_fd=dir_fd) as stream:
+        while True:
+            if stop is not None and stop.is_set():
+                raise _Cancelled
+            chunk = stream.read(_CHUNK)
+            if not chunk:
+                break
             size += len(chunk)
             digest.update(chunk)
-            if algorithm == "bsd":
+            if bsd_sum:
                 for byte in chunk:
-                    bsd = (((bsd >> 1) | ((bsd & 1) << 15)) + byte) & 0xffff
-    if "size_bytes" in file and size != file["size_bytes"]:
-        raise DataError(f"Size mismatch for {file['path']} ({path}): expected {file['size_bytes']}, got {size}")
-    checksum = f"{digest.name}:{digest.hexdigest()}"
-    if algorithm == "bsd":
-        matches = (bsd, (size + 1023) // 1024) == tuple(map(int, expected.split(":")[1:]))
-    else:
-        matches = not expected or checksum == expected.lower()
-    if not matches:
-        raise DataError(f"Checksum mismatch for {file['path']} ({path}): expected {expected}")
-    return {"checksum": checksum, "size_bytes": size}
+                    bsd = (((bsd >> 1) | ((bsd & 1) << 15)) + byte) & 0xFFFF
+    return f"{digest.name}:{digest.hexdigest()}", size, (bsd, (size + 1023) // 1024)
 
 
 def local_identity(project, path):
-    return {"path": path, **_measure(_child(project, path), {"path": path})}
+    checksum, size, _ = _measure(models.project_path(project, path))
+    return {"path": path, "size_bytes": size, "checksum": checksum}
 
 
-def _transfer(targets, work, jobs):
-    with tempfile.TemporaryDirectory(prefix="aria-", dir=work) as batch:
-        listing = Path(batch) / "inputs"
-        with listing.open("w", encoding="utf-8") as stream:
-            for file, archive in targets:
-                url = file["url"]
-                if url.startswith("sdl://"):
-                    from .providers.reads import fresh_sdl_url
-
-                    url = fresh_sdl_url(file["run"], file)
-                if urlsplit(url).scheme not in {"https", "http", "ftp"} or any(
-                    c.isspace() for c in url
-                ):
-                    raise DataError(f"Invalid download URL for {file['path']}")
-                stream.write(f"{url}\n  out={archive.name}\n")
-        args = [
-            "aria2c",
-            "--no-conf=true",
-            f"--input-file={listing}",
-            f"--dir={work}",
-            f"--max-concurrent-downloads={jobs}",
-            "--max-connection-per-server=2",
-            "--split=2",
-            "--continue=true",
-            "--follow-torrent=false",
-            "--follow-metalink=false",
-            "--max-tries=5",
-            "--retry-wait=3",
-            "--auto-file-renaming=false",
-            "--file-allocation=none",
-            "--save-session-interval=0",
-            "--download-result=hide",
-        ]
-        try:
-            subprocess.run(args, check=True, stdout=sys.stderr)
-        except FileNotFoundError as exc:
-            raise DataError("aria2c executable was not found") from exc
-        except subprocess.CalledProcessError as exc:
-            if exc.returncode in {-2, 130}:
-                raise KeyboardInterrupt from exc
-            raise DataError(f"aria2c exited with status {exc.returncode}") from exc
+def _verify(path, file, *, stop=None):
+    expected = file.get("checksum")
+    upstream_bsd = file.get("bsd_sum") if expected is None else None
+    digest, size, bsd = _measure(path, expected, bsd_sum=upstream_bsd is not None, stop=stop)
+    relative = file["path"]
+    if expected is not None:
+        if digest != expected:
+            raise _Mismatch(f"Checksum mismatch for {relative}: expected {expected}, actual {digest}")
+    else:
+        if "size_bytes" in file and size != file["size_bytes"]:
+            raise _Mismatch(f"Size mismatch for {relative}: expected {file['size_bytes']}, actual {size}")
+        if upstream_bsd is not None and bsd != tuple(upstream_bsd):
+            raise _Mismatch(f"BSD sum mismatch for {relative}: expected {tuple(upstream_bsd)}, actual {bsd}")
+    return digest
 
 
-def _publish(archive, final):
-    final.parent.mkdir(parents=True, exist_ok=True)
+def _control(archive):
+    return archive.with_name(archive.name + ".aria2")
+
+
+def _present(path):
     try:
-        os.link(archive, final)
-    except FileExistsError as exc:
-        raise DataError(f"Existing path blocks installation: {final}") from exc
-    archive.unlink()
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(errno.EINVAL, "Not a regular staging file", path)
+    return True
 
 
-def _check_existing(path, file):
-    if not path.is_file():
-        raise DataError(f"Existing path blocks installation: {path}")
+def _discard(archive):
+    _control(archive).unlink(missing_ok=True)
+    archive.unlink(missing_ok=True)
+
+
+def _workdir(project):
+    work = project / _WORK
+    work.mkdir(mode=0o700, exist_ok=True)
+    if not stat.S_ISDIR(work.lstat().st_mode):
+        raise OSError(errno.ENOTDIR, "Unsafe staging directory", work)
+    return work
+
+
+def _archive(work, name, dataset, file, checksum=None):
+    # Transfer locations never enter the key for archive records. Pinning changes
+    # only the checksum, so an ordinary retry can find a completed first use.
+    if dataset["category"] == "url":
+        source = dataset["spec"]["url"]
+    else:
+        source = (dataset.get("resolved"), file.get("archive"), file.get("run"), file["member"])
+    key = _key((name, dataset["category"], source, file["path"], checksum))
+    return work / (key + ".download")
+
+
+def _cached(archive, file, stop):
+    present = _present(archive)
+    checkpoint = _present(_control(archive))
+    if checkpoint and not present:
+        _control(archive).unlink()
+    if not present or checkpoint:
+        return False
     try:
-        _measure(path, file)
-    except DataError as exc:
-        raise DataError(f"Existing file blocks installation: {path}. {exc}") from exc
+        _verify(archive, file, stop=stop)
+    except _Mismatch:
+        _discard(archive)
+        return False
+    return True
 
 
-def _materialize(files, root, work, jobs, *, pin):
-    staged = []
-    transfers = []
-    identities = {}
-    recovered = {}
-    for file in files:
-        final = _child(root, file["path"])
-        for parent in final.parents:
-            if parent == root:
-                break
-            if parent.exists() and not parent.is_dir():
-                raise DataError(f"Existing path blocks installation: {parent}")
-        archive = _child(work, _key(file) + ".download")
-        control = _child(work, archive.name + ".aria2")
-        if final.exists():
-            info = final.stat()
-            identity = (info.st_dev, info.st_ino)
-            if identity in identities:
-                raise DataError(f"Installation paths share a file: {identities[identity]} and {final}")
-            identities[identity] = final
-            if not pin:
-                _check_existing(final, file)
-                archive.unlink(missing_ok=True)
-                continue
-        staged.append((file, archive, final))
-        # An unpinned transfer has no expected digest to authenticate stale
-        # staging bytes, including a partial from an earlier source revision.
-        if pin:
-            archive.unlink(missing_ok=True)
-            control.unlink(missing_ok=True)
-        elif archive.is_file() and not control.exists():
+def _valid_url(url, relative):
+    try:
+        if isinstance(url, str):
+            parsed = urlsplit(url)
+            if (parsed.scheme in {"http", "https", "ftp"} and parsed.hostname
+                    and parsed.username is None and parsed.password is None
+                    and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+                return url
+    except ValueError:
+        pass
+    raise DataError(f"Invalid transfer URL for {relative}")
+
+
+def _download(url, archive, file, stop):
+    """Use one aria2 process per member to distinguish completion from errors."""
+    relative = file["path"]
+    url = _valid_url(url, relative)
+    if stop.is_set():
+        raise _Cancelled
+    resume = "true" if file.get("checksum") else "false"
+    args = [
+        "aria2c",
+        "--no-conf=true",
+        "--input-file=-",
+        f"--dir={archive.parent}",
+        "--max-concurrent-downloads=1",
+        "--max-connection-per-server=2",
+        "--split=2",
+        f"--continue={resume}",
+        "--always-resume=false",
+        "--file-allocation=none",
+        "--auto-file-renaming=false",
+        "--follow-torrent=false",
+        "--follow-metalink=false",
+        "--http-accept-gzip=false",
+        "--max-tries=5",
+        "--retry-wait=1",
+        f"--stop-with-process={os.getpid()}",
+    ]
+    try:
+        process = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
+        )
+    except FileNotFoundError as exc:
+        raise DataError("aria2c executable was not found") from exc
+    # Send signed URLs through a private pipe, not through argv, logs, or a file.
+    payload = f"{url}\n  out={archive.name}\n".encode()
+    with process:
+        while True:
             try:
-                recovered[archive] = _measure(archive, file)
-                continue
-            except DataError:
-                archive.unlink()
-        transfers.append((file, archive))
-    if transfers:
-        _transfer(transfers, work, jobs)
-    verified = []
-    for file, archive, final in staged:
-        if not archive.is_file() or archive.with_suffix(".download.aria2").exists():
-            raise DataError(f"Incomplete transfer for {file['path']}")
-        try:
-            identity = recovered.get(archive) or _measure(archive, file)
-        except DataError:
-            archive.unlink(missing_ok=True)
-            raise
-        if pin:
-            file.update(identity)
-            if final.exists():
-                try:
-                    _check_existing(final, file)
-                finally:
-                    archive.unlink()
-                continue
-        verified.append((archive, file["path"]))
-    for archive, relative in verified:
-        _publish(archive, _child(root, relative))
+                process.communicate(input=payload, timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                payload = None
+                if stop.is_set():
+                    process.terminate()
+                    try:
+                        process.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
+                    raise _Cancelled
+    if process.returncode in {-signal.SIGINT, 130}:
+        raise KeyboardInterrupt
+    if process.returncode:
+        raise _TransportError(process.returncode, relative)
 
 
-def _with_staging(files, root, jobs, *, pin=False):
-    if not files:
-        return
-    root = Path(root).resolve()
-    work = _child(root, ".tmp")
-    work.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _locate(locate, resolved, spec, file):
+    if locate is None:
+        raise DataError(f"No transfer locator for {file['path']}")
     try:
-        with exclusive_lock(_child(work, "install.lock")):
-            _materialize(files, root, work, jobs, pin=pin)
-    except OSError as exc:
-        raise DataError(str(exc)) from exc
+        return _valid_url(locate(resolved, spec, file), file["path"])
+    except (DataError, httpx.HTTPError) as exc:
+        # Provider failures can contain an expiring URL. No URL is necessary
+        # to diagnose inability to locate this locked member.
+        raise DataError(f"Cannot locate locked archive member for {file['path']}") from exc
 
 
-def pin_missing(lock, root, offline):
-    files = [f for p in lock["packages"] for f in p["files"]
-             if not f.get("checksum", "").startswith(("md5:", "sha256:"))]
-    if files and offline:
-        raise DataError(f"offline: locking {files[0]['path']} requires a source download")
-    _with_staging(files, root, 4, pin=True)
+def _acquire(name, dataset, file, project, locate, stop):
+    if stop.is_set():
+        raise _Cancelled
+    relative = file["path"]
+    expected = file.get("checksum")
+    category = dataset["category"]
+    final = models.project_path(project, relative)
+    if expected is not None:
+        try:
+            digest, _, _ = _measure(final, expected, stop=stop)
+        except FileNotFoundError:
+            if category == "local":
+                raise DataError(f"Missing local input: {relative}") from None
+        else:
+            if digest != expected:
+                if category == "local":
+                    raise _Mismatch(f"Checksum mismatch for {relative}: expected {expected}, actual {digest}")
+                raise _conflict(relative, expected, digest)
+            return None
+
+    work = _workdir(project)
+    archive = _archive(work, name, dataset, file, expected)
+    if expected is None:
+        # A partial or formerly verified first-use download cannot supply a
+        # new pin, even if the apparent byte count matches the source metadata.
+        _discard(archive)
+    else:
+        first_use = _archive(work, name, dataset, file)
+        if _cached(first_use, file, stop):
+            return first_use, final, expected
+        if _cached(archive, file, stop):
+            return archive, final, expected
+
+    spec, resolved = dataset["spec"], dataset.get("resolved", {})
+    locator = category in {"reference", "reads"} and file.get("member") and (
+        file.get("run") or resolved.get("provider")
+    )
+    if category == "url":
+        url = spec["url"]
+    else:
+        url = file.get("url") or _locate(locate, resolved, spec, file)
+    try:
+        _download(url, archive, file, stop)
+    except _TransportError as first:
+        if first.code == 10:  # Discard incompatible aria2 control data.
+            _discard(archive)
+        if not first.renewable or not locator or locate is None:
+            raise
+        if stop.is_set():
+            raise _Cancelled
+        if expected is not None and _cached(archive, file, stop):
+            return archive, final, expected
+        try:
+            url = _locate(locate, resolved, spec, file)
+            if expected is None:
+                _discard(archive)
+            _download(url, archive, file, stop)
+        except _TransportError as second:
+            if second.code == 10:
+                _discard(archive)
+            raise DataError(f"{second} after renewing the locked transfer URL") from second
+        except DataError as exc:
+            raise DataError(f"{first}; {exc}") from exc
+
+    if not _present(archive) or _present(_control(archive)):
+        raise DataError(f"Incomplete transfer for {relative}")
+    try:
+        digest = _verify(archive, file, stop=stop)
+    except _Mismatch:
+        _discard(archive)
+        raise
+    return archive, final, digest
+
+
+def _conflict(relative, expected, actual):
+    return DataError(f"Existing destination conflicts with {relative}: expected {expected}, actual {actual}")
 
 
 @contextmanager
-def exclusive_lock(path: Path):
-    """Serialize cooperating processes using an OS lock released on process exit."""
-    with path.open("a+b") as guard:
-        if os.name == "nt":
-            import msvcrt
+def _publication_parent(project, final):
+    """Create the destination's parents without following replacement symlinks."""
+    if os.link not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        final.parent.mkdir(parents=True, exist_ok=True)
+        yield None
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(project, flags)
+    try:
+        for component in final.relative_to(project).parts[:-1]:
+            try:
+                os.mkdir(component, dir_fd=parent)
+            except FileExistsError:
+                pass
+            child = os.open(component, flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        yield parent
+    finally:
+        os.close(parent)
 
-            guard.seek(0)
-            while True:
+
+def _link(source, target, parent, *, source_parent=None):
+    if parent is None:
+        os.link(source, target)
+    else:
+        os.link(source, target, src_dir_fd=source_parent, dst_dir_fd=parent, follow_symlinks=False)
+
+
+def _compare_destination(target, parent, relative, expected):
+    digest, _, _ = _measure(target, expected, dir_fd=parent)
+    if digest != expected:
+        raise _conflict(relative, expected, digest) from None
+
+
+def _publish_across_filesystems(archive, target, parent, relative, expected):
+    """Verify a private copy on the destination filesystem before linking it."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    while True:
+        basename = ".mona-stage-" + secrets.token_hex(16)
+        temporary = target.with_name(basename) if parent is None else basename
+        try:
+            fd = os.open(temporary, flags, 0o600, dir_fd=parent)
+            break
+        except FileExistsError:
+            continue
+    try:
+        with os.fdopen(fd, "wb") as destination, _open_regular(archive) as source:
+            shutil.copyfileobj(source, destination, _CHUNK)
+        digest, _, _ = _measure(temporary, expected, dir_fd=parent)
+        if digest != expected:
+            raise _Mismatch(f"Checksum mismatch after staging {relative}: expected {expected}, actual {digest}")
+        _link(temporary, target, parent, source_parent=parent)
+    finally:
+        os.unlink(temporary, dir_fd=parent)
+
+
+def _publish(archive, project, relative, final, expected):
+    if models.project_path(project, relative) != final:
+        raise DataError(f"Destination path changed during installation: {relative}")
+    with _publication_parent(project, final) as parent:
+        target = final if parent is None else final.name
+        try:
+            try:
+                _link(archive, target, parent)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                # A link across devices can fail before checking the target.
+                # Avoid copying a large file if an existing target settles it.
                 try:
-                    msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError as exc:
-                    if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                        raise
-                    time.sleep(0.1)
-        else:
-            import fcntl
+                    _compare_destination(target, parent, relative, expected)
+                except FileNotFoundError:
+                    _publish_across_filesystems(archive, target, parent, relative, expected)
+        except FileExistsError:
+            _compare_destination(target, parent, relative, expected)
+    archive.unlink()
 
-            fcntl.flock(guard, fcntl.LOCK_EX)
+
+@contextmanager
+def project_lock(project, *, write=True):
+    """Serialize project mutations using a guard never atomically replaced."""
+    if os.name != "nt":
+        import fcntl
+
+        fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+            yield
+        finally:
+            os.close(fd)
+        return
+    if not write:
+        # Offline inspection must not create a guard file on Windows.
+        yield
+        return
+    import msvcrt
+
+    guard_path = Path(project) / ".mona-project.lock"
+    if guard_path.is_symlink():
+        raise DataError(f"Unsafe project lock path: {guard_path}")
+    with guard_path.open("a+b") as guard:
+        guard.seek(0)
+        while True:
+            try:
+                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as exc:
+                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                    raise
+                time.sleep(0.1)
         yield
 
 
-def install(lock, root: Path, only=None, jobs=4):
-    """Install selected packages into the destination root from a validated lock."""
+def _selection(lock, only):
+    datasets = lock["datasets"]
+    selected = set(datasets) if only is None else set(only)
+    unknown = selected - datasets.keys()
+    if unknown:
+        raise SpecError("unknown dataset: " + ", ".join(sorted(unknown)))
+    return [
+        (name, datasets[name], file)
+        for name in sorted(selected)
+        for file in sorted(datasets[name]["files"], key=lambda item: item["path"])
+    ]
+
+
+def check(lock, project, only=None):
+    """Inspect the selected paths and return offline status rows without writes."""
+    rows = []
+    for name, _, file in _selection(lock, only):
+        relative = file["path"]
+        expected = file.get("checksum", "")
+        try:
+            digest, _, _ = _measure(models.project_path(project, relative), expected)
+        except (FileNotFoundError, NotADirectoryError):
+            status = "missing"
+        except OSError:
+            status = "unreadable"
+        else:
+            status = ("ok" if digest == expected else "mismatch") if expected else "unpinned"
+        rows.append({"name": name, "path": relative, "status": status, "checksum": expected})
+    return rows
+
+
+def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=None):
+    """Restore selected files from a validated lock under the caller's project guard.
+
+    The optional commit callback receives a new lock before any fresh pin is
+    published. Once it succeeds, the in-memory lock reflects the saved digests.
+    """
+    project = Path(project).resolve()
     if jobs < 1:
         raise SpecError("jobs must be positive")
-    names = {p["name"] for p in lock["packages"]}
-    selected = names if only is None else set(only)
-    unknown = selected - names
-    if unknown:
-        raise SpecError("Unknown package(s): " + ", ".join(sorted(unknown)))
-    files = []
-    for package in lock["packages"]:
-        if package["name"] not in selected:
+    selected = _selection(lock, only)
+    unpinned = [(name, file["path"]) for name, _, file in selected if "checksum" not in file]
+    if unpinned and not pin:
+        details = "\n".join(f"  {name}: {path}" for name, path in unpinned)
+        raise SpecError(f"Unpinned files; run mona install --pin to record their source digests:\n{details}")
+    if unpinned and commit is None:
+        raise DataError("Pinning requires an atomic mona.lock commit")
+    if not selected:
+        return
+
+    stop = Event()
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    futures = {}
+    interrupted = False
+    try:
+        for name, dataset, file in selected:
+            future = pool.submit(_acquire, name, dataset, file, project, locate, stop)
+            futures[future] = name, file
+        for future in as_completed(futures):
+            if isinstance(future.exception(), KeyboardInterrupt):
+                raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        interrupted = True
+        stop.set()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=interrupted)
+
+    complete, failures, pins = [], [], {}
+    for future, (name, file) in futures.items():
+        if future.cancelled():
             continue
-        if package["category"] == "local":
-            for file in package["files"]:
-                _measure(_child(Path.cwd(), file["path"]), file)
+        try:
+            result = future.result()
+        except (_Cancelled, KeyboardInterrupt):
+            continue
+        except (DataError, OSError, SpecError) as exc:
+            failures.append(f"{file['path']}: {exc}")
+            continue
+        if result is not None:
+            archive, final, digest = result
+            complete.append((archive, file["path"], final, digest, "checksum" not in file))
+            if "checksum" not in file:
+                pins[name, file["path"]] = digest
+
+    if pins:
+        updated = deepcopy(lock)
+        for name, dataset in updated["datasets"].items():
+            for file in dataset["files"]:
+                if (name, file["path"]) in pins:
+                    file["checksum"] = pins[name, file["path"]]
+        try:
+            commit(updated)
+        except (DataError, OSError, SpecError) as exc:
+            failures.append(f"Cannot save verified digests in mona.lock: {exc}")
         else:
-            files.extend(package["files"])
-    _with_staging(files, root, jobs)
+            for name, _, file in selected:
+                if (name, file["path"]) in pins:
+                    file["checksum"] = pins[name, file["path"]]
+            pins.clear()
+
+    for archive, relative, final, digest, needs_commit in complete:
+        if needs_commit and pins:
+            continue
+        try:
+            _publish(archive, project, relative, final, digest)
+        except (DataError, OSError, SpecError) as exc:
+            failures.append(f"{relative}: {exc}")
+    if interrupted:
+        if failures:
+            raise KeyboardInterrupt("\n".join(failures))
+        raise KeyboardInterrupt
+    if failures:
+        raise DataError("\n".join(failures))

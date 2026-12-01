@@ -1,14 +1,13 @@
-"""Validation and serialization for Mona's public TOML files."""
+"""Validation and serialization for the TOML manifest and JSON lock."""
 
+import errno
+import json
 import os
 import re
 import tomllib
 from collections.abc import Mapping
-from copy import deepcopy
-from pathlib import Path, PureWindowsPath
-from urllib.parse import urlsplit
-
-import tomlkit
+from pathlib import Path, PurePosixPath
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 
 class SpecError(ValueError):
@@ -19,78 +18,119 @@ class DataError(RuntimeError):
     """An I/O or remote data operation failed."""
 
 
+VERSION = 3
+CATEGORIES = ("reference", "reads", "url", "local")
+REFERENCE_PROVIDERS = ("ncbi_refseq", "ncbi_genbank", "ensembl", "gencode")
+READ_FORMATS = ("ena_fastq", "submitted", "sra")
+REFERENCE_FIELDS = ("provider", "assembly", "species", "taxon", "release", "annotation", "format")
+ACCESSION = re.compile(r"(?:GSE|GSM|PRJNA|PRJEB|PRJDB|[SED]R[PXRS]|SAMN|SAMEA|SAMD)[0-9]+")
+RUN = re.compile(r"[SED]RR[0-9]+")
+EXPERIMENT = re.compile(r"[SED]RX[0-9]+")
+GEO_SAMPLE = re.compile(r"GSM[0-9]+")
+PLACEMENT_FIELDS = ("out", "out_dir")
+RESERVED = frozenset({"mona.toml", "mona.lock", ".mona", ".mona-project.lock"})
+FILE_FIELDS = (
+    "path", "member", "archive", "run", "experiment", "sample", "geo_sample",
+    "url", "size_bytes", "checksum", "bsd_sum",
+)
+_DOS_DEVICES = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{prefix}{suffix}" for prefix in ("COM", "LPT") for suffix in "123456789¹²³"),
+})
+
+
 def _table(value, field):
     if not isinstance(value, Mapping):
-        raise SpecError(f"{field} must be a TOML table")
+        raise SpecError(f"{field} must be an object or table")
     return value
 
 
 def _keys(table, allowed, field):
     unexpected = set(table) - set(allowed)
     if unexpected:
-        names = ", ".join(sorted(map(str, unexpected)))
-        raise SpecError(f"{field} has unknown keys: {names}")
+        raise SpecError(f"{field} has unknown keys: {', '.join(sorted(map(str, unexpected)))}")
+
+
+def _ordered(table, fields):
+    return {key: table[key] for key in fields if key in table}
 
 
 def _string(value, field):
     if not isinstance(value, str) or not value.strip():
         raise SpecError(f"{field} must be a nonempty string")
-    if any(ord(char) < 32 or ord(char) == 127 for char in value):
-        raise SpecError(f"{field} contains a control character")
+    if any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise SpecError(f"{field} contains an invalid character")
     return value
 
 
-def _path(value, field, *, component=False):
+def _path(value, field, *, component=False, allow_root=False, pattern=False):
     value = _string(value, field)
+    if allow_root and value == ".":
+        return value
     parts = value.split("/")
-    if ("\\" in value or any(PureWindowsPath(part).drive for part in parts)
-            or any(part in ("", ".", "..") for part in parts)
+    if ("\\" in value or any(part in ("", ".", "..") or ":" in part for part in parts)
+            or (not pattern and any(_reserved_component(part) for part in parts))
             or (component and len(parts) != 1)):
         raise SpecError(f"unsafe {field}: {value!r}")
     return value
 
 
-def _version(value, field):
-    if type(value) is not int or value != 2:
-        if type(value) is int and value == 1:
-            raise SpecError(f"v1 {field}: run mona migrate")
-        raise SpecError(f"{field} must be integer 2")
-    return value
+def _reserved_component(part):
+    return (
+        part.endswith((".", " "))
+        or part.partition(".")[0].rstrip(" ").upper() in _DOS_DEVICES
+        or any(char in part for char in '<>"|?*')
+    )
 
 
-def _read(path):
+def _reserved(relative):
+    parts = relative.parts
+    if not parts:
+        return False
+    first = parts[0].casefold()
+    return first in RESERVED or first.startswith((".mona.toml.", ".mona.lock."))
+
+
+def _check_project_path(relative, field, project=None):
+    lexical = Path(relative)
+    if _reserved(lexical):
+        raise SpecError(f"{field} uses reserved project path: {relative}")
+    if project is None:
+        return lexical
+    root = Path(project).resolve()
     try:
-        with Path(path).open("rb") as source:
-            return tomllib.load(source)
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-        raise SpecError(f"invalid TOML in {path}: {exc}") from exc
+        try:
+            resolved = (root / lexical).resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            # Planned files often do not exist. Resolve as much of their path
+            # as exists and leave payload availability to verification.
+            resolved = (root / lexical).resolve()
+    except RuntimeError as exc:
+        raise SpecError(f"{field} has a symlink loop: {relative}") from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SpecError(f"{field} has a symlink loop: {relative}") from exc
+        raise
+    if not resolved.is_relative_to(root):
+        raise SpecError(f"{field} escapes the project: {relative}")
+    if _reserved(resolved.relative_to(root)):
+        raise SpecError(f"{field} uses reserved project path: {relative}")
+    return resolved
 
 
-def read_manifest(path: Path):
-    return normalize_manifest(_read(path))
-
-
-def read_lock(path: Path):
-    return validate_lock(_read(path))
-
-
-def dump_lock(lock):
-    return tomlkit.dumps(validate_lock(lock))
-
-
-CATEGORIES = ("reference", "reads", "local", "url")
-REFERENCE_PROVIDERS = ("ncbi_refseq", "ncbi_genbank", "ensembl", "gencode")
-READ_FORMATS = ("ena_fastq", "submitted", "sra")
-REFERENCE_FIELDS = {"provider", "release", "taxon", "species", "assembly", "annotation", "format"}
-ACCESSION = re.compile(r"(?:GSE|GSM|PRJNA|PRJEB|PRJDB|[SED]R[PXR]|SAMN|SAMEA|SAMD)[0-9]+")
-RUN = re.compile(r"[SED]RR[0-9]+")
+def project_path(project, relative):
+    """Return the canonical project path for a valid, unreserved file path."""
+    return _check_project_path(_path(relative, "file path"), "file path", project)
 
 
 def _name(value):
-    name = _path(value, "package name", component=True)
-    if name == ".tmp":
-        raise SpecError(".tmp is reserved for installation state")
-    return name
+    return _path(value, "dataset name", component=True)
+
+
+def _version(value, field):
+    if type(value) is not int or value != VERSION:
+        raise SpecError(f"{field} must be integer {VERSION}")
+    return value
 
 
 def _choice(value, choices, field):
@@ -105,8 +145,16 @@ def _accession(value, pattern, field):
     return value
 
 
-def _reference_fields(spec, where):
-    for key in REFERENCE_FIELDS.intersection(spec):
+def _nonnegative(value, field):
+    if type(value) is not int or value < 0:
+        raise SpecError(f"{field} must be a nonnegative integer")
+    return value
+
+
+def _reference_fields(spec, where, fields=REFERENCE_FIELDS):
+    for key in fields:
+        if key not in spec:
+            continue
         if key == "taxon":
             if type(spec[key]) is not int or spec[key] < 1:
                 raise SpecError(f"{where}.taxon must be a positive integer")
@@ -116,187 +164,323 @@ def _reference_fields(spec, where):
             _string(spec[key], f"{where}.{key}")
 
 
-def _spec(category, name, value):
+_SENSITIVE_QUERY = {
+    "access_key", "access_token", "accesskey", "accesstoken", "apikey", "api_key",
+    "auth", "authorization", "awsaccesskeyid", "client_secret", "credential",
+    "credentials", "expires", "googleaccessid", "jwt", "key_pair_id", "oauth_token",
+    "password", "policy", "refresh_token", "sas", "security_token", "sig", "signature", "token",
+}
+
+
+def source_url_is_shareable(value):
+    """Recognize public URLs without userinfo or common credentials/signatures."""
+    try:
+        url = _string(value, "url")
+        parts = urlsplit(url)
+        port = parts.port
+        if (parts.scheme not in ("http", "https", "ftp") or not parts.hostname
+                or parts.username is not None or parts.password is not None
+                or parts.fragment or re.search(r"[\s\\]", url) or port == 0):
+            return False
+        for key, _ in parse_qsl(parts.query.replace(";", "&"), keep_blank_values=True):
+            key = key.casefold().replace("-", "_")
+            if key in _SENSITIVE_QUERY or key.startswith(("x_amz_", "x_goog_", "x_ms_")):
+                return False
+    except ValueError:
+        return False
+    return True
+
+
+def _source_url(value, field):
+    if not source_url_is_shareable(value):
+        raise SpecError(f"{field} must be a shareable HTTP, HTTPS or FTP URL without credentials or signatures")
+
+
+def url_filename(spec):
+    basename = unquote(urlsplit(spec["url"]).path.rsplit("/", 1)[-1])
+    try:
+        return _path(basename, "URL basename", component=True)
+    except SpecError:
+        return "download"
+
+
+def normalize_spec(category, name, value):
+    _choice(category, CATEGORIES, "category")
+    _name(name)
     where = f"{category}.{name}"
     spec = dict(_table(value, where))
-    if category == "reads":
-        _keys(spec, {"accession", "format"}, where)
-        _accession(spec.get("accession"), ACCESSION, f"{where}.accession")
-        _choice(spec.get("format"), READ_FORMATS, f"{where}.format")
-    elif category == "local":
-        _keys(spec, {"path"}, where)
-        _path(spec.get("path"), f"{where}.path")
-    elif category == "url":
-        _keys(spec, {"url", "filename"}, where)
-        _source_url(spec.get("url"), ftp=True)
-        _path(url_filename(spec), f"{where}.filename", component=True)
-    else:
-        _keys(spec, REFERENCE_FIELDS | {"file", "files"}, where)
+    if category == "reference":
+        fields = (*REFERENCE_FIELDS, "files", *PLACEMENT_FIELDS)
+        _keys(spec, fields, where)
         _reference_fields(spec, where)
-        if "file" in spec and "files" in spec:
-            raise SpecError(f"{where}: file and files are mutually exclusive")
-        if "file" in spec:
-            _path(spec["file"], f"{where}.file")
         if "files" in spec:
             patterns = spec["files"]
             if not isinstance(patterns, list) or not patterns:
                 raise SpecError(f"{where}.files must be a nonempty array of patterns")
-            spec["files"] = [_path(pattern, f"{where}.files") for pattern in patterns]
-    return spec
+            spec["files"] = sorted({_path(pattern, f"{where}.files", pattern=True) for pattern in patterns})
+    elif category == "reads":
+        fields = ("accession", "format", *PLACEMENT_FIELDS)
+        _keys(spec, fields, where)
+        _accession(spec.get("accession"), ACCESSION, f"{where}.accession")
+        spec["format"] = _choice(spec.get("format", "ena_fastq"), READ_FORMATS, f"{where}.format")
+    elif category == "local":
+        fields = ("path",)
+        _keys(spec, fields, where)
+        _path(spec.get("path"), f"{where}.path")
+    else:
+        fields = ("url", *PLACEMENT_FIELDS)
+        _keys(spec, fields, where)
+        _source_url(spec.get("url"), f"{where}.url")
+    if "out" in spec and "out_dir" in spec:
+        raise SpecError(f"{where}: out and out_dir are mutually exclusive")
+    for field in PLACEMENT_FIELDS:
+        if field in spec:
+            _path(spec[field], f"{where}.{field}", allow_root=field == "out_dir")
+    return _ordered(spec, fields)
 
 
-def url_filename(spec):
-    return spec.get("filename", urlsplit(spec["url"]).path.rsplit("/", 1)[-1])
+def destination(directory, name, category, spec):
+    """Return the exact output path or the dataset directory for a declaration."""
+    if category == "local":
+        return spec["path"]
+    if "out" in spec:
+        return spec["out"]
+    return spec.get("out_dir", (PurePosixPath(directory) / name).as_posix())
 
 
-def normalize_manifest(doc):
+def file_destination(directory, name, category, spec, file):
+    target = destination(directory, name, category, spec)
+    if category == "local" or "out" in spec:
+        return target
+    parent = PurePosixPath(target)
+    if category == "url":
+        return (parent / url_filename(spec)).as_posix()
+    member = _path(file.get("member"), "archive member")
+    if category == "reads":
+        parent /= _accession(file.get("run"), RUN, "run")
+    return (parent / member).as_posix()
+
+
+def _check_collisions(files, directories, project):
+    """Compare both spelled-out and canonical paths to account for symlink aliases."""
+    for base in (None, project) if project is not None else (None,):
+        paths = {}
+        for owner, relative in files:
+            absolute = _check_project_path(relative, f"{owner} destination", base)
+            key = Path(os.path.normcase(str(absolute)))
+            if key in paths:
+                prior_owner, prior_relative = paths[key]
+                raise SpecError(
+                    f"duplicate destination path: {prior_owner} ({prior_relative}) and {owner} ({relative})"
+                )
+            paths[key] = (owner, relative)
+        for key, (owner, relative) in paths.items():
+            for ancestor in key.parents:
+                if ancestor in paths:
+                    parent_owner, parent_relative = paths[ancestor]
+                    raise SpecError(
+                        f"destination path collision: {parent_owner} ({parent_relative}) "
+                        f"is an ancestor of {owner} ({relative})"
+                    )
+        for owner, relative in directories:
+            absolute = _check_project_path(relative, f"{owner} directory", base)
+            key = Path(os.path.normcase(str(absolute)))
+            for ancestor in (key, *key.parents):
+                if ancestor in paths:
+                    file_owner, file_relative = paths[ancestor]
+                    raise SpecError(
+                        f"file/directory collision: {file_owner} ({file_relative}) conflicts with {owner} ({relative})"
+                    )
+
+
+def _validate_placements(directory, entries, project):
+    _check_project_path(directory, "directory", project)
+    files, directories = [], []
+    for name, (category, spec) in entries.items():
+        target = destination(directory, name, category, spec)
+        if category == "local" or "out" in spec:
+            files.append((name, target))
+        else:
+            directories.append((name, target))
+            if category == "url":
+                files.append((name, file_destination(directory, name, category, spec, {})))
+    _check_collisions(files, directories, project)
+    return directories
+
+
+def normalize_manifest(doc, *, project=None):
     doc = _table(doc, "manifest")
     _keys(doc, {"version", "directory", *CATEGORIES}, "manifest")
     result = {
         "version": _version(doc.get("version"), "version"),
-        "directory": _string(doc.get("directory", "data"), "directory"),
+        "directory": _path(doc.get("directory", "data"), "directory", allow_root=True),
     }
-    names = set()
-    for category in CATEGORIES:
-        entries = {}
-        for name, value in _table(doc.get(category, {}), category).items():
+    tables = {category: _table(doc.get(category, {}), category) for category in CATEGORIES}
+    owners = {}
+    for category, table in tables.items():
+        for name in table:
             _name(name)
-            if name in names:
-                raise SpecError(f"duplicate package name: {name!r}")
-            entries[name] = _spec(category, name, value)
-            names.add(name)
-        result[category] = entries
+            if name in owners:
+                raise SpecError(f"duplicate dataset name {name!r}: [{owners[name]}.{name}] and [{category}.{name}]")
+            owners[name] = category
+    entries = {}
+    for category, table in tables.items():
+        result[category] = {}
+        for name in sorted(table):
+            spec = normalize_spec(category, name, table[name])
+            entries[name] = (category, spec)
+            result[category][name] = spec
+    _validate_placements(result["directory"], entries, project)
     return result
 
 
-def _checksum(value, pending=False):
-    checksum = _string(value, "checksum")
-    if re.fullmatch(r"(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})", checksum):
-        return
-    bsd = re.fullmatch(r"bsd:([0-9]+):([0-9]+)", checksum)
-    if pending and bsd and int(bsd[1]) <= 65535:
-        return
-    raise SpecError(f"invalid checksum {checksum!r}")
-
-
-def _source_url(value, run=None, *, ftp=False):
-    url = _string(value, "url")
-    if run and url == f"sdl://{run}":
-        return
+def loads_manifest(content, *, project=None):
     try:
-        parts = urlsplit(url)
-        port = parts.port
-        if ((parts.scheme in ("https", "http") or (ftp and parts.scheme == "ftp")) and parts.hostname
-                and parts.username is None and parts.password is None
-                and not re.search(r"[\s\\]", url)
-                and (port is None or port > 0)):
-            return
-    except ValueError:
-        pass
-    raise SpecError(f"invalid source URL: {url!r}")
+        if isinstance(content, bytes):
+            content = content.decode("utf-8")
+        document = tomllib.loads(content)
+    except (ValueError, RecursionError) as exc:
+        raise SpecError(f"invalid mona.toml: {exc}") from exc
+    return normalize_manifest(document, project=project)
 
 
-def _validate_file(file, package, pending):
-    _table(file, "files entry")
-    category = package["category"]
-    path = _path(file.get("path"), "file path")
-    size = file.get("size_bytes")
-    if "size_bytes" in file and (type(size) is not int or size < 0):
-        raise SpecError(f"{path}: size_bytes must be a nonnegative integer")
-    if not pending or "checksum" in file:
-        _checksum(file.get("checksum"), pending)
+def read_manifest(path):
+    path = Path(path)
+    return loads_manifest(path.read_bytes(), project=path.parent)
+
+
+def _checksum(value):
+    checksum = _string(value, "checksum")
+    if not re.fullmatch(r"(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})", checksum):
+        raise SpecError(f"invalid checksum: {checksum!r}")
+    return checksum.lower()
+
+
+def _validate_file(file, category, name, spec, directory):
+    file = dict(_table(file, f"{name} file"))
+    path = _path(file.get("path"), f"{name} file path")
+    common = {"path", "size_bytes", "checksum"}
+    allowed = set(common)
+    if category != "local":
+        allowed.add("bsd_sum")
+    if category in ("reference", "reads"):
+        allowed.update(("member", "url"))
+    if category == "reads":
+        allowed.update(("run", "archive", "experiment", "sample", "geo_sample"))
+    _keys(file, allowed, f"{name} file {path}")
+    if "size_bytes" in file:
+        _nonnegative(file["size_bytes"], f"{path} size_bytes")
+    if "checksum" in file:
+        file["checksum"] = _checksum(file["checksum"])
+    if "bsd_sum" in file:
+        checksum = file["bsd_sum"]
+        if (not isinstance(checksum, list) or len(checksum) != 2
+                or any(type(value) is not int for value in checksum)
+                or not 0 <= checksum[0] <= 65535 or checksum[1] < 0):
+            raise SpecError(f"{path}: bsd_sum must contain a 16-bit sum and a nonnegative block count")
+        file["bsd_sum"] = list(checksum)
+
     if category == "local":
-        _keys(file, {"path", "size_bytes", "checksum"}, "local file")
-        if path != package["spec"]["path"] or size is None or not file.get("checksum", "").startswith("sha256:"):
-            raise SpecError(f"{path}: invalid local file identity")
-        return path
-    fields = {"path", "filename", "url", "size_bytes", "checksum"}
-    if category == "reads":
-        fields.update(("run", "geo_sample", "experiment"))
-    _keys(file, fields, "files entry")
-    filename = _path(file.get("filename"), "filename", component=True)
-    parts = path.split("/")
-    if len(parts) < 2 or parts[0] != package["name"] or parts[-1] != filename:
-        raise SpecError(f"{path}: expected path inside {package['name']}/ ending in {filename!r}")
-    run = None
-    if category == "reads":
-        run = _accession(file.get("run"), RUN, "run")
-        if len(parts) != 3 or parts[1] != run:
-            raise SpecError(f"{path}: reads path must include its run {run}")
-        if "geo_sample" in file:
-            _accession(file["geo_sample"], re.compile(r"GSM[0-9]+"), "geo_sample")
-        if "experiment" in file:
-            _accession(file["experiment"], re.compile(r"[SED]RX[0-9]+"), "experiment")
-    _source_url(file.get("url"), run, ftp=category == "url")
-    if category == "url":
-        spec = package["spec"]
-        if file["url"] != spec["url"] or path != f"{package['name']}/{url_filename(spec)}":
-            raise SpecError(f"{path}: URL file disagrees with its declaration")
-    return path
+        if "size_bytes" not in file or not file.get("checksum", "").startswith("sha256:"):
+            raise SpecError(f"{path}: local file requires its byte count and SHA-256")
+    elif category in ("reference", "reads"):
+        _path(file.get("member"), f"{path} archive member")
+        if "url" in file:
+            _source_url(file["url"], f"{path} url")
+        if category == "reads":
+            _accession(file.get("run"), RUN, f"{path} run")
+            _choice(file.get("archive"), ("ena", "ncbi"), f"{path} archive")
+            if "experiment" in file:
+                _accession(file["experiment"], EXPERIMENT, f"{path} experiment")
+            if "geo_sample" in file:
+                _accession(file["geo_sample"], GEO_SAMPLE, f"{path} geo_sample")
+            if "sample" in file:
+                _string(file["sample"], f"{path} sample")
+
+    expected = file_destination(directory, name, category, spec, file)
+    if path != expected:
+        raise SpecError(f"{name}: locked path {path!r} disagrees with expected path {expected!r}")
+    return _ordered(file, FILE_FIELDS)
 
 
-def _validate_package(value):
-    package = dict(_table(value, "package"))
-    name = _name(package.get("name"))
-    category = _choice(package.get("category"), CATEGORIES, "category")
-    fields = {"name", "category", "provider", "spec", "files"}
-    resolved_fields = REFERENCE_FIELDS if category == "reference" else {"accession", "format"}
-    if category in ("local", "url"):
-        fields.remove("provider")
-        resolved_fields = set()
-        if not isinstance(package.get("files"), list) or len(package["files"]) != 1:
-            raise SpecError(f"{name}: expected one {category} file")
-    _keys(package, fields | resolved_fields, f"package {name}")
-    package["spec"] = _spec(category, name, package.get("spec"))
-    if category == "reference":
-        _choice(package.get("provider"), REFERENCE_PROVIDERS, "provider")
-        declared_provider = package["spec"].get("provider")
-        if declared_provider is not None and package["provider"] != declared_provider:
-            raise SpecError(f"{name}: provider disagrees with package spec")
-        _reference_fields(package, name)
-    elif category == "reads":
-        _string(package.get("provider"), "provider")
-        for key in ("accession", "format"):
-            if package.get(key) != package["spec"][key]:
-                raise SpecError(f"{name}: {key} disagrees with package spec")
-    if not isinstance(package.get("files"), list) or not package["files"]:
-        raise SpecError(f"{name}: files must be a nonempty array of tables")
-    return package
-
-
-def validate_lock(lock, *, pending=False):
+def validate_lock(lock, *, project=None):
     lock = _table(lock, "lock")
-    _keys(lock, {"lock_version", "directory", "packages"}, "lock")
+    _keys(lock, {"lock_version", "directory", "datasets"}, "lock")
     version = _version(lock.get("lock_version"), "lock_version")
-    directory = _string(lock.get("directory"), "directory")
-    root = Path(directory).resolve()
-    if not isinstance(lock.get("packages"), list):
-        raise SpecError("packages must be an array of tables")
-    packages = []
-    names = set()
-    paths = set()
-    for value in lock["packages"]:
-        package = _validate_package(value)
-        name = package["name"]
-        if name in names:
-            raise SpecError(f"duplicate package name: {name!r}")
-        names.add(name)
-        for file in package["files"]:
-            path = _validate_file(file, package, pending)
-            # Compare both path namespaces relative to the project.
-            if package["category"] == "local":
-                path = Path.cwd() / path
-                if path.is_relative_to(root / ".tmp") or path in (Path.cwd() / "mona.toml", Path.cwd() / "mona.lock", Path.cwd() / ".mona-project.lock"):
-                    raise SpecError(f"local file uses a reserved project path: {path}")
-            else:
-                path = root / path
-            path = os.path.normcase(str(path))
-            if path in paths:
-                raise SpecError(f"duplicate destination path: {path}")
-            paths.add(path)
-        packages.append(deepcopy(package))
-    for path in paths:
-        for parent in Path(path).parents:
-            if str(parent) in paths:
-                raise SpecError(f"destination path collision: {parent} is an ancestor of {path}")
-    return {"lock_version": version, "directory": directory, "packages": packages}
+    directory = _path(lock.get("directory"), "directory", allow_root=True)
+    datasets = _table(lock.get("datasets"), "datasets")
+    for name in datasets:
+        _name(name)
+    normalized = {}
+    files = []
+    entries = {}
+    for name in sorted(datasets):
+        dataset = _table(datasets[name], f"dataset {name}")
+        category = _choice(dataset.get("category"), CATEGORIES, f"{name} category")
+        expected_keys = {"category", "spec", "files"}
+        if category == "reference":
+            expected_keys.add("resolved")
+        _keys(dataset, expected_keys, f"dataset {name}")
+        spec = normalize_spec(category, name, dataset.get("spec"))
+        entries[name] = (category, spec)
+        result = {"category": category, "spec": spec}
+        if category == "reference":
+            resolved_fields = ("provider", "assembly", "release", "annotation", "species", "taxon", "distribution")
+            resolved = _table(dataset.get("resolved"), f"{name} resolved")
+            _keys(resolved, resolved_fields, f"{name} resolved")
+            _reference_fields(resolved, f"{name} resolved", resolved_fields)
+            provider = _choice(resolved.get("provider"), REFERENCE_PROVIDERS, f"{name} resolved.provider")
+            if spec.get("provider", provider) != provider:
+                raise SpecError(f"{name}: resolved provider disagrees with specification")
+            if "distribution" in resolved and "://" in resolved["distribution"]:
+                _source_url(resolved["distribution"], f"{name} resolved.distribution")
+            result["resolved"] = _ordered(resolved, resolved_fields)
+        records = dataset.get("files")
+        if not isinstance(records, list) or not records:
+            raise SpecError(f"{name}: files must be a nonempty array of objects")
+        if len(records) != 1 and (category in ("local", "url") or "out" in spec):
+            raise SpecError(f"{name}: expected one file, found {len(records)}")
+        result["files"] = sorted(
+            (_validate_file(file, category, name, spec, directory) for file in records),
+            key=lambda file: file["path"],
+        )
+        normalized[name] = result
+        files.extend((name, file["path"]) for file in result["files"])
+    directories = _validate_placements(directory, entries, project)
+    _check_collisions(files, directories, project)
+    return {"lock_version": version, "directory": directory, "datasets": normalized}
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise SpecError(f"duplicate JSON key in mona.lock: {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise SpecError(f"invalid JSON constant in mona.lock: {value}")
+
+
+def loads_lock(content, *, project=None):
+    try:
+        if isinstance(content, bytes):
+            content = content.decode("utf-8")
+        lock = json.loads(content, object_pairs_hook=_unique_object, parse_constant=_reject_json_constant)
+    except SpecError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise SpecError(f"invalid mona.lock JSON: {exc}") from exc
+    return validate_lock(lock, project=project)
+
+
+def read_lock(path):
+    path = Path(path)
+    return loads_lock(path.read_bytes(), project=path.parent)
+
+
+def dump_lock(lock, *, project=None):
+    normalized = validate_lock(lock, project=project)
+    return json.dumps(normalized, ensure_ascii=False, allow_nan=False, indent=2) + "\n"

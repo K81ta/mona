@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from mona.models import DataError, SpecError
-from mona.providers import reads
+from mona.providers import ProviderClient, reads
 
 MD5 = "ab" * 16
 
@@ -32,6 +32,7 @@ def pair(run="SRR1", experiment="SRX1"):
     return row(
         run,
         experiment,
+        sample_accession="SRS1",
         fastq_ftp="ftp://host/R1.fastq.gz;host/R2.fastq.gz",
         fastq_md5=f"{MD5};{MD5}",
         fastq_bytes="100;110",
@@ -73,13 +74,14 @@ def test_geo_superseries_nested_deduplicated():
     assert queries == ["SRX1", "SRX2"]
     assert len(result["files"]) == 4
     assert result["files"][0] == {
-        "filename": "R1.fastq.gz",
-        "path": "seq/SRR1/R1.fastq.gz",
+        "member": "R1.fastq.gz",
+        "archive": "ena",
         "url": "https://host/R1.fastq.gz",
         "checksum": f"md5:{MD5}",
         "size_bytes": 100,
         "geo_sample": "GSM1",
         "experiment": "SRX1",
+        "sample": "SRS1",
         "run": "SRR1",
     }
 
@@ -97,15 +99,10 @@ def test_gsm_excludes_siblings_and_series_accessions():
         return [pair("SRR2", "SRX2")]
 
     result, _, _ = reads.search_reads(client_for(handler), "GSM2", "ena_fastq")
-    assert result == [
-        {
-            "run": "SRR2",
-            "archive": "ena",
-            "format": "ena_fastq",
-            "files": 2,
-            "size_bytes": 210,
-        }
-    ]
+    assert result == [dict(accession="GSM2", run="SRR2", experiment="SRX2", sample="SRS1",
+                           geo_sample="GSM2", archive="ena", format="ena_fastq", file=member,
+                           size_bytes=size, checksum=f"md5:{MD5}", status="ok")
+                      for member, size in [("R1.fastq.gz", 100), ("R2.fastq.gz", 110)]]
 
 
 @pytest.mark.parametrize(
@@ -117,6 +114,9 @@ def test_gsm_excludes_siblings_and_series_accessions():
         "SAMN1",
         "SAMEA1",
         "SAMD1",
+        "SRS1",
+        "ERS1",
+        "DRS1",
         "SRP1",
         "ERP1",
         "DRP1",
@@ -139,8 +139,9 @@ def test_direct_accessions(accession):
         ]
 
     rows, _, incomplete = reads.search_reads(client_for(handler), accession, "ena_fastq")
-    assert rows[0]["files"] == 2
+    assert len(rows) == 2 and {row["file"] for row in rows} == {"R1.fastq.gz", "R2.fastq.gz"}
     assert not incomplete
+    assert len(reads.resolve_reads(client_for(handler), "sample", {"accession": accession})["files"]) == 2
 
 
 def test_resolve_reports_every_missing_run():
@@ -170,7 +171,7 @@ def test_invalid_ena_metadata(overrides):
 
 def test_filename_conflict():
     response = [pair() | {"fastq_ftp": "host/run1/r.gz;host/run2/r.gz"}]
-    with pytest.raises(SpecError, match="Conflicting reads destination"):
+    with pytest.raises(SpecError, match="Conflicting reads members"):
         reads.resolve_reads(
             client_for(lambda req: response),
             "p",
@@ -197,7 +198,7 @@ def originals(run, unavailable=False):
 def test_original_submitted_file_and_public_access(run):
     def handler(request):
         if request.url.path.endswith("filereport"):
-            return [row(run)]
+            return []
         if request.url.path.endswith("efetch.fcgi"):
             assert request.url.params["id"] == run
             return originals(run)
@@ -210,7 +211,8 @@ def test_original_submitted_file_and_public_access(run):
     file = reads.resolve_reads(
         client_for(handler), "p", {"accession": run, "format": "submitted"}
     )["files"][0]
-    assert file["filename"] == "reads.fq.gz"
+    assert file["member"] == "reads.fq.gz"
+    assert file["archive"] == "ncbi"
     assert file["url"].endswith("/reads.fq.gz.1")
     assert file["checksum"] == f"md5:{MD5}"
 
@@ -225,7 +227,7 @@ def test_no_partial_or_paid_only_originals(http_status, other_missing):
         return [row("DRR1")]
 
     rows, messages, incomplete = reads.search_reads(client_for(handler), "DRR1", "submitted")
-    assert not rows and incomplete
+    assert [row["status"] for row in rows] == ["unavailable"] and incomplete
     assert "No public submitted files for: DRR1" in messages
 
 
@@ -256,34 +258,42 @@ def sdl(links, size=123):
     }
 
 
-def test_signed_normalized_sdl_refreshed_and_checked(monkeypatch):
+def test_signed_normalized_sdl_refreshed_and_checked():
+    requests = []
+
     def handler(request):
         if request.url.path.endswith("filereport"):
             return [row()]
-        assert request.url.params["capability"] == "zqa:r"
+        params = request.url.params
+        assert params["capability"] == "zqa:r" and params["filetype"] == "sra"
+        assert "accept-charges" not in params
+        if params.get("meta-only") == "yes":
+            requests.append("metadata")
+            payload = sdl([])
+            for file in payload["result"][0]["files"]:
+                del file["locations"]
+            return payload
+        requests.append("location")
         return sdl([{"link": "https://host/source?token=old"}])
 
     file = reads.resolve_reads(
         client_for(handler), "p", {"accession": "SRR1", "format": "sra"}
     )["files"][0]
-    assert file["url"] == "sdl://SRR1"
+    assert "url" not in file and "transfer_url" not in file
+    assert file["archive"] == "ncbi" and file["member"] == "SRR1"
+    assert requests == ["metadata", "location"]
     for size in (123, 999):
         uncached = client_for(
             lambda req, size=size: sdl(
                 [{"link": "https://host/source?token=new"}], size
             )
         )
-        with monkeypatch.context() as patch:
-            patch.setattr(
-                reads.httpx, "Client", lambda cached=uncached, **kwargs: cached
-            )
-            if size == 123:
-                assert (
-                    reads.fresh_sdl_url("SRR1", file) == "https://host/source?token=new"
-                )
-            else:
-                with pytest.raises(DataError, match="no longer matches"):
-                    reads.fresh_sdl_url("SRR1", file)
+        provider = ProviderClient(uncached)
+        if size == 123:
+            assert provider.locate({}, {"format": "sra"}, file) == "https://host/source?token=new"
+        else:
+            with pytest.raises(DataError, match="no longer matches"):
+                provider.locate({}, {"format": "sra"}, file)
 
 
 def test_sdl_picks_stable_anonymous_url():
@@ -420,10 +430,11 @@ def test_search_reports_partial_study_without_hiding_rows(monkeypatch, capsys, f
     args = ["search", "reads", "SRP1"]
     if filtered:
         args.extend(["--format", "ena_fastq"])
-    assert cli.main(args) == (2 if filtered else 0)
+    assert cli.main(args) == 0
     captured = capsys.readouterr()
-    assert "SRR1\tena\tena_fastq\t2\t210" in captured.out
-    assert "ena_fastq: 2 known run(s), 1 available, 1 missing" in captured.err
+    assert captured.out.splitlines()[0] == "accession\trun\texperiment\tsample\tgeo_sample\tarchive\tformat\tfile\tsize_bytes\tchecksum\tstatus"
+    assert f"SRP1\tSRR1\tSRX1\tSRS1\t\tena\tena_fastq\tR2.fastq.gz\t110\tmd5:{MD5}\tok" in captured.out
+    assert "SRP1\tERR2\tSRX1\t\t\t\tena_fastq\t\t\t\tunavailable" in captured.out
     assert "No public ena_fastq files for: ERR2" in captured.err
 
 
@@ -432,3 +443,94 @@ def test_files_without_published_digest_remain_resolvable():
     package = reads.resolve_reads(client, "sample", {"accession": "SRR1", "format": "ena_fastq"})
     assert len(package["files"]) == 2
     assert all("checksum" not in file and "size_bytes" not in file for file in package["files"])
+
+
+def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
+    requests = []
+    first_md5, second_md5, extra_md5 = "a" * 32, "b" * 32, "c" * 32
+
+    def handler(request):
+        params = request.url.params
+        assert params["result"] == "read_run"
+        assert set(params["fields"].split(",")) == {*reads.IDS, "fastq_ftp", "fastq_md5", "fastq_bytes"}
+        assert request.url.path.endswith("filereport")
+        requests.append(params["accession"])
+        if params["accession"] == "SRP1":
+            return [row(fastq_ftp="host/old/R1.fq.gz;host/R2.fq.gz;host/unpaired.fq.gz",
+                        fastq_md5=f"{first_md5};{second_md5};{extra_md5}", fastq_bytes="0;11;22")]
+        assert params["accession"] == "SRR1"
+        return [row(fastq_ftp="host/unpaired.fq.gz;host/R2.fq.gz;host/moved/R1.fq.gz",
+                    fastq_md5=f"{extra_md5};{second_md5};{first_md5}", fastq_bytes="22;11;0")]
+
+    provider = ProviderClient(client_for(handler))
+    spec = {"accession": "SRP1", "format": "ena_fastq"}
+    package = provider.resolve("reads", "seq", spec)
+    assert [file["member"] for file in package["files"]] == ["R1.fq.gz", "R2.fq.gz", "unpaired.fq.gz"]
+    assert [file["size_bytes"] for file in package["files"]] == [0, 11, 22]
+    assert provider.locate({}, spec, package["files"][0]) == "https://host/moved/R1.fq.gz"
+    assert requests == ["SRP1", "SRR1"]
+    assert package["files"][0]["url"] == "https://host/old/R1.fq.gz"
+
+
+def test_normalized_sra_rejects_ena_lite_and_filters_expired_sdl_locations():
+    def handler(request):
+        if request.url.path.endswith("filereport"):
+            return [row(sra_ftp="host/sralite/SRR1.sra", sra_bytes="1", sra_md5=MD5)]
+        links = [
+            {"link": "https://a/expired", "expirationDate": "2000-01-01T00:00:00Z"},
+            {"link": "https://a/expired?Expires=1"},
+            {"link": "https://a/expensive", "payRequired": True},
+            {"link": "https://a/cold", "rehydrationRequired": True},
+            {"link": "https://a/private", "encryptedForProjectId": 0},
+            {"link": "https://host/valid?token=new"},
+        ]
+        return sdl(links)
+
+    provider = ProviderClient(client_for(handler))
+    spec = {"accession": "SRR1", "format": "sra"}
+    file, = provider.resolve("reads", "seq", spec)["files"]
+    assert file["archive"] == "ncbi" and file["size_bytes"] == 123 and "url" not in file
+    assert provider.locate({}, spec, file) == "https://host/valid?token=new"
+
+
+def test_metadata_only_sdl_skips_location_lookup_when_run_is_not_public_normalized():
+    def handler(request):
+        if request.url.path.endswith("filereport"):
+            return [row()]
+        assert request.url.params["meta-only"] == "yes"
+        payload = sdl([])
+        payload["result"][0]["files"][1]["object"] = "sragap|SRR1"
+        return payload
+
+    with pytest.raises(SpecError, match="No public sra files for: SRR1"):
+        reads.resolve_reads(client_for(handler), "seq", {"accession": "SRR1", "format": "sra"})
+
+
+def test_reports_all_incomplete_catalogue_runs():
+    catalogue = [pair(run) | {"fastq_bytes": "10"} for run in ("SRR1", "SRR2")]
+    with pytest.raises(DataError, match=r"(?s)Incomplete ENA.*SRR1.*Incomplete ENA.*SRR2"):
+        reads.resolve_reads(client_for(lambda request: catalogue), "seq", {"accession": "SRP1"})
+
+
+def test_gse_resolves_only_explicitly_linked_samples_and_retrieves_missing_gsm():
+    soft = {
+        ("GSE1", "self"): "!Series_sample_id = GSM1\n!Series_sample_id = GSM2\n!Series_relation = SuperSeries of: GSE9",
+        ("GSE1", "gsm"): "^SAMPLE = GSM1\n!Sample_relation = SRA: SRX1\n^SAMPLE = GSM9\n!Sample_relation = SRA: SRX9",
+        ("GSM2", "self"): "^SAMPLE = GSM2\n!Sample_relation = SRA: SRR2",
+    }
+    accessions = []
+
+    def handler(request):
+        params = request.url.params
+        if request.url.path.endswith("acc.cgi"):
+            return soft[params["acc"], params["targ"]]
+        accession = params["accession"]
+        accessions.append(accession)
+        if accession == "SRX1":
+            return [pair()]
+        assert accession == "SRR2"
+        return [pair("SRR2", "SRX2")]
+
+    files = reads.resolve_reads(client_for(handler), "sample", {"accession": "GSE1"})["files"]
+    assert set(accessions) == {"SRX1", "SRR2"}
+    assert {(file["run"], file["geo_sample"]) for file in files} == {("SRR1", "GSM1"), ("SRR2", "GSM2")}

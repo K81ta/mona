@@ -3,7 +3,7 @@
 import re
 from html.parser import HTMLParser
 
-from . import catalog_text, checksums, file_format, make_row, metadata_matches, normalized
+from . import catalog_text, checksum_member, checksums, file_format, make_row, metadata_matches, normalized
 from ..models import DataError
 
 FTP = "https://ftp.ebi.ac.uk/pub/databases/gencode"
@@ -42,7 +42,13 @@ def search(client, spec, query=None):
             continue
         if "taxon" in spec and str(taxon) != str(spec["taxon"]):
             continue
-        wanted = str(spec.get("release", "")).removeprefix("v").upper()
+        wanted = str(spec.get("release", "")).upper().removeprefix("V")
+        if not wanted:
+            for value in (str(spec.get("annotation", "")), (query or "") if query not in ("9606", "10090") else ""):
+                match = re.fullmatch(r"(?:gencode[. ]|v)?v?(M?\d+[A-Z]?)", value, re.I)
+                if match:
+                    wanted = match[1].upper()
+                    break
         if wanted and not re.fullmatch(r"M?\d+[A-Z]?", wanted):
             continue
         if wanted and (organism == "mouse") != wanted.startswith("M"):
@@ -57,7 +63,7 @@ def search(client, spec, query=None):
             if wanted and wanted != release.upper():
                 continue
             directory = f"{FTP}/Gencode_{organism}/release_{release}"
-            metadata = dict(provider="gencode", unit=directory, species=species, taxon=taxon,
+            metadata = dict(provider="gencode", unit=_unit(organism, release), species=species, taxon=taxon,
                             assembly=assembly, release=release, annotation=f"GENCODE {release}")
             aliases = {"species": [organism], "assembly": [assembly.split(".p")[0]],
                        "annotation": [release, "v" + release, "gencode.v" + release],
@@ -77,3 +83,17 @@ def search(client, spec, query=None):
                 if not query or normalized(query) in normalized(" ".join(fields)):
                     rows.append(result)
     return rows
+
+
+def _unit(organism, release):
+    return f"gencode:{organism}:{release}"
+
+
+def locate(client, resolved, member):
+    release = resolved.get("release", "")
+    if not re.fullmatch(r"M?\d+[a-z]?", release, re.I):
+        return None
+    organism = "mouse" if release.upper().startswith("M") else "human"
+    if resolved.get("distribution") != _unit(organism, release):
+        return None
+    return checksum_member(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)

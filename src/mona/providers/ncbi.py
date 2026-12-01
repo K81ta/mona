@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 import httpx
 
 from ..models import DataError
-from . import checksums, file_format, make_row
+from . import checksum_member, checksums, file_format, make_row, private_get
 
 API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 FTP = "https://ftp.ncbi.nlm.nih.gov/genomes/all"
@@ -41,25 +41,30 @@ class _Index(HTMLParser):
             self.entries.append((name, value.endswith("/")))
 
 
-def _get(client, url, params=None):
+def _get(client, url, params=None, *, fresh=False):
     try:
-        return client.get(url, params=params)
+        return private_get(client, url, params, fresh=True) if fresh else client.get(url, params=params)
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
+        if exc.response.status_code in (404, 410):
             return None
         raise
 
 
-def _index(client, url):
-    response = _get(client, url)
+def _index_snapshot(client, url, *, fresh=False):
+    response = _get(client, url, fresh=fresh)
     if response is None:
-        return []
+        return [], url
     index = _Index()
     index.feed(response.text)
-    return index.entries
+    final = str(response.url).split("?", 1)[0].rstrip("/") + "/"
+    return index.entries, final
 
 
-def _reports(client, resource, value, source, *, historical=False, text=None):
+def _index(client, url):
+    return _index_snapshot(client, url)[0]
+
+
+def _reports(client, resource, value, source, *, historical=False, text=None, fresh=False):
     url = f"{API}/{resource}/{quote(str(value), safe='')}/dataset_report"
     params = {"page_size": 1000, "filters.assembly_source": source}
     if historical:
@@ -68,7 +73,7 @@ def _reports(client, resource, value, source, *, historical=False, text=None):
         params["filters.search_text"] = text
     seen = set()
     while True:
-        response = _get(client, url, params=params.copy())
+        response = _get(client, url, params=params.copy(), fresh=fresh)
         if response is None:
             return
         try:
@@ -140,9 +145,9 @@ def _catalog(client, spec, query, source):
 
 def _archive_id(annotation, accession, species):
     if MODERN.fullmatch(annotation):
-        return annotation if annotation.startswith(accession + "-") else ""
-    if re.fullmatch(r"RS_\d{4}_\d{2}(?:_\d+)?", annotation):
-        return f"{accession}-{annotation}"
+        return annotation.upper() if annotation.upper().startswith(accession + "-") else ""
+    if re.fullmatch(r"RS_\d{4}_\d{2}(?:_\d+)?", annotation, re.I):
+        return f"{accession}-{annotation.upper()}"
     if NUMERIC.fullmatch(annotation):
         return annotation
     prefix = f"NCBI {species} Annotation Release "
@@ -151,10 +156,10 @@ def _archive_id(annotation, accession, species):
     return ""
 
 
-def _directories(client, accession, taxon, species, annotation):
+def _directories(client, accession, taxon, species, annotation, *, fresh=False):
     if annotation:
         release = _archive_id(annotation, accession, species)
-        if not release or not accession.startswith("GCF_"):
+        if not release or not taxon or not accession.startswith("GCF_"):
             return
         parent = f"{FTP}/annotation_releases/{taxon}/{quote(release, safe='')}/"
         if MODERN.fullmatch(release):
@@ -163,7 +168,8 @@ def _directories(client, accession, taxon, species, annotation):
     else:
         digits = accession.split("_")[1].split(".")[0]
         parent = f"{FTP}/{accession[:3]}/{digits[:3]}/{digits[3:6]}/{digits[6:]}/"
-    for name, directory in _index(client, parent):
+    entries, parent = _index_snapshot(client, parent, fresh=fresh)
+    for name, directory in entries:
         if directory and name.startswith(accession + "_"):
             yield f"{parent}{quote(name, safe='')}/", release if annotation else ""
 
@@ -179,6 +185,17 @@ def _files(client, url):
     yield from sorted(files.items())
 
 
+def _annotation_file(path):
+    name = PurePosixPath(path).name.removesuffix(".gz")
+    return bool(re.search(r"_(?:genomic\.(?:gff3?|gtf|gbff)|rna(?:_from_genomic)?\.|"
+                          r"protein\.|cds_from_genomic\.|translated_cds\.|feature_(?:table|count)\."
+                          r"|annotation_hashes\.)", name))
+
+
+def _distribution(accession, annotation):
+    return f"annotation:{accession}:{annotation}" if annotation else f"assembly:{accession}"
+
+
 def search(client, spec, query=None):
     provider = spec["provider"]
     prefix, source = SOURCE[provider]
@@ -192,7 +209,7 @@ def search(client, spec, query=None):
     visited = set()
     for report in _catalog(client, spec, query, source):
         accession = report["accession"]
-        if (not ACCESSION.fullmatch(accession) or not accession.startswith(prefix)
+        if (not ACCESSION.fullmatch(accession) or "." not in accession or not accession.startswith(prefix)
                 or accession in visited):
             continue
         visited.add(accession)
@@ -210,25 +227,78 @@ def search(client, spec, query=None):
             continue
         if spec.get("release") and str(spec["release"]) != release:
             continue
-        latest = report.get("annotation_info", {}).get("name", "")
+        latest_name = report.get("annotation_info", {}).get("name") or ""
+        if not isinstance(latest_name, str):
+            raise DataError(f"Invalid NCBI annotation name for {accession}")
+        latest = _archive_id(latest_name, accession, species) or latest_name
         archive = requested_annotation
-        if provider == "ncbi_genbank" and requested_annotation == latest:
+        if provider == "ncbi_genbank" and requested_annotation in (latest, latest_name):
             archive = ""
         for url, archive_id in _directories(client, accession, taxon, species, archive):
-            annotation = archive_id or latest
-            metadata = {
-                "unit": url, "provider": provider, "taxon": taxon, "species": species,
-                "assembly": accession, "release": release, "annotation": annotation,
-            }
-            # Datasets already matched unscoped taxonomic names and free-text terms.
-            terms = (taxon, *names, *aliases, annotation, release)
-            match_metadata = any(_norm(query) in _norm(v) for v in terms if v)
+            annotation_files = None
             for path, checksum in _files(client, url):
                 fmt = file_format(path)
                 ext = PurePosixPath(path.removesuffix(".gz")).suffix.lstrip(".").lower()
                 if requested_format and requested_format not in (fmt, ext):
                     continue
+                annotation = archive_id or (latest if _annotation_file(path) else "")
+                if requested_annotation and not annotation:
+                    continue
+                # Datasets already matched unscoped taxonomic names and free-text terms.
+                terms = (taxon, *names, *aliases, annotation, release)
+                match_metadata = any(_norm(query) in _norm(v) for v in terms if v)
                 if filter_query and not match_metadata and _norm(query) not in _norm(path):
                     continue
-                rows.append(make_row(metadata, url.rstrip("/"), path, checksum))
+                member_url = url
+                if annotation and not archive_id and provider == "ncbi_refseq":
+                    if annotation_files is None:
+                        annotation_files = {
+                            member: (directory, digest)
+                            for directory, _ in _directories(client, accession, taxon, species, annotation)
+                            for member, digest in _files(client, directory)
+                        }
+                    member_url, checksum = annotation_files.get(path, (url, checksum))
+                metadata = {
+                    "unit": _distribution(accession, annotation), "provider": provider,
+                    "taxon": taxon, "species": species, "assembly": accession,
+                    "release": release, "annotation": annotation,
+                }
+                rows.append(make_row(metadata, member_url.rstrip("/"), path, checksum))
     return rows
+
+
+def _locate_in_directories(client, directories, member):
+    for url, _ in directories:
+        entries, final = _index_snapshot(client, url, fresh=True)
+        listed = {name for name, directory in entries if not directory}
+        if "md5checksums.txt" in listed:
+            row = checksum_member(client, final + "md5checksums.txt", member)
+            if row is not None:
+                return row
+        if member in listed:
+            return {"url": final + quote(member)}
+    return None
+
+
+def locate(client, resolved, member):
+    accession = resolved.get("assembly", "")
+    provider = resolved["provider"]
+    prefix, source = SOURCE[provider]
+    annotation = resolved.get("annotation", "")
+    taxon = resolved.get("taxon")
+    species = resolved.get("species", "")
+    if (not ACCESSION.fullmatch(accession) or "." not in accession or not accession.startswith(prefix)
+            or resolved.get("distribution") != _distribution(accession, annotation)):
+        return None
+    if annotation:
+        row = _locate_in_directories(client, _directories(client, accession, taxon, species, annotation, fresh=True), member)
+        if row:
+            return row
+        # Some files are present only in the current assembly directory. Reuse
+        # that location only while it still belongs to the locked annotation.
+        latest = [report.get("annotation_info", {}).get("name") or ""
+                  for report in _reports(client, "accession", accession, source, historical=True, fresh=True)
+                  if report["accession"] == accession]
+        if annotation not in {_archive_id(name, accession, species) or name for name in latest if isinstance(name, str)}:
+            return None
+    return _locate_in_directories(client, _directories(client, accession, taxon, species, "", fresh=True), member)
