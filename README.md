@@ -19,31 +19,32 @@ Install Git first. If you need Pixi on Linux or macOS, run the installer below a
 curl -fsSL https://pixi.sh/install.sh | sh
 ```
 
-Create a workspace and install mona v0.2.0 with the aria2 downloader.
+Create a workspace and install mona from main with the aria2 downloader.
 
 ```sh
 pixi init mona-example
 cd mona-example
 pixi add 'python>=3.11' 'aria2>=1.35.0'
-pixi add --pypi 'mona-biodata @ git+https://github.com/K81ta/mona.git@v0.2.0'
+pixi add --pypi 'mona-biodata @ git+https://github.com/K81ta/mona.git@main'
 ```
 
 ### Download your first reference
 
-Register the human mitochondrial chromosome from Ensembl release 116. `add` checks the selection against the archive, writes `mona.toml` and `mona.lock`, and reports one file with 5,400 known download bytes.
+Declare the human mitochondrial chromosome from Ensembl release 116 in `mona.toml`.
 
 ```sh
 pixi run mona init
 pixi run mona add reference mt \
   --provider ensembl --species homo_sapiens --release 116 \
-  --format fasta --file '*.dna.chromosome.MT.fa.gz' --extract
+  --format fasta --file '*.dna.chromosome.MT.fa.gz'
 ```
 
-Download and extract the locked file, then check the FASTA header.
+Lock the archive bytes, verify the installation, and read the compressed FASTA header. For this numbered Ensembl release, locking downloads the file to compute its SHA-256.
 
 ```sh
+pixi run mona lock
 pixi run mona install
-head -n 1 data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa
+gzip -dc data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz | head -n 1
 ```
 
 The example produces this FASTA header.
@@ -57,3 +58,5 @@ The example produces this FASTA header.
 Commit `mona.toml` and `mona.lock` together. A collaborator or CI can run `mona install` in that directory. If the files disagree, installation stops before downloading. An edited file at a destination is preserved and mona reports the path.
 
 After editing `mona.toml` by hand, run `mona lock` and review the diff. To check the archive again for an unchanged declaration, run `mona lock --refresh mt`. Files dropped from the lock remain on disk.
+
+Projects created with v0.2.0 use schema v1. Run `mona migrate` to preserve their selected archives and produce a v2 lock. Review any compressed output paths reported by the command. [Migration and lock behavior](docs/commands.md#migrate-a-v1-project)

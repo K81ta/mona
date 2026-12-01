@@ -23,7 +23,7 @@ class Catalogue:
 
 def resolve(client, spec):
     package = resolve_reference(client, "genome", spec)
-    validate_lock({"lock_version": 1, "directory": "data", "packages": [package]})
+    validate_lock({"lock_version": 2, "directory": "data", "packages": [package]}, pending=True)
     return package
 
 
@@ -41,15 +41,14 @@ def legacy():
 
 def test_numeric_release_union_preserves_exact_paths_and_digest(legacy):
     spec = {"provider": "ensembl", "release": "116", "species": "felis_catus",
-            "files": ["Felis_catus.F.catus.dna.chromosome.*.fa.gz", "*chromosome.B.fa.gz"],
-            "extract": True}
+            "files": ["Felis_catus.F.catus.dna.chromosome.*.fa.gz", "*chromosome.B.fa.gz"]}
     package = resolve(legacy, spec)
     files = package["files"]
     assert [f["path"] for f in files] == [
-        "genome/Felis_catus.F.catus.dna.chromosome.A.fa",
-        "genome/Felis_catus.F.catus.dna.chromosome.B.fa"]
+        "genome/Felis_catus.F.catus.dna.chromosome.A.fa.gz",
+        "genome/Felis_catus.F.catus.dna.chromosome.B.fa.gz"]
     assert [f["checksum"] for f in files] == ["bsd:12345:2", "bsd:12346:3"]
-    assert all(f["size_bytes"] == 1234 and f["extract"] for f in files)
+    assert all(f["size_bytes"] == 1234 for f in files)
     assert len(legacy.heads) == 2
 
 
@@ -102,14 +101,14 @@ def test_calendar_release_resolves_catalogued_build_and_lazy_md5():
         url.rsplit("/", 1)[0] + "/md5sum.txt": md5 + "  genes.gtf.bgz",
     })
     spec = {"provider": "ensembl", "assembly": "GCA_123456789.1", "format": "gtf",
-            "file": "geneset/*.gtf.bgz", "extract": True}
+            "file": "geneset/*.gtf.bgz"}
     rows = search_reference(client, spec, query="cat")
     assert [row["url"] for row in rows] == [url]
     assert not client.heads
     package = resolve(client, spec)
     assert package["release"] == "2026-07"
     assert package["files"][0]["checksum"] == "md5:" + md5
-    assert package["files"][0]["path"] == "genome/geneset/genes.gtf"
+    assert package["files"][0]["path"] == "genome/geneset/genes.gtf.bgz"
 
 
 def test_gencode_releases_and_filtered_files():

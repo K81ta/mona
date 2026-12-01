@@ -4,10 +4,10 @@ title: Manifest reference
 
 # Manifest reference
 
-Declare the data packages for a project in `mona.toml`. This example selects the mitochondrial chromosome from Ensembl release 116 and installs the decompressed FASTA at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa`.
+Declare the data packages for a project in `mona.toml`. This example selects the mitochondrial chromosome from Ensembl release 116 and installs the compressed FASTA at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz`.
 
 ```toml
-version = 1
+version = 2
 
 [reference.mt]
 provider = "ensembl"
@@ -15,19 +15,20 @@ species = "homo_sapiens"
 release = "116"
 format = "fasta"
 file = "*.dna.chromosome.MT.fa.gz"
-extract = true
 ```
 
 ## Project settings
 
 | Field | TOML type | Meaning |
 | --- | --- | --- |
-| `version` | Integer, required | Set to `1`. |
+| `version` | Integer, required | Set to `2`. |
 | `directory` | String, default `"data"` | Installation root. Relative paths start at the project directory. |
 | `[reference.<name>]` | Table, optional | Declare one reference package. |
 | `[reads.<name>]` | Table, optional | Declare one sequencing reads package. |
+| `[local.<name>]` | Table, optional | Verify one project-relative file. |
+| `[url.<name>]` | Table, optional | Download one file from its URL. |
 
-Choose a unique name across both table types. mona uses the name as a directory under `directory`. Use a single path component such as `mt` or `reads`. The names `.`, `..`, and `.tmp`, path separators, and drive prefixes are invalid. Quote a name containing a literal dot, for example `[reference."mt.v1"]`.
+Choose a unique name across all four table types. For downloads, mona uses the name as a directory under `directory`. Use a single path component such as `mt` or `reads`. The names `.`, `..`, and `.tmp`, path separators, and drive prefixes are invalid. Quote a name containing a literal dot, for example `[reference."mt.v1"]`.
 
 ## Reference packages
 
@@ -44,7 +45,6 @@ Combine the filters below to select files from one published distribution. Every
 | `format` | String | Published file format, for example `"fasta"`, `"gtf"`, or `"gff3"`. Available formats depend on the distribution. |
 | `file` | String | One glob pattern that must match exactly one file. |
 | `files` | Nonempty array of strings | Each pattern must match at least one file. mona selects their union and counts overlapping matches once. |
-| `extract` | Boolean, default `false` | Set to `true` to decompress every selected file. Each filename must end in `.gz` or `.bgz`. |
 
 Use either `file` or `files`. Patterns match the full, case-sensitive path relative to the distribution directory. Use `/` between components. The wildcard `*` matches any number of characters, including `/`, and `?` matches one character. For example, `files = ["*.dna.chromosome.*.fa.gz"]` selects matching chromosome FASTAs.
 
@@ -61,14 +61,26 @@ Use either `file` or `files`. Patterns match the full, case-sensitive path relat
 | --- | --- | --- |
 | `accession` | String, required | An uppercase accession prefix followed by digits. [Supported accession prefixes](commands.md#search-public-data) |
 | `format` | String, required | `"ena_fastq"` for archive-distributed FASTQ files, `"submitted"` for original submitted files, or `"sra"` for SRA Normalized files. |
-| `extract` | Boolean, default `false` | Set to `true` to decompress gzip files. Every selected file must have a `.gz` or `.bgz` suffix. |
 
 mona resolves the accession to its public sequencing runs and records the files for every run in `mona.lock`. If any run lacks the requested format, resolution stops and reports the affected runs.
 
+## Local and URL packages
+
+```toml
+[local.sample]
+path = "inputs/sample_R1.fastq.gz"
+
+[url.annotation]
+url = "https://example.org/releases/v1/genes.gtf.gz"
+filename = "genes.gtf.gz"
+```
+
+`local.path` is relative to the project and verified in place. Distribute local files separately. For a URL, use HTTP, HTTPS or FTP and an optional single-component `filename` (default: URL basename). Use a stable address that can be shared without credentials. SSH-transferred files can be declared as local inputs.
+
 ## Lock and install paths
 
-Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and checksums or byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
+Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and MD5 or SHA-256 hashes and known byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
 
-Run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. With `extract = true`, mona removes the compression suffix from the installed filename. The lock retains the original filename for download and verification.
+Run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. URL files install under `<directory>/<name>/<filename>`. All archives retain their distribution bytes.
 
 [Lockfile fields and metadata cache](reference/lockfile.md) · [Reproduce a shared project](guides/shared-project.md)

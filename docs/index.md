@@ -29,10 +29,11 @@ mona init
 mona add reference mt \
   --provider ensembl --release 116 \
   --species homo_sapiens \
-  --format fasta --extract --file \
+  --format fasta --file \
   '*.dna.chromosome.MT.fa.gz'
+mona lock
 mona install
-ls data/mt/
+gzip -dc data/mt/*.fa.gz | head -n 1
 ```
 
-The extracted FASTA is in `data/mt/`.
+The compressed FASTA is in `data/mt/`.

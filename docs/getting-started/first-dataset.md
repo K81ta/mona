@@ -17,19 +17,20 @@ You now have a `mona.toml` in this directory. Run the rest of the example here.
 ```sh
 mona add reference mt \
   --provider ensembl --species homo_sapiens --release 116 \
-  --format fasta --file '*.dna.chromosome.MT.fa.gz' --extract
+  --format fasta --file '*.dna.chromosome.MT.fa.gz'
 ```
 
-`mt` is the local name for this dataset. Open `mona.toml` to see your selection and `mona.lock` to see the file mona found. The download happens in the next step.
+`mt` is the local name for this dataset. Open `mona.toml` to see your declaration. The next command, `mona lock`, downloads this Ensembl archive to calculate its SHA-256.
 
 ## Download and check the FASTA
 
 ```sh
+mona lock
 mona install
-head -n 1 data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa
+gzip -dc data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz | head -n 1
 ```
 
-Look for a FASTA header beginning with `>MT`. The file is ready for tools that read uncompressed FASTA.
+Look for a FASTA header beginning with `>MT`. Tools that require uncompressed FASTA can decompress it downstream.
 
 ## Share the result
 

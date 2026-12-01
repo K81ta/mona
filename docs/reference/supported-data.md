@@ -22,3 +22,7 @@ Start with a run, experiment, study, BioProject, BioSample, GEO series or GEO sa
 | `sra` | SRA Normalized archives |
 
 [Look up accession prefixes](../commands.md#search-public-data) · [Get reads and estimate download size](../guides/sequencing-reads.md)
+
+## Project inputs
+
+Use `local` for files supplied with a project and `url` for HTTP, HTTPS or FTP downloads. [Manifest examples](../manifest.md#local-and-url-packages)

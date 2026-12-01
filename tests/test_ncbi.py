@@ -162,13 +162,13 @@ def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
             return httpx.Response(200, headers={"content-length": "982643210"})
 
     client = SizeClient(routes)
-    spec = {"provider": "ncbi_genbank", "assembly": GEN, "file": filename, "extract": False}
+    spec = {"provider": "ncbi_genbank", "assembly": GEN, "file": filename}
     package = resolve_reference(client, "cow", spec)
-    lock = validate_lock({"lock_version": 1, "directory": "data", "packages": [package]})
+    lock = validate_lock({"lock_version": 2, "directory": "data", "packages": [package]})
     entry, = lock["packages"][0]["files"]
     assert "annotation" not in package
     assert entry == {"path": "cow/" + filename, "filename": filename, "url": url + filename,
-                     "size_bytes": 982643210, "checksum": "md5:" + digest, "extract": False}
+                     "size_bytes": 982643210, "checksum": "md5:" + digest}
 
 
 @pytest.mark.parametrize("body", ["broken", "[]", {"reports": 1}, {"reports": [{}]},

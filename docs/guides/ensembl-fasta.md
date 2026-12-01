@@ -14,10 +14,11 @@ In your analysis directory, run `mona init` if you are starting a new project. R
 ```sh
 mona add reference chr22 --provider ensembl --species homo_sapiens --release 116 \
   --format fasta --file '*.dna.chromosome.22.fa.gz'
+mona lock
 mona install --only chr22
 ls data/chr22/
 ```
 
-With the default installation directory, the result is `data/chr22/Homo_sapiens.GRCh38.dna.chromosome.22.fa.gz`. To have mona unpack it, include `--extract` when adding the package.
+With the default installation directory, the result is `data/chr22/Homo_sapiens.GRCh38.dna.chromosome.22.fa.gz`.
 
 If several files match, narrow the pattern to the file you want. To intentionally select multiple files from the same distribution, use `--files` with quoted patterns. [File selection rules](../manifest.md#reference-packages)

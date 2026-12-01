@@ -1,10 +1,10 @@
 """Compare declarations and reuse the file sets of unchanged packages."""
 
-from .models import SpecError, normalize_manifest, validate_lock
+from .models import CATEGORIES, SpecError, normalize_manifest, validate_lock
 
 
 def _declarations(manifest):
-    for category in ("reference", "reads"):
+    for category in CATEGORIES:
         for name, spec in manifest[category].items():
             yield (category, name), spec
 
@@ -24,7 +24,7 @@ def locked_matches(manifest, lock):
 
 def plan(manifest, old_lock_or_None, resolve, refresh=()):
     manifest = normalize_manifest(manifest)
-    previous = {} if old_lock_or_None is None else _index(validate_lock(old_lock_or_None))
+    previous = {} if old_lock_or_None is None else _index(old_lock_or_None)
     declarations = dict(_declarations(manifest))
     refresh = set(refresh)
     unknown = refresh - {name for _, name in declarations}
@@ -33,9 +33,11 @@ def plan(manifest, old_lock_or_None, resolve, refresh=()):
     packages = []
     for (category, name), spec in declarations.items():
         package = previous.get((category, name))
+        if category == "local" and package and package["spec"] != spec and name not in refresh:
+            raise SpecError(f"{name}: local path changed; run mona lock --refresh {name}")
         if package is None or package["spec"] != spec or name in refresh:
             package = resolve(category, name, spec)
             if (package.get("category"), package.get("name"), package.get("spec")) != (category, name, spec):
                 raise SpecError(f"resolved package disagrees with its declaration: {name}")
         packages.append(package)
-    return validate_lock({"lock_version": 1, "directory": manifest["directory"], "packages": packages})
+    return validate_lock({"lock_version": 2, "directory": manifest["directory"], "packages": packages}, pending=True)

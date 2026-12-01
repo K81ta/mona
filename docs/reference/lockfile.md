@@ -4,12 +4,12 @@
 
 | Field | Meaning |
 | --- | --- |
-| `lock_version` | Lockfile format version (currently integer `1`). |
+| `lock_version` | Lockfile format version (currently integer `2`). |
 | `directory` | Root directory for the installed data. |
-| `packages` | Resolved packages, each with its name, category, provider, declaration (`spec`) and selected files. |
-| `packages.files` | File records with the source `url`, archive `filename`, installed `path` relative to the root, extraction setting and available verification information (`checksum`, `size_bytes`, or both). Read records identify the run. |
+| `packages` | Resolved packages, each with its name, category, provider (for public archives), declaration (`spec`) and selected files. |
+| `packages.files` | Every file has a `path` and a `checksum` prefixed with `md5:` or `sha256:`. Remote files also record `url`, archive `filename`, and any known `size_bytes`. Local files record their project-relative path, SHA-256 and size. Remote paths are relative to the installation root. Read records identify the run. |
 
-`mona add` and `mona lock` generate these records. After changing a manifest by hand, run `mona lock` to resolve it. [Lock updates](../commands.md#resolve-or-refresh-a-lock) · [Installation behavior](../commands.md#install-files)
+`mona lock` generates these records. After changing a manifest by hand, run `mona lock` to resolve it. [Lock updates](../commands.md#resolve-or-refresh-a-lock) · [Installation behavior](../commands.md#install-files)
 
 ## Metadata cache
 
