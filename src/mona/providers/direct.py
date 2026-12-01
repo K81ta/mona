@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..models import DataError
+from ..models import DataError, normalize_checksum
 from . import private_head
 
 
@@ -62,6 +62,10 @@ def resolve_url(client, name, spec):
     """Return one file with available size and representation digest metadata."""
     url = spec["url"]
     entry = {}
+    declared = None
+    if "checksum" in spec:
+        declared = normalize_checksum(spec["checksum"])
+        entry["checksum"] = declared
     result = {"files": [entry]}
     if urlsplit(url).scheme == "ftp":
         return result
@@ -84,10 +88,14 @@ def resolve_url(client, name, spec):
     # ETag is a validator, not a content digest.
     digests = {}
     for algorithm, value in _digests(headers):
+        published = f"{algorithm}:{value}"
+        if declared is not None and declared.startswith(f"{algorithm}:") and declared != published:
+            raise DataError(f"{name}: declared checksum {declared} disagrees with the published checksum {published}")
         if digests.setdefault(algorithm, value) != value:
             raise DataError(f"{name}: conflicting published {algorithm} representation digests")
-    for algorithm in ("sha256", "md5"):
-        if algorithm in digests:
-            entry["checksum"] = f"{algorithm}:{digests[algorithm]}"
-            break
+    if declared is None:
+        for algorithm in ("sha256", "md5"):
+            if algorithm in digests:
+                entry["checksum"] = f"{algorithm}:{digests[algorithm]}"
+                break
     return result

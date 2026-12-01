@@ -166,7 +166,7 @@ def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
     entry, = package["files"]
     assert "annotation" not in package["resolved"]
     assert entry == {"path": "data/cow/" + filename, "member": filename, "url": url + filename,
-                     "size_bytes": 982643210, "checksum": "md5:" + digest}
+                     "size_bytes": 982643210, "checksum": "md5:" + digest, "checksum_source": "provider-published"}
 
 
 def test_implicit_refseq_annotation_selects_official_archived_distribution():

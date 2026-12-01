@@ -25,4 +25,4 @@ Start with a run, experiment, study, archive sample, BioProject, BioSample, GEO 
 
 ## Project inputs
 
-Use `local` for files supplied separately at a project-relative path and `url` for HTTP, HTTPS, or FTP downloads. mona installs the original distribution bytes without changing the file format. [Local and URL declaration examples](../manifest.md#local-and-url-datasets)
+Use `local` for files supplied separately at one or more explicit project-relative paths. Use `url` for direct HTTP, HTTPS, or FTP downloads such as GEO supplementary files, release-specific UCSC files, or files from a specific Zenodo record version. You can declare an expected MD5 or SHA-256 for a direct URL. mona installs the original distribution bytes without changing the file format. [Local and URL declaration examples](../manifest.md#local-and-url-datasets)
