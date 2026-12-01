@@ -1,4 +1,6 @@
 import gzip
+import sqlite3
+from contextlib import closing
 
 import httpx
 import pytest
@@ -34,8 +36,31 @@ def test_cache_survives_client_close_and_refresh_replaces_entry():
             client.get(url, {"page": 3})
     with MetadataClient(refresh=True, transport=httpx.MockTransport(respond)) as client:
         assert client.get(url, {"page": 2}).json()["generation"] == 3
+        assert client.get(url, {"page": 2}).json()["generation"] == 3
     with MetadataClient(transport=httpx.MockTransport(no_network)) as client:
         assert client.get(url, {"page": 2}).json()["generation"] == 3
+
+
+def test_failed_cache_replacement_keeps_complete_previous_response(tmp_path):
+    url = "https://example.org/catalog"
+
+    def respond(version):
+        def handler(request):
+            if str(request.url) == url:
+                return httpx.Response(302, headers={"location": f"{url}/{version}"})
+            return httpx.Response(200, text=version, headers={"etag": version})
+        return httpx.MockTransport(handler)
+
+    with MetadataClient(transport=respond("first")) as client:
+        client.get(url)
+    with closing(sqlite3.connect(tmp_path / "metadata-v3.db")) as db:
+        db.execute("""CREATE TRIGGER reject_write BEFORE INSERT ON responses
+                      BEGIN SELECT RAISE(ABORT, 'simulated cache write failure'); END""")
+    with MetadataClient(refresh=True, transport=respond("second")) as client:
+        assert client.get(url).text == "second"
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        cached = client.get(url)
+        assert (str(cached.url), cached.headers["etag"], cached.text) == (f"{url}/first", "first", "first")
 
 
 def test_ncbi_key_scoped_to_https_api_and_removed_on_redirect(tmp_path, monkeypatch):
@@ -111,12 +136,20 @@ def test_online_metadata_expires_and_offline_replays(status, ttl, monkeypatch):
         assert calls == ["GET", "GET"]
 
 
-def test_forbidden_response_is_rechecked():
-    statuses = iter([403, 200])
-    with MetadataClient(transport=httpx.MockTransport(lambda r: httpx.Response(next(statuses)))) as client:
+def test_forbidden_refresh_invalidates_previous_response_and_is_rechecked():
+    url = "https://example.org/data"
+    statuses = iter([200, 403, 200])
+    transport = httpx.MockTransport(lambda r: httpx.Response(next(statuses)))
+    with MetadataClient(transport=transport) as client:
+        client.get(url)
+    with MetadataClient(refresh=True, transport=transport) as client:
         with pytest.raises(httpx.HTTPStatusError):
-            client.get("https://example.org/data")
-        assert client.get("https://example.org/data").status_code == 200
+            client.get(url)
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        with pytest.raises(DataError, match="offline metadata cache miss"):
+            client.get(url)
+    with MetadataClient(transport=transport) as client:
+        assert client.get(url).status_code == 200
 
 
 def test_private_catalogue_reuses_selection_within_invocation_but_renews_location(tmp_path):
@@ -149,4 +182,46 @@ def test_private_error_omits_signed_query_and_redirect(tmp_path):
             client.head_private("https://example.org/source?token=original-secret")
     assert "403" in str(caught.value)
     assert "secret" not in str(caught.value)
+    assert all(b"secret" not in file.read_bytes() for file in tmp_path.iterdir() if file.is_file())
+
+
+def test_private_head_errors_omit_temporary_archive_path():
+    signed = "https://files.example.org/sdlr/secret-path-token"
+    with MetadataClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))) as client:
+        with pytest.raises(httpx.HTTPStatusError, match="503") as caught:
+            client.head_private(signed)
+        assert "secret-path-token" not in str(caught.value)
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        with pytest.raises(DataError, match="offline metadata cache miss") as caught:
+            client.head(signed)
+        assert "secret-path-token" not in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [200, 404])
+@pytest.mark.parametrize("location", ["/releases/v3/?X-Amz-Signature=secret", "/sdlr/secret/"])
+def test_public_catalogue_redirect_to_signed_location_stays_private(tmp_path, status, location):
+    url = "https://example.org/catalog"
+    signed = "https://files.example.org" + location
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        if str(request.url) == url:
+            return httpx.Response(302, headers={"location": signed})
+        return httpx.Response(status, text=signed)
+
+    with MetadataClient(transport=httpx.MockTransport(respond)) as client:
+        for _ in range(2):
+            if status == 200:
+                response = client.get(url)
+                assert response.text == signed
+                assert response.url.join("member.fna") == httpx.URL(signed).join("member.fna")
+            else:
+                with pytest.raises(httpx.HTTPStatusError) as caught:
+                    client.get(url)
+                assert "secret" not in str(caught.value)
+    assert calls == [url, signed]
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        with pytest.raises(DataError, match="offline metadata cache miss"):
+            client.get(url)
     assert all(b"secret" not in file.read_bytes() for file in tmp_path.iterdir() if file.is_file())

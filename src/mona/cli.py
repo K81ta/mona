@@ -201,25 +201,25 @@ def _init(args):
     return 0
 
 
-def _read_lock(before):
+def _read_lock(before, project):
     if before is None:
         return None
     try:
-        return models.loads_lock(before)
+        return models.loads_lock(before, project=project)
     except SpecError as exc:
         raise SpecError(f"Cannot read mona.lock: {exc}\nRestore a valid v3 copy of mona.lock.") from exc
 
 
-def _require_consistent(manifest, lock, project, *, allow_first=False):
-    if lock is None and allow_first and not planner.declarations(manifest):
+def _require_consistent(changes, *, allow_first=False):
+    if allow_first and changes.old_directory is None and not changes.current:
         return
-    differences, hints = planner.lock_reconciliation(manifest, lock, project=project)
+    differences, hints = changes.reconciliation()
     if differences:
         raise SpecError("mona.lock differs from mona.toml:\n  " + "\n  ".join(differences) + "\n"
                         + "\n".join(hints))
 
 
-def _resolve(manifest, old, project, *, refresh=(), report=None):
+def _resolve(changes, project, *, refresh=(), report=None):
     with ExitStack() as stack:
         metadata_clients = {}
         catalog_clients = {}
@@ -239,7 +239,7 @@ def _resolve(manifest, old, project, *, refresh=(), report=None):
                 catalog_clients[renew] = providers.ProviderClient(metadata)
             return catalog_clients[renew].resolve(category, name, spec)
 
-        return planner.plan(manifest, old, resolve, refresh, project=project, report=report)
+        return planner.plan_changes(changes, resolve, refresh, project=project, report=report)
 
 
 def _report_lock(lock, only=None):
@@ -249,12 +249,11 @@ def _report_lock(lock, only=None):
         _diagnostic("Run mona install --pin to record pending content digests.")
 
 
-def _add(args, project, manifest_file, lock_file, before, manifest):
-    old = _read_lock(before[lock_file])
-    _require_consistent(manifest, old, project, allow_first=True)
+def _add(args, project, manifest_file, lock_file, before, changes, old):
+    _require_consistent(changes, allow_first=True)
     spec = _spec(args)
     declaration = args.category, models.normalize_spec(args.category, args.name, spec)
-    existing = planner.declarations(manifest).get(args.name)
+    existing = changes.current.get(args.name)
     if existing is not None:
         differences = planner.declaration_differences(*existing, *declaration)
         if differences:
@@ -270,44 +269,35 @@ def _add(args, project, manifest_file, lock_file, before, manifest):
     if args.category not in doc:
         doc.add(args.category, tomlkit.table())
     doc[args.category][args.name] = spec
-    proposed = models.normalize_manifest(doc.unwrap(), project=project)
-    lock = _resolve(proposed, old, project)
-    _commit(before, {manifest_file: tomlkit.dumps(doc), lock_file: models.dump_lock(lock, project=project)})
+    proposed = models.normalize_manifest(doc.unwrap(), check_placements=False)
+    lock = _resolve(planner.DeclarationChanges(proposed, old), project)
+    _commit(before, {manifest_file: tomlkit.dumps(doc), lock_file: models.serialize_lock(lock)})
     _report_lock(lock, [args.name])
     return 0
 
 
-def _lock(args, project, lock_file, before, manifest):
-    old = _read_lock(before[lock_file])
+def _lock(args, project, lock_file, before, changes):
     messages = []
-    lock = _resolve(manifest, old, project, refresh=args.refresh, report=messages.append)
-    _commit(before, {lock_file: models.dump_lock(lock, project=project)})
+    lock = _resolve(changes, project, refresh=args.refresh, report=messages.append)
+    _commit(before, {lock_file: models.serialize_lock(lock)})
     _report_lock(lock)
     for message in messages:
         _diagnostic(message)
     return 0
 
 
-def _unpinned(lock, only=None):
-    return [f"{name}: {file['path']}"
-            for name, dataset in lock["datasets"].items() if only is None or name in only
+def _unpinned(lock):
+    return [f"{name}: {file['path']}" for name, dataset in lock["datasets"].items()
             for file in dataset["files"] if "checksum" not in file]
 
 
-def _install(args, project, lock_file, before, manifest):
-    lock = _read_lock(before[lock_file])
-    _require_consistent(manifest, lock, project)
-    only = None if args.only is None else tuple(dict.fromkeys(args.only))
-    if only is not None:
-        missing = set(only) - lock["datasets"].keys()
-        if missing:
-            raise SpecError("unknown dataset: " + ", ".join(sorted(missing)))
+def _install(args, project, lock_file, before, changes, lock):
+    _require_consistent(changes)
+    selected = fetcher.select_files(lock, args.only)
     if args.check:
-        rows = fetcher.check(lock, project, only=only)
+        rows = fetcher.check(selected, project)
         _write_tsv(CHECK_COLUMNS, rows)
         return int(any(row["status"] != "ok" for row in rows))
-    if not args.pin and (pending := _unpinned(lock, only)):
-        raise SpecError("unpinned files:\n  " + "\n  ".join(pending) + "\nRun mona install --pin.")
 
     with ExitStack() as stack:
         provider = None
@@ -320,14 +310,18 @@ def _install(args, project, lock_file, before, manifest):
                     provider = providers.ProviderClient(stack.enter_context(MetadataClient(refresh=True)))
             return provider.locate(resolved, spec, file)
 
-        def commit(updated):
-            data = models.dump_lock(updated, project=project)
-            _commit(before, {lock_file: data})
-            before[lock_file] = data.encode("utf-8")
-
         try:
-            fetcher.install(lock, project, only=only, jobs=args.jobs or 4, pin=args.pin, locate=locate,
-                            commit=commit if args.pin else None)
+            batch = fetcher.acquire(selected, project, jobs=args.jobs or 4, pin=args.pin, locate=locate)
+            updated = batch.pinned_lock(lock)
+            pin_error = None
+            if updated is not lock:
+                try:
+                    _commit(before, {lock_file: models.serialize_lock(updated)})
+                except (DataError, OSError, SpecError) as exc:
+                    pin_error = exc
+                else:
+                    lock = updated
+            batch.publish(project, pin_error=pin_error)
         finally:
             if args.pin and (pending := _unpinned(lock)):
                 _diagnostic("remaining unpinned files:\n  " + "\n  ".join(pending))
@@ -342,11 +336,13 @@ def _project(args):
         if before[manifest_file] is None:
             raise SpecError(f"missing {manifest_file}; run mona init")
         manifest = models.loads_manifest(before[manifest_file], project=project, check_placements=args.command != "lock")
+        lock = _read_lock(before[lock_file], None if args.command == "lock" else project)
+        changes = planner.DeclarationChanges(manifest, lock)
         if args.command == "add":
-            return _add(args, project, manifest_file, lock_file, before, manifest)
+            return _add(args, project, manifest_file, lock_file, before, changes, lock)
         if args.command == "lock":
-            return _lock(args, project, lock_file, before, manifest)
-        return _install(args, project, lock_file, before, manifest)
+            return _lock(args, project, lock_file, before, changes)
+        return _install(args, project, lock_file, before, changes, lock)
 
 
 def main(argv=None):

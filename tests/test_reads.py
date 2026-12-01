@@ -381,16 +381,23 @@ def test_malformed_sdl_command_exit(monkeypatch, capsys, payload, field):
     assert field in error and "SRR1" in error and "Traceback" not in error
 
 
-def test_malformed_ena_command_exit(monkeypatch, capsys):
+@pytest.mark.parametrize("field,value", [
+    ("fastq_bytes", {}),
+    ("fastq_ftp", ["https://host/R1.fq?signature=private"]),
+])
+def test_malformed_ena_command_exit(monkeypatch, capsys, field, value):
     from mona import cli
 
+    malformed = row(**{field: value})
     monkeypatch.setattr(
         cli,
         "MetadataClient",
-        lambda **kw: client_for(lambda req: [row(fastq_bytes={})]),
+        lambda **kw: client_for(lambda req: [malformed]),
     )
     assert cli.main(["search", "reads", "SRR1", "--format", "ena_fastq"]) == 1
-    assert "fastq_bytes for SRR1" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert f"{field} for SRR1" in error
+    assert "signature=private" not in error
 
 
 @pytest.mark.parametrize("format", ["submitted", "sra"])
@@ -506,10 +513,39 @@ def test_metadata_only_sdl_skips_location_lookup_when_run_is_not_public_normaliz
         reads.resolve_reads(client_for(handler), "seq", {"accession": "SRR1", "format": "sra"})
 
 
-def test_reports_all_incomplete_catalogue_runs():
-    catalogue = [pair(run) | {"fastq_bytes": "10"} for run in ("SRR1", "SRR2")]
-    with pytest.raises(DataError, match=r"(?s)Incomplete ENA.*SRR1.*Incomplete ENA.*SRR2"):
-        reads.resolve_reads(client_for(lambda request: catalogue), "seq", {"accession": "SRP1"})
+@pytest.mark.parametrize("command", ["search", "add"])
+@pytest.mark.parametrize("ena_fields,requested_runs,reason", [
+    ({"submitted_ftp": "host/R1.fq;host/R2.fq", "submitted_bytes": "10"}, [],
+     "Incomplete ENA submitted metadata for SRR1"),
+    ({}, ["SRR1"], "NCBI run lookup failed for SRR1"),
+])
+def test_malformed_distribution_stops_further_requests(
+    command, ena_fields, requested_runs, reason, monkeypatch, tmp_path, capsys
+):
+    from mona import cli
+
+    catalogue = [row(f"SRR{i}") for i in range(1, 21)]
+    catalogue[0].update(ena_fields)
+    efetch_runs = []
+
+    def handler(request):
+        if request.url.path.endswith("filereport"):
+            return catalogue
+        assert request.url.path.endswith("efetch.fcgi")
+        efetch_runs.append(request.url.params["id"])
+        return "<ERROR>Failed to read https://host/source?signature=private</ERROR>"
+
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
+    monkeypatch.chdir(tmp_path)
+    args = [command, "reads", "SRP1", "--format", "submitted"]
+    if command == "add":
+        assert cli.main(["init"]) == 0
+        args.extend(["--name", "seq"])
+    assert cli.main(args) == 1
+    error = capsys.readouterr().err
+    assert reason in error
+    assert "signature=private" not in error
+    assert efetch_runs == requested_runs
 
 
 def test_gse_resolves_only_explicitly_linked_samples_and_retrieves_missing_gsm():
