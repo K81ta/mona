@@ -137,7 +137,7 @@ def test_registration_repeat_and_conflict_from_subdirectory(catalog, project, mo
     assert add_reads("reads", "ERR22", "--out-dir", "other") == 2
     err = capsys.readouterr().err
     assert "accession" in err and "ERR22" in err and "out_dir" in err
-    assert "run mona lock" in err
+    assert "run mona lock --refresh reads" in err
     assert add_url("reads") == 2
     assert "category" in capsys.readouterr().err
     assert len(catalog) == 2
@@ -378,6 +378,28 @@ def test_refresh_resolves_only_named_dataset(catalog):
     assert cli.main(["lock", "--refresh", "second"]) == 0
     assert catalog[len(calls):] == [("metadata", True), ("resolve", True, "reads", "second",
                                                       {"accession": "ERR12", "format": "ena_fastq"})]
+
+
+def test_stale_install_guides_refresh_before_plain_lock_additions(catalog, capsys):
+    assert cli.main(["init"]) == 0
+    assert add_reads("first", "ERR11") == 0
+    manifest = Path("mona.toml")
+    manifest.write_text(manifest.read_text().replace("ERR11", "ERR12")
+                        + '\n[url.new]\nurl = "https://example.org/fresh"\n')
+    before = content()
+    calls = list(catalog)
+    capsys.readouterr()
+    assert cli.main(["install", "--check"]) == 2
+    err = capsys.readouterr().err
+    assert "first: accession: 'ERR11' -> 'ERR12'" in err and "new: missing from mona.lock" in err
+    assert "Run mona lock --refresh first.\nThen run mona lock." in err
+    assert cli.main(["lock"]) == 2
+    assert "Run mona lock --refresh first." in capsys.readouterr().err
+    assert catalog == calls and content() == before
+    assert cli.main(["lock", "--refresh", "first"]) == 0
+    assert set(read_lock(Path("mona.lock"))["datasets"]) == {"first"}
+    assert cli.main(["lock"]) == 0
+    assert set(read_lock(Path("mona.lock"))["datasets"]) == {"first", "new"}
 
 
 def test_direct_metadata_lookup_only_on_registration_and_refresh(catalog, monkeypatch, capsys):

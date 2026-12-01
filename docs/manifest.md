@@ -4,7 +4,9 @@ title: Manifest reference
 
 # Manifest reference
 
-Declare datasets in `mona.toml`. This example specifies a RefSeq FASTA and the ENA FASTQ distribution for a GEO series.
+Declare datasets in `mona.toml`, a UTF-8 TOML file. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](project/product-specification.md#v1x-schema-compatibility) and the [matching lockfile schema](reference/lockfile.md).
+
+This example specifies a RefSeq FASTA and the ENA FASTQ distribution for a GEO series.
 
 ```toml
 version = 3
@@ -30,13 +32,13 @@ out_dir = "fastq/rnaseq"
 | `[reference.NAME]` | Table | Declare files from one reference distribution. |
 | `[reads.NAME]` | Table | Declare one distribution format for sequencing runs. |
 | `[url.NAME]` | Table | Declare a file from a direct URL. |
-| `[local.NAME]` | Table | Declare a project-relative file to verify in place. |
+| `[local.NAME]` | Table | Declare one or more project-relative files to verify in place. |
 
-Choose a unique name across all four categories. For example, `[reference.sample]` and `[reads.sample]` cannot both exist. Use a single path component such as `mt` or `rnaseq`. Quote names with literal dots, for example `[reference."mt.v1"]`.
+The four category tables are optional. Choose a unique name across all four categories. For example, `[reference.sample]` and `[reads.sample]` cannot both exist. Use a single path component such as `mt` or `rnaseq`. Quote names with literal dots, for example `[reference."mt.v1"]`. Undocumented keys are invalid in schema version `3`.
 
 ## Reference datasets
 
-Choose filters that identify one published distribution. Each supplied selector must match that distribution.
+Choose filters that identify one published distribution. Each supplied selector must match that distribution. The selectors below are optional individually. See [Placement](#placement) for output fields.
 
 | Field | TOML type | Selection |
 | --- | --- | --- |
@@ -65,31 +67,40 @@ Every pattern must match at least one file. mona combines the matching files, co
 | `accession` | String, required | An uppercase accession prefix followed by digits. [Supported accession prefixes](commands.md#search-public-data) |
 | `format` | String, default `"ena_fastq"` | Archive-distributed FASTQs (`"ena_fastq"`), original submitted files (`"submitted"`), or normalized SRA (`"sra"`). |
 
-mona resolves the accession to its public sequencing runs and records every member of the selected distribution for every run. If a run lacks that format, resolution reports the affected runs and preserves the previous lock.
+mona resolves the single accession to its public sequencing runs and records every member of the selected distribution for every run. To select individual runs, use a separate name for each accession. If a run lacks the chosen format, resolution reports the affected runs and preserves the previous lock. See [Placement](#placement) for output fields.
 
 ## Local and URL datasets
 
 ```toml
 [local.sample]
-path = "inputs/sample_R1.fastq.gz"
+paths = ["inputs/sample_R1.fastq.gz", "inputs/sample_R2.fastq.gz"]
 
 [url.targets]
 url = "https://example.org/releases/v1/targets.bed.gz"
 out = "refs/targets.bed.gz"
+checksum = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
 ```
 
-Supply a local input separately at its declared project-relative path. mona records its SHA-256 and size and verifies it in place. For a URL, use a stable, shareable HTTP, HTTPS, or FTP address without credentials. A directly downloaded file defaults to the URL basename, or `download` if the URL has no basename.
+| Table | Field | TOML type | Meaning |
+| --- | --- | --- | --- |
+| `[local.NAME]` | `path` | String | One project-relative file, verified in place. |
+| `[local.NAME]` | `paths` | Nonempty array of unique strings | Explicit project-relative files under one input name, each verified in place. Use either `path` or `paths`. |
+| `[url.NAME]` | `url` | String, required | Stable, shareable HTTP, HTTPS, or FTP URL without credentials or signatures. |
+| `[url.NAME]` | `checksum` | String, optional | Expected digest of the exact bytes served by `url`. Use `md5:<32 hex digits>` or `sha256:<64 hex digits>`. Hex digits are normalized to lowercase in the lock. |
+
+Supply local files separately at their declared paths. mona records each file's SHA-256 and size and verifies it in place. `paths` lists files explicitly and does not scan directories. URL declarations accept the output fields below. If you omit `out`, mona uses the decoded URL basename as the filename, or `download` when the URL has no usable basename.
+
+If a provider publishes a digest separately from the download URL, copy the algorithm and digest into `checksum`. Use the digest of the distributed file itself, including its compression, rather than the digest of a decompressed copy. Replace the example digest and URL with those for your file. mona records the value as a user-declared expectation and verifies it on the first transfer. If the server advertises a different digest for the same algorithm during resolution, mona reports the conflict and preserves the previous lock. [Checksum provenance](reference/lockfile.md#file-records)
 
 ## Placement
 
-By default, mona places remote data under `<directory>/<NAME>/`. It preserves distribution-relative member paths for references and `<run>/<member>` paths for reads.
+All project-relative paths start at the directory containing `mona.toml`. By default, mona places remote data under `<directory>/<NAME>/`. It preserves distribution-relative member paths for references and `<run>/<member>` paths for reads.
 
-| Field | Meaning |
-| --- | --- |
-| `out` | Exact project-relative file path. The declaration must select exactly one file. If a refresh selects more, mona reports the count and preserves the previous lock. |
-| `out_dir` | Replacement project-relative dataset directory. Retain the relative member layout even for one file. |
-| `path` | Project-relative path of a local input, verified in place. |
+| Field | TOML type | Meaning |
+| --- | --- | --- |
+| `out` | String, optional | Exact project-relative file path. The declaration must select exactly one file. If a refresh selects more, mona reports the count and preserves the previous lock. |
+| `out_dir` | String, optional | Replacement project-relative dataset directory. Retain the relative member layout even for one file. Use `"."` to place those members directly under the project root. |
 
-Remote declarations accept either `out` or `out_dir`. A local declaration accepts neither. Use relative paths with no `..` components. mona rejects paths outside the project, including through symlinks, as well as duplicate destinations, file and directory collisions, and conflicts with `mona.toml`, `mona.lock`, or mona's working paths.
+Remote declarations accept either `out` or `out_dir`, or neither. A local declaration accepts neither. Use relative paths with `/` between components and no `..` components. `directory` also accepts `"."`. mona rejects paths outside the project, including through symlinks, as well as duplicate destinations, file and directory collisions, and conflicts with `mona.toml`, `mona.lock`, or mona's working paths.
 
-Run `mona lock` after editing the manifest. Review the resulting paths and pin any missing digests before committing the project files. [Manifest edits and refresh](commands.md#resolve-or-refresh-a-lock) · [Restore the exact locked paths](guides/reproduce-a-dataset.md)
+Use `mona lock` for new or removed declarations and `mona lock --refresh NAME` to adopt edits to an existing locked declaration. Review the resulting paths and pin any missing digests before committing the project files. [Manifest edits and refresh](commands.md#resolve-or-refresh-a-lock) · [Restore the exact locked paths](guides/reproduce-a-dataset.md)

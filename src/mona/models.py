@@ -31,8 +31,13 @@ PLACEMENT_FIELDS = ("out", "out_dir")
 RESERVED = frozenset({"mona.toml", "mona.lock", ".mona", ".mona-project.lock"})
 FILE_FIELDS = (
     "path", "member", "archive", "run", "experiment", "sample", "geo_sample",
-    "url", "size_bytes", "checksum", "bsd_sum",
+    "url", "size_bytes", "checksum", "checksum_source", "bsd_sum",
 )
+PROVIDER_PUBLISHED = "provider-published"
+USER_DECLARED = "user-declared"
+FIRST_ACQUISITION = "first-acquisition"
+LOCAL_MEASUREMENT = "local-measurement"
+CHECKSUM_SOURCES = (PROVIDER_PUBLISHED, USER_DECLARED, FIRST_ACQUISITION, LOCAL_MEASUREMENT)
 _DOS_DEVICES = frozenset({
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
     *(f"{prefix}{suffix}" for prefix in ("COM", "LPT") for suffix in "123456789¹²³"),
@@ -224,13 +229,26 @@ def normalize_spec(category, name, value):
         _accession(spec.get("accession"), ACCESSION, f"{where}.accession")
         spec["format"] = _choice(spec.get("format", "ena_fastq"), READ_FORMATS, f"{where}.format")
     elif category == "local":
-        fields = ("path",)
+        fields = ("path", "paths")
         _keys(spec, fields, where)
-        _path(spec.get("path"), f"{where}.path")
+        if ("path" in spec) == ("paths" in spec):
+            raise SpecError(f"{where} requires exactly one of path or paths")
+        if "path" in spec:
+            paths = [_path(spec["path"], f"{where}.path")]
+        else:
+            paths = spec["paths"]
+            if not isinstance(paths, list) or not paths:
+                raise SpecError(f"{where}.paths must be a nonempty array of paths")
+            paths = [_path(path, f"{where}.paths") for path in paths]
+            if len(paths) != len(set(paths)):
+                raise SpecError(f"{where}.paths contains duplicate paths")
+        spec = {"path": paths[0]} if len(paths) == 1 else {"paths": sorted(paths)}
     else:
-        fields = ("url", *PLACEMENT_FIELDS)
+        fields = ("url", "checksum", *PLACEMENT_FIELDS)
         _keys(spec, fields, where)
         _source_url(spec.get("url"), f"{where}.url")
+        if "checksum" in spec:
+            spec["checksum"] = normalize_checksum(spec["checksum"], f"{where}.checksum")
     if "out" in spec and "out_dir" in spec:
         raise SpecError(f"{where}: out and out_dir are mutually exclusive")
     for field in PLACEMENT_FIELDS:
@@ -239,18 +257,26 @@ def normalize_spec(category, name, value):
     return _ordered(spec, fields)
 
 
+def local_paths(spec):
+    """Return the explicit local paths from a normalized declaration."""
+    return (spec["path"],) if "path" in spec else tuple(spec["paths"])
+
+
 def destination(directory, name, category, spec):
-    """Return the exact output path or the dataset directory for a declaration."""
+    """Return the output path or dataset directory, if there is one."""
     if category == "local":
-        return spec["path"]
+        paths = local_paths(spec)
+        return paths[0] if len(paths) == 1 else None
     if "out" in spec:
         return spec["out"]
     return spec.get("out_dir", (PurePosixPath(directory) / name).as_posix())
 
 
 def file_destination(directory, name, category, spec, file):
+    if category == "local":
+        return _path(file.get("path"), f"{name} file path")
     target = destination(directory, name, category, spec)
-    if category == "local" or "out" in spec:
+    if "out" in spec:
         return target
     parent = PurePosixPath(target)
     if category == "url":
@@ -293,12 +319,16 @@ def _check_collisions(files, directories, project):
                     )
 
 
-def _validate_placements(directory, entries, project):
+def validate_placements(directory, entries, project=None):
+    """Validate the destinations that are known before source resolution."""
     _check_project_path(directory, "directory", project)
     files, directories = [], []
     for name, (category, spec) in entries.items():
+        if category == "local":
+            files.extend((name, path) for path in local_paths(spec))
+            continue
         target = destination(directory, name, category, spec)
-        if category == "local" or "out" in spec:
+        if "out" in spec:
             files.append((name, target))
         else:
             directories.append((name, target))
@@ -308,7 +338,7 @@ def _validate_placements(directory, entries, project):
     return directories
 
 
-def normalize_manifest(doc, *, project=None):
+def normalize_manifest(doc, *, project=None, check_placements=True):
     doc = _table(doc, "manifest")
     _keys(doc, {"version", "directory", *CATEGORIES}, "manifest")
     result = {
@@ -330,18 +360,19 @@ def normalize_manifest(doc, *, project=None):
             spec = normalize_spec(category, name, table[name])
             entries[name] = (category, spec)
             result[category][name] = spec
-    _validate_placements(result["directory"], entries, project)
+    if check_placements:
+        validate_placements(result["directory"], entries, project)
     return result
 
 
-def loads_manifest(content, *, project=None):
+def loads_manifest(content, *, project=None, check_placements=True):
     try:
         if isinstance(content, bytes):
             content = content.decode("utf-8")
         document = tomllib.loads(content)
     except (ValueError, RecursionError) as exc:
         raise SpecError(f"invalid mona.toml: {exc}") from exc
-    return normalize_manifest(document, project=project)
+    return normalize_manifest(document, project=project, check_placements=check_placements)
 
 
 def read_manifest(path):
@@ -349,17 +380,17 @@ def read_manifest(path):
     return loads_manifest(path.read_bytes(), project=path.parent)
 
 
-def _checksum(value):
-    checksum = _string(value, "checksum")
+def normalize_checksum(value, field="checksum"):
+    checksum = _string(value, field)
     if not re.fullmatch(r"(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})", checksum):
-        raise SpecError(f"invalid checksum: {checksum!r}")
+        raise SpecError(f"invalid checksum for {field}: expected md5: (32 hex digits) or sha256: (64 hex digits)")
     return checksum.lower()
 
 
 def _validate_file(file, category, name, spec, directory):
     file = dict(_table(file, f"{name} file"))
     path = _path(file.get("path"), f"{name} file path")
-    common = {"path", "size_bytes", "checksum"}
+    common = {"path", "size_bytes", "checksum", "checksum_source"}
     allowed = set(common)
     if category != "local":
         allowed.add("bsd_sum")
@@ -371,7 +402,23 @@ def _validate_file(file, category, name, spec, directory):
     if "size_bytes" in file:
         _nonnegative(file["size_bytes"], f"{path} size_bytes")
     if "checksum" in file:
-        file["checksum"] = _checksum(file["checksum"])
+        file["checksum"] = normalize_checksum(file["checksum"], f"{path} checksum")
+    source = file.get("checksum_source")
+    if "checksum_source" in file:
+        _choice(source, CHECKSUM_SOURCES, f"{path} checksum_source")
+        if "checksum" not in file:
+            raise SpecError(f"{path}: checksum_source requires a checksum")
+        if (category == "local") != (source == LOCAL_MEASUREMENT):
+            raise SpecError(f"{path}: checksum_source {source!r} is invalid for {category}")
+        if source == FIRST_ACQUISITION and not file["checksum"].startswith("sha256:"):
+            raise SpecError(f"{path}: first-acquisition checksum_source requires SHA-256")
+        if source == USER_DECLARED and (category != "url" or "checksum" not in spec):
+            raise SpecError(f"{path}: user-declared checksum_source requires a checksum in the URL declaration")
+    if category == "url" and "checksum" in spec:
+        if file.get("checksum") != spec["checksum"]:
+            raise SpecError(f"{path}: locked checksum disagrees with the declared checksum")
+        if source != USER_DECLARED:
+            raise SpecError(f"{path}: declared checksum must have a user-declared checksum_source")
     if "bsd_sum" in file:
         checksum = file["bsd_sum"]
         if (not isinstance(checksum, list) or len(checksum) != 2
@@ -397,9 +444,10 @@ def _validate_file(file, category, name, spec, directory):
             if "sample" in file:
                 _string(file["sample"], f"{path} sample")
 
-    expected = file_destination(directory, name, category, spec, file)
-    if path != expected:
-        raise SpecError(f"{name}: locked path {path!r} disagrees with expected path {expected!r}")
+    if category != "local":
+        expected = file_destination(directory, name, category, spec, file)
+        if path != expected:
+            raise SpecError(f"{name}: locked path {path!r} disagrees with expected path {expected!r}")
     return _ordered(file, FILE_FIELDS)
 
 
@@ -438,15 +486,17 @@ def validate_lock(lock, *, project=None):
         records = dataset.get("files")
         if not isinstance(records, list) or not records:
             raise SpecError(f"{name}: files must be a nonempty array of objects")
-        if len(records) != 1 and (category in ("local", "url") or "out" in spec):
+        if len(records) != 1 and (category == "url" or "out" in spec):
             raise SpecError(f"{name}: expected one file, found {len(records)}")
         result["files"] = sorted(
             (_validate_file(file, category, name, spec, directory) for file in records),
             key=lambda file: file["path"],
         )
+        if category == "local" and tuple(file["path"] for file in result["files"]) != local_paths(spec):
+            raise SpecError(f"{name}: locked local file paths do not match the declared paths")
         normalized[name] = result
         files.extend((name, file["path"]) for file in result["files"])
-    directories = _validate_placements(directory, entries, project)
+    directories = validate_placements(directory, entries, project)
     _check_collisions(files, directories, project)
     return {"lock_version": version, "directory": directory, "datasets": normalized}
 

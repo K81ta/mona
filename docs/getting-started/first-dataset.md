@@ -21,7 +21,7 @@ mona add reference --name mt --provider ensembl --species homo_sapiens \
   --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
 ```
 
-`mt` is the dataset name. `mona add` writes the declaration to `mona.toml` and records the selected file at `refs/mt.fa.gz` in `mona.lock`. It reads archive metadata without downloading the FASTA. If you edit the manifest by hand, run `mona lock` to reconcile the changes.
+`mt` is the dataset name. `mona add` writes the declaration to `mona.toml` and records the selected file at `refs/mt.fa.gz` in `mona.lock`. It reads archive metadata without downloading the FASTA. If you later edit the `mt` declaration by hand, use `mona lock --refresh mt` to adopt the change.
 
 ## Install and verify the FASTA
 

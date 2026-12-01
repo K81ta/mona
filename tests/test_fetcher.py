@@ -128,12 +128,13 @@ def test_pin_check_bsd_then_commit_before_reporting_conflict(tmp_path, downloade
         assert final.read_bytes() == old
         assert "checksum" not in file
         saved = updated["datasets"]["genome"]["files"][0]
-        assert saved == {**file, "checksum": checksum(wire)}
+        assert saved == {**file, "checksum": checksum(wire), "checksum_source": "first-acquisition"}
         saves.append(updated)
 
     with pytest.raises(DataError, match=f"expected {checksum(wire)}, actual {checksum(old)}"):
         install(lock, tmp_path, only=["genome"], pin=True, commit=commit)
     assert len(saves) == 1 and file["checksum"] == checksum(wire)
+    assert file["checksum_source"] == "first-acquisition"
     assert final.read_bytes() == old
     assert len(requests) == 1 and requests[0][1].read_bytes() == wire
     final.unlink()

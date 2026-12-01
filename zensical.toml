@@ -26,6 +26,7 @@ nav = [
     { "Supported data" = "reference/supported-data.md" },
   ] },
   { "Project" = [
+    { "Product specification" = "project/product-specification.md" },
     { "Changelog" = "project/changelog.md" },
     { "Contributing" = "project/contributing.md" },
   ] },

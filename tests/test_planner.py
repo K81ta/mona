@@ -81,28 +81,31 @@ accession='ERP1'
     assert resolve.calls == []
 
 
-def test_placement_only_relocates_reference_and_reads_without_resolving():
+def test_explicit_placement_changes_require_refresh_and_resolve_again():
     manifest = {"version": 3, "reference": {"ref": {}}, "reads": {"reads": {"accession": "ERR1"}}}
     resolve = Resolver()
     before = plan(manifest, None, resolve)
     resolve.calls.clear()
-    manifest["directory"] = "artifacts"
+    manifest["reference"]["ref"]["out"] = "renamed.fasta"
     manifest["reads"]["reads"]["out_dir"] = "fastq/rnaseq"
-    after = plan(manifest, before, resolve)
+    with pytest.raises(SpecError) as exc:
+        plan(manifest, before, resolve)
+    assert "reads: out_dir: (unset) -> 'fastq/rnaseq'" in str(exc.value)
+    assert "ref: out: (unset) -> 'renamed.fasta'" in str(exc.value)
+    assert "mona lock --refresh reads --refresh ref" in str(exc.value)
     assert resolve.calls == []
+    after = plan(manifest, before, resolve, refresh=["reads", "ref", "reads"])
+    assert resolve.calls == [("reads", "reads", {"accession": "ERR1", "format": "ena_fastq"}),
+                             ("reference", "ref", {})]
     assert files(before, "reads")[0]["path"] == "data/reads/ERR1/nested/a"
     assert files(after, "reads")[0]["path"] == "fastq/rnaseq/ERR1/nested/a"
-    assert files(after, "ref")[0]["path"] == "artifacts/ref/genome/a"
     assert files(after, "reads")[0]["checksum"] == MD5
     assert files(after, "ref")[0]["checksum"] == MD5
-    manifest["reference"]["ref"]["out"] = "renamed.fasta"
-    result = plan(manifest, after, resolve)
-    assert files(result, "ref")[0]["path"] == "renamed.fasta"
-    assert files(result, "ref")[0]["member"] == "genome/a"
-    assert resolve.calls == []
+    assert files(after, "ref")[0]["path"] == "renamed.fasta"
+    assert files(after, "ref")[0]["member"] == "genome/a"
 
 
-def test_reconcile_resolves_new_and_changed_selection_only_and_lists_stale_differences():
+def test_plain_lock_preflights_every_changed_field_and_resolves_only_additions():
     manifest = {"version": 3, "reference": {key: {} for key in ("refresh", "change", "remove", "switch", "same")}}
     resolve = Resolver()
     before = plan(manifest, None, resolve)
@@ -112,9 +115,7 @@ def test_reconcile_resolves_new_and_changed_selection_only_and_lists_stale_diffe
     spec["change"]["assembly"] = "GCF_000000002.1"
     spec["new"] = {}
     manifest["reads"] = {"switch": {"accession": "ERR1", "format": "sra"}}
-    manifest["directory"] = "out"
     assert lock_differences(manifest, before) == [
-        "directory: 'data' -> 'out'",
         "change: assembly: (unset) -> 'GCF_000000002.1'",
         "new: missing from mona.lock",
         "remove: no longer declared in mona.toml",
@@ -122,19 +123,153 @@ def test_reconcile_resolves_new_and_changed_selection_only_and_lists_stale_diffe
         "switch: accession: (unset) -> 'ERR1'",
         "switch: format: (unset) -> 'sra'",
     ]
-    after = plan(manifest, before, resolve, refresh={"refresh"})
+    original = dump_lock(before)
+    with pytest.raises(SpecError) as exc:
+        plan(manifest, before, resolve)
+    message = str(exc.value)
+    assert "change: assembly: (unset) -> 'GCF_000000002.1'" in message
+    assert "switch: category: reference -> reads" in message
+    assert "switch: accession: (unset) -> 'ERR1'" in message
+    assert "switch: format: (unset) -> 'sra'" in message
+    assert "mona lock --refresh change --refresh switch" in message
+    assert resolve.calls == []
+    assert dump_lock(before) == original
+
+    after = plan(manifest, before, resolve, refresh={"refresh", "switch"})
     assert [(category, name) for category, name, _ in resolve.calls] == [
-        ("reference", "change"), ("reference", "new"), ("reference", "refresh"), ("reads", "switch"),
+        ("reference", "refresh"), ("reads", "switch"),
     ]
-    assert set(after["datasets"]) == {"change", "new", "refresh", "same", "switch"}
-    assert locked_matches(manifest, after)
+    assert set(after["datasets"]) == {"change", "remove", "refresh", "same", "switch"}
+    assert after["datasets"]["switch"]["category"] == "reads"
+    for name in ("change", "remove", "same"):
+        assert after["datasets"][name] == before["datasets"][name]
+    assert not locked_matches(manifest, after)
     assert not locked_matches(manifest, None)
+    resolve.calls.clear()
+    changed = plan(manifest, after, resolve, refresh=["change"])
+    assert resolve.calls == [("reference", "change", {"assembly": "GCF_000000002.1"})]
+    resolve.calls.clear()
+    final = plan(manifest, changed, resolve)
+    assert resolve.calls == [("reference", "new", {})]
+    assert set(final["datasets"]) == {"change", "new", "refresh", "same", "switch"}
+    for name in ("change", "refresh", "same", "switch"):
+        assert final["datasets"][name] == changed["datasets"][name]
+    assert locked_matches(manifest, final)
+    assert dump_lock(before) == original
+
+
+def test_directory_change_preserves_unselected_paths_and_requires_explicit_group():
+    manifest = {"version": 3, "reference": {"a": {}, "b": {}, "explicit": {"out": "fixed.fa"}}}
+    resolve = Resolver()
+    initial = plan(manifest, None, resolve)
+    manifest["directory"] = "artifacts"
+    resolve.calls.clear()
+    with pytest.raises(SpecError) as exc:
+        plan(manifest, initial, resolve)
+    assert "a: directory: 'data' -> 'artifacts'" in str(exc.value)
+    assert "b: directory: 'data' -> 'artifacts'" in str(exc.value)
+    assert "mona lock --refresh a --refresh b" in str(exc.value)
+    with pytest.raises(SpecError, match="mona lock --refresh a --refresh b"):
+        plan(manifest, initial, resolve, refresh="a")
+    assert resolve.calls == []
+
+    still_old = plan(manifest, initial, resolve, refresh="explicit")
+    assert still_old == initial
+    assert resolve.calls == [("reference", "explicit", {})]
+    resolve.calls.clear()
+    migrated = plan(manifest, still_old, resolve, refresh=["b", "a"])
+    assert resolve.calls == [("reference", "a", {}), ("reference", "b", {})]
+    assert migrated["directory"] == "artifacts"
+    assert files(migrated, "a")[0]["path"] == "artifacts/a/genome/a"
+    assert files(migrated, "b")[0]["path"] == "artifacts/b/genome/a"
+    assert migrated["datasets"]["explicit"] == initial["datasets"]["explicit"]
+    assert locked_matches(manifest, migrated)
+
+
+def test_directory_change_with_no_retained_default_paths_needs_no_refresh():
+    resolve = Resolver()
+    manifest = {"version": 3, "reference": {"a": {}, "explicit": {"out": "fixed.fa"}}}
+    initial = plan(manifest, None, resolve)
+    resolve.calls.clear()
+    after = plan({"version": 3, "directory": "artifacts", "reference": {"explicit": {"out": "fixed.fa"}}},
+                 initial, resolve)
+    assert resolve.calls == []
+    assert after["directory"] == "artifacts"
+    assert after["datasets"] == {"explicit": initial["datasets"]["explicit"]}
+
+
+def test_directory_change_reports_pending_default_path_removal():
+    resolve = Resolver()
+    initial = plan({"version": 3, "reference": {"keep": {}, "remove": {}}}, None, resolve)
+    manifest = {"version": 3, "directory": "artifacts", "reference": {"keep": {}}}
+    resolve.calls.clear()
+    with pytest.raises(SpecError) as exc:
+        plan(manifest, initial, resolve, refresh="keep")
+    assert "default-placed locked inputs: remove" in str(exc.value)
+    assert "Temporarily restore directory to 'data'" in str(exc.value)
+    assert "mona lock --refresh keep" in str(exc.value)
+    assert resolve.calls == []
+    removed = plan(dict(manifest, directory="data"), initial, resolve)
+    after = plan(manifest, removed, resolve, refresh="keep")
+    assert resolve.calls == [("reference", "keep", {})]
+    assert files(after, "keep")[0]["path"] == "artifacts/keep/genome/a"
+
+
+def test_refresh_uses_locked_placements_for_unselected_and_ignores_pending_collisions():
+    resolve = Resolver()
+    initial = plan({"version": 3, "url": {
+        "remove": {"url": "https://example.org/old", "out": "removed.txt"},
+        "change": {"url": "https://example.org/other", "out": "other.txt"},
+        "selected": {"url": "https://example.org/old", "out": "old.txt"},
+    }}, None, resolve)
+    resolve.calls.clear()
+    manifest = {"version": 3, "url": {
+        "change": {"url": "https://example.org/other", "out": "new.txt"},
+        "register": {"url": "https://example.org/new", "out": "new.txt"},
+        "selected": {"url": "https://example.org/new", "out": "new.txt"},
+    }}
+    after = plan(manifest, initial, resolve, refresh="selected")
+    assert resolve.calls == [("url", "selected", {"url": "https://example.org/new"})]
+    assert files(after, "selected")[0]["path"] == "new.txt"
+    assert "register" not in after["datasets"]
+    for name in ("change", "remove"):
+        assert initial["datasets"][name] == after["datasets"][name]
+    resolve.calls.clear()
+    original = dump_lock(after)
+    for path, name in (("removed.txt", "remove"), ("other.txt", "change")):
+        manifest["url"]["selected"]["out"] = path
+        with pytest.raises(SpecError, match=f"duplicate destination path: {name}.*selected"):
+            plan(manifest, after, resolve, refresh="selected")
+    assert resolve.calls == []
+    assert dump_lock(after) == original
+
+
+def test_refresh_validates_new_archive_members_against_preserved_locked_files():
+    resolve = Resolver()
+    resolve.results["retained"] = {"resolved": {"provider": "ncbi_refseq"}, "files": [{"member": "same"}]}
+    manifest = {"version": 3, "reference": {"selected": {"out_dir": "shared"}, "retained": {"out_dir": "shared"}}}
+    initial = plan(manifest, None, resolve)
+    previous = dump_lock(initial)
+    del manifest["reference"]["retained"]
+    resolve.results["selected"] = resolve.results["retained"]
+    resolve.calls.clear()
+    with pytest.raises(SpecError, match="duplicate destination path: retained.*selected"):
+        plan(manifest, initial, resolve, refresh="selected")
+    assert resolve.calls == [("reference", "selected", {})]
+    assert dump_lock(initial) == previous
 
 
 def test_invalid_refresh_and_known_collision_fail_before_any_resolution():
     resolve = Resolver()
+    initial = plan({"version": 3, "reference": {"locked": {}, "remove": {}}}, None, resolve)
+    resolve.calls.clear()
     with pytest.raises(SpecError, match="unknown dataset"):
         plan({"version": 3, "reference": {"ok": {}}}, None, resolve, refresh=["missing"])
+    with pytest.raises(SpecError, match="new: missing from mona.lock"):
+        plan({"version": 3, "reference": {"locked": {}, "new": {}}}, initial, resolve,
+             refresh=["locked", "new"])
+    with pytest.raises(SpecError, match="remove: no longer declared in mona.toml"):
+        plan({"version": 3, "reference": {"locked": {}}}, initial, resolve, refresh=["locked", "remove"])
     with pytest.raises(SpecError, match="duplicate destination"):
         plan({"version": 3, "reference": {"ok": {"out": "file"}}, "local": {"input": {"path": "file"}}},
              None, resolve)
@@ -224,7 +359,11 @@ def test_refresh_local_rehashes_but_unchanged_declaration_does_not(tmp_path):
     after = plan(manifest, before, resolve, refresh=["reads"], project=tmp_path)
     assert files(after, "reads")[0]["checksum"] != files(before, "reads")[0]["checksum"]
     manifest["local"]["reads"]["path"] = "other"
-    moved = plan(manifest, after, resolve, project=tmp_path)
+    resolve.calls.clear()
+    with pytest.raises(SpecError, match="mona lock --refresh reads"):
+        plan(manifest, after, resolve, project=tmp_path)
+    assert resolve.calls == []
+    moved = plan(manifest, after, resolve, refresh=["reads"], project=tmp_path)
     assert files(moved, "reads")[0]["path"] == "other"
     assert files(moved, "reads")[0]["checksum"] != files(after, "reads")[0]["checksum"]
     assert file.read_bytes() == b"changed"
@@ -242,7 +381,8 @@ def test_refresh_direct_adopts_published_metadata_or_clears_previous_pin():
     assert "checksum" not in files(plan(manifest, before, resolve, refresh=["direct"]), "direct")[0]
     resolve.results["direct"] = {"files": [{"size_bytes": 0, "checksum": MD5}]}
     after = plan(manifest, before, resolve, refresh=["direct"])
-    assert files(after, "direct") == [{"path": "data/direct/reads etc.gz", "size_bytes": 0, "checksum": MD5}]
+    assert files(after, "direct") == [{"path": "data/direct/reads etc.gz", "size_bytes": 0, "checksum": MD5,
+                                       "checksum_source": "provider-published"}]
 
 
 def test_summary_uses_locked_rows_and_distinguishes_zero_unknown_and_runs():

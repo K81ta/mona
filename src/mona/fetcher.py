@@ -520,7 +520,7 @@ def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=
         for name, dataset in updated["datasets"].items():
             for file in dataset["files"]:
                 if (name, file["path"]) in pins:
-                    file["checksum"] = pins[name, file["path"]]
+                    file.update(checksum=pins[name, file["path"]], checksum_source=models.FIRST_ACQUISITION)
         try:
             commit(updated)
         except (DataError, OSError, SpecError) as exc:
@@ -528,7 +528,7 @@ def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=
         else:
             for name, _, file in selected:
                 if (name, file["path"]) in pins:
-                    file["checksum"] = pins[name, file["path"]]
+                    file.update(checksum=pins[name, file["path"]], checksum_source=models.FIRST_ACQUISITION)
             pins.clear()
 
     for archive, relative, final, digest, needs_commit in complete:

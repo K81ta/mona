@@ -20,7 +20,7 @@ def binary_digest(algorithm, content):
 def resolve(tmp_path, monkeypatch):
     monkeypatch.setenv("MONA_CACHE_DIR", str(tmp_path / "cache"))
 
-    def request(status, headers=None):
+    def request(status, headers=None, spec=SPEC):
         calls = []
 
         def handler(request):
@@ -29,7 +29,7 @@ def resolve(tmp_path, monkeypatch):
             return httpx.Response(status, headers=headers)
 
         with MetadataClient(transport=httpx.MockTransport(handler)) as client:
-            result = resolve_url(client, "dataset", SPEC)
+            result = resolve_url(client, "dataset", spec)
         assert calls == ["HEAD"]
         return result["files"][0]
 
@@ -86,3 +86,37 @@ def test_disagreeing_valid_digests_are_a_metadata_error(resolve):
             "digest": f"sha-256={binary_digest('sha256', b'one')}",
             "x-checksum-sha256": hashlib.sha256(b"two").hexdigest(),
         })
+
+
+@pytest.mark.parametrize("with_md5", [False, True])
+def test_declared_md5_takes_precedence_over_published_sha256(resolve, with_md5):
+    body = b"distribution content"
+    declared = "md5:" + hashlib.md5(body).hexdigest()
+    headers = {
+        "content-length": str(len(body)),
+        "repr-digest": f"sha-256=:{binary_digest('sha256', body)}:",
+    }
+    if with_md5:
+        headers["content-md5"] = binary_digest("md5", body)
+    assert resolve(200, headers, {**SPEC, "checksum": declared}) == {
+        "size_bytes": len(body), "checksum": declared,
+    }
+
+
+def test_declared_md5_conflict_is_reported_even_with_published_sha256(resolve):
+    declared = "md5:" + hashlib.md5(b"v1").hexdigest()
+    published = "md5:" + hashlib.md5(b"v2").hexdigest()
+    with pytest.raises(DataError, match=f"declared checksum {declared} disagrees.*published checksum {published}"):
+        resolve(
+            200,
+            {"content-md5": binary_digest("md5", b"v2"), "x-checksum-sha256": hashlib.sha256(b"v2").hexdigest()},
+            {**SPEC, "checksum": declared},
+        )
+
+
+def test_declared_digest_stays_when_head_is_unavailable_or_url_is_ftp(resolve):
+    declared = "sha256:" + "f" * 64
+    expected = {"checksum": declared}
+    assert resolve(405, spec={**SPEC, "checksum": declared}) == expected
+    ftp = {**SPEC, "url": "ftp://example.org/data.gz", "checksum": declared}
+    assert resolve_url(None, "dataset", ftp) == {"files": [expected]}

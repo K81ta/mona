@@ -170,8 +170,267 @@ def _sha(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def _md5(data):
+    return "md5:" + hashlib.md5(data, usedforsecurity=False).hexdigest()
+
+
 def _snapshot(project):
     return {path.relative_to(project): _state(path) for path in project.rglob("*") if path.is_file()}
+
+
+def test_mixed_input_handoff_from_same_git_revision(tmp_path, archive, monkeypatch, capsys):
+    from mona import cli
+    from mona.http import MetadataClient
+    from mona.providers import ncbi, reads
+
+    if not shutil.which("git"):
+        pytest.skip("git executable not installed")
+
+    def git(project, *args):
+        result = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True, timeout=20)
+        _expect(result, 0)
+        return result.stdout.strip()
+
+    def invoke(*args, code=0):
+        status = cli.main(list(args))
+        output = capsys.readouterr()
+        assert status == code, (args, output.out, output.err)
+        return output
+
+    def fastq(sample):
+        return gzip.compress(f"@{sample}\nACGT\n+\nIIII\n".encode(), mtime=0)
+
+    assembly = "GCF_002263795.3"
+    distribution = f"{assembly}_ARS-UCD2.0"
+    reference_member = f"{distribution}_genomic.fna.gz"
+    ref_parent = "/refseq/GCF/002/263/795/"
+    ref_directory = f"{ref_parent}{distribution}/"
+    ref_remote = ref_directory + reference_member
+    ref_data = gzip.compress(b">chr1\nACGT\n", mtime=0)
+    url_remote = "/release/v1/targets.bed.gz"
+    url_data = gzip.compress(b"chr1\t0\t4\n", mtime=0)
+    read_paths = {
+        "ERR1": ["/ena/ERR1_1.fastq.gz", "/ena/ERR1_2.fastq.gz"],
+        "ERR2": ["/ena/ERR2.fastq.gz"],
+        "ERR3": ["/ena/new/ERR3.fastq.gz"],
+    }
+    read_payloads = {path: fastq(path) for paths in read_paths.values() for path in paths}
+    remote_payloads = {ref_remote: ref_data, url_remote: url_data, **read_payloads}
+    archive.routes.update({path: Response(data) for path, data in remote_payloads.items()})
+    original_https = reads._https
+    monkeypatch.setattr(reads, "_https", lambda url: url if url.startswith(archive.base + "/") else original_https(url))
+    monkeypatch.setattr(ncbi, "FTP", archive.base + "/refseq")
+
+    def ena_row(run, *, reverse=False):
+        paths = read_paths[run][::-1] if reverse else read_paths[run]
+        return {
+            "run_accession": run,
+            "experiment_accession": "ERX1",
+            "fastq_ftp": ";".join(archive.base + path for path in paths),
+            "fastq_bytes": ";".join(str(len(read_payloads[path])) for path in paths),
+            "fastq_md5": ";".join(_md5(read_payloads[path]).removeprefix("md5:") for path in paths),
+        }
+
+    metadata_requests = []
+    study_runs = ["ERR1", "ERR2"]
+    reverse_members = False
+    study_unavailable = False
+
+    def metadata(request):
+        metadata_requests.append((request.method, request.url))
+        url = str(request.url.copy_with(query=None))
+        if request.method == "HEAD":
+            assert url in {archive.base + ref_remote, archive.base + url_remote}
+            return httpx.Response(200, headers={"Content-Length": str(len(remote_payloads[request.url.path]))})
+        assert request.method == "GET"
+        if url == f"{ncbi.API}/accession/{assembly}/dataset_report":
+            return httpx.Response(200, json={"reports": [{"accession": assembly}]})
+        if url == archive.base + ref_parent:
+            return httpx.Response(200, text=f'<a href="{distribution}/">assembly</a>')
+        if url == archive.base + ref_directory:
+            return httpx.Response(200, text=f'<a href="{reference_member}">genome</a>'
+                                  '<a href="md5checksums.txt">checksums</a>')
+        if url == archive.base + ref_directory + "md5checksums.txt":
+            return httpx.Response(200, text=f"{_md5(ref_data)[4:]}  ./{reference_member}\n")
+        if url == reads.ENA:
+            assert request.url.params["accession"] == "ERP1"
+            if study_unavailable:
+                return httpx.Response(503)
+            return httpx.Response(200, json=[ena_row(run, reverse=reverse_members) for run in study_runs])
+        pytest.fail(f"Unexpected archive metadata request: {request.method} {request.url}")
+
+    monkeypatch.setattr(cli, "MetadataClient", lambda **options: MetadataClient(
+        transport=httpx.MockTransport(metadata), **options
+    ))
+    author, reader = tmp_path / "author", tmp_path / "reader"
+    author.mkdir()
+    monkeypatch.chdir(author)
+    invoke("init")
+    r1, r2 = "inputs/private_R1.fastq.gz", "inputs/private_R2.fastq.gz"
+    local_payloads = {r1: fastq("private R1"), r2: fastq("private R2")}
+    (author / "inputs").mkdir()
+    for path, data in local_payloads.items():
+        (author / path).write_bytes(data)
+    with (author / "mona.toml").open("a", encoding="utf-8") as stream:
+        stream.write(f'''
+[reference.genome]
+provider = "ncbi_refseq"
+assembly = "{assembly}"
+files = ["{reference_member}"]
+out = "refs/genome.fna.gz"
+
+[reads.public_reads]
+accession = "ERP1"
+format = "ena_fastq"
+out_dir = "fastq/public"
+
+[url.targets]
+url = "{archive.base}{url_remote}"
+out = "refs/targets.bed.gz"
+checksum = "{_sha(url_data)}"
+
+[local.private_reads]
+paths = ["{r1}", "{r2}"]
+''')
+
+    invoke("lock")
+    assert archive.payloads() == {}
+    author_lock = author / "mona.lock"
+    locked = _state(author_lock)
+    datasets = _lock(author)
+    assert datasets["genome"]["resolved"]["assembly"] == assembly
+    assert datasets["public_reads"]["spec"]["accession"] == "ERP1"
+    assert datasets["public_reads"]["spec"]["format"] == "ena_fastq"
+    assert {file["run"] for file in datasets["public_reads"]["files"]} == {"ERR1", "ERR2"}
+    assert datasets["targets"]["spec"]["checksum"] == _sha(url_data)
+    assert datasets["private_reads"]["spec"]["paths"] == [r1, r2]
+    expected = {
+        ("genome", "refs/genome.fna.gz"): (ref_data, _md5(ref_data), "provider-published"),
+        ("targets", "refs/targets.bed.gz"): (url_data, _sha(url_data), "user-declared"),
+        **{("public_reads", f"fastq/public/{run}/{Path(path).name}"):
+           (read_payloads[path], _md5(read_payloads[path]), "provider-published")
+           for run in study_runs for path in read_paths[run]},
+        **{("private_reads", path): (data, _sha(data), "local-measurement") for path, data in local_payloads.items()},
+    }
+    assert {(name, file["path"]): (file["checksum"], file["checksum_source"])
+            for name, dataset in datasets.items() for file in dataset["files"]} == {
+        key: (checksum, source) for key, (_, checksum, source) in expected.items()
+    }
+
+    # Failed updates and reordering of the same upstream files leave the revision intact.
+    author_manifest = _state(author / "mona.toml")
+    study_unavailable = True
+    assert "503" in invoke("lock", "--refresh", "public_reads", code=1).err
+    assert _state(author_lock) == locked
+    study_unavailable = False
+    rejected_selection = invoke("add", "reference", "--provider", "ncbi_refseq", "--assembly", assembly,
+                                "--file", "missing*.gz", "--name", "unavailable", code=2)
+    assert "missing*.gz" in rejected_selection.err and _state(author_lock) == locked
+    rejected_placement = invoke("add", "url", archive.base + url_remote, "--name", "overlap",
+                                "--out", "refs/genome.fna.gz", code=2)
+    assert all(value in rejected_placement.err for value in ("overlap", "genome", "refs/genome.fna.gz"))
+    assert _state(author_lock) == locked and _state(author / "mona.toml") == author_manifest
+
+    study_runs.reverse()
+    reverse_members = True
+    metadata_before_refresh = len(metadata_requests)
+    invoke("lock", "--refresh", "public_reads")
+    assert len(metadata_requests) == metadata_before_refresh + 1
+    assert _state(author_lock) == locked
+    assert archive.payloads() == {}
+
+    git(author, "init", "--quiet")
+    git(author, "add", "mona.toml", "mona.lock")
+    git(author, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Record analysis inputs")
+    invoke("install")
+    assert _state(author_lock) == locked
+    assert git(author, "ls-files").splitlines() == ["mona.lock", "mona.toml"]
+    git(tmp_path, "clone", "--quiet", str(author), str(reader))
+    assert git(reader, "rev-parse", "HEAD") == git(author, "rev-parse", "HEAD")
+    reader_lock = reader / "mona.lock"
+    reader_locked = _state(reader_lock)
+    assert reader_locked[2] == locked[2]
+    monkeypatch.chdir(reader)
+    monkeypatch.setenv("MONA_CACHE_DIR", str(tmp_path / "reader-metadata-cache"))
+    study_runs.append("ERR3")
+    author_requests = archive.payloads()
+    expected_requests = Counter({("GET", path): 1 for path in remote_payloads if path not in read_paths["ERR3"]})
+    assert author_requests == expected_requests
+    handoff_metadata = list(metadata_requests)
+
+    # The receiver can download all public material before either local mate arrives.
+    invoke("install", "--only", "genome", "--only", "public_reads", "--only", "targets")
+    assert archive.payloads() - author_requests == expected_requests
+    assert not (reader / "inputs").exists()
+    assert _state(reader_lock) == reader_locked
+    missing = invoke("install", code=1)
+    assert all(path in missing.err for path in (r1, r2))
+    assert _state(reader_lock) == reader_locked
+
+    (reader / "inputs").mkdir()
+    bad_r1 = b"different local bytes"
+    (reader / r1).write_bytes(bad_r1)
+    wrong = _state(reader / r1)
+    mismatch = invoke("install", code=1)
+    assert all(value in mismatch.err for value in (r1, _sha(local_payloads[r1]), _sha(bad_r1)))
+    assert _state(reader / r1) == wrong
+    assert archive.payloads() == expected_requests + author_requests
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("offline verification opened a metadata client")
+
+    offline_requests = archive.requests()
+    with monkeypatch.context() as offline:
+        offline.setenv("PATH", "")
+        offline.setattr(cli, "MetadataClient", forbidden)
+        before_check = _snapshot(reader)
+        checked = invoke("install", "--check", code=1)
+        assert _tsv(checked.out, "name path status checksum") == [
+            dict(name=name, path=path, checksum=checksum,
+                 status={r1: "mismatch", r2: "missing"}.get(path, "ok"))
+            for (name, path), (_, checksum, _) in sorted(expected.items())
+        ]
+        assert _snapshot(reader) == before_check
+        (reader / r1).unlink()
+        (reader / r1).mkdir()
+        checked = invoke("install", "--check", "--only", "private_reads", code=1)
+        assert _tsv(checked.out, "name path status checksum") == [
+            dict(name="private_reads", path=path, status=status, checksum=_sha(local_payloads[path]))
+            for path, status in ((r1, "unreadable"), (r2, "missing"))
+        ]
+        assert (reader / r1).is_dir() and not (reader / r2).exists()
+        (reader / r1).rmdir()
+    assert archive.requests() == offline_requests
+
+    # Verify a complete plain install, with nothing remote left from the earlier selection.
+    for path, data in local_payloads.items():
+        (reader / path).write_bytes(data)
+    local_before = {path: _state(reader / path) for path in local_payloads}
+    for name, path in expected:
+        if name != "private_reads":
+            (reader / path).unlink()
+    invoke("install")
+    assert archive.payloads() == Counter({key: 3 for key in expected_requests})
+    assert metadata_requests == handoff_metadata
+    assert _state(reader_lock) == reader_locked
+    assert {path: _state(reader / path) for path in local_payloads} == local_before
+    assert not (reader / "fastq/public/ERR3").exists()
+    for (_, path), (data, _, _) in expected.items():
+        assert _sha((author / path).read_bytes()) == _sha((reader / path).read_bytes()) == _sha(data)
+
+    offline_requests = archive.requests()
+    with monkeypatch.context() as offline:
+        offline.setenv("PATH", "")
+        offline.setattr(cli, "MetadataClient", forbidden)
+        before_check = _snapshot(reader)
+        checked = invoke("install", "--check")
+        assert _tsv(checked.out, "name path status checksum") == [
+            dict(name=name, path=path, checksum=checksum, status="ok")
+            for (name, path), (_, checksum, _) in sorted(expected.items())
+        ]
+        assert _snapshot(reader) == before_check
+    assert archive.requests() == offline_requests
 
 
 def test_author_and_reader_workflow_from_nested_directory(tmp_path, archive):
@@ -235,6 +494,7 @@ def test_author_and_reader_workflow_from_nested_directory(tmp_path, archive):
     requests = registrations + Counter({("GET", "/assembly.fa.gz"): 1})
     assert archive.requests() == requests
     assert _record(project, "assembly")["checksum"] == _sha(wire)
+    assert _record(project, "assembly")["checksum_source"] == "first-acquisition"
     assert _record(project, "assembly")["path"] == "ref/genome.fa.gz"
     assert _state(author_dest) == original_destination
     pinned = _state(lock)
@@ -334,6 +594,7 @@ def test_url_refresh_adopts_published_digest_without_downloading_payload(tmp_pat
     record = _record(tmp_path, "release")
     assert record["size_bytes"] == len(b"next revision")
     assert record["checksum"] == _sha(b"next revision")
+    assert record["checksum_source"] == "provider-published"
     _run(tmp_path, "install", code=1)
     assert archive.requests() == Counter({("HEAD", remote): 2, ("GET", remote): 1})
     assert _state(final) == installed
@@ -359,9 +620,14 @@ def test_parallel_pin_commits_79_of_100_and_retries_only_failures(tmp_path, arch
     with (tmp_path / "mona.toml").open("a", encoding="utf-8") as stream:
         for name in names:
             stream.write(f'\n[url.{name}]\nurl = "{archive.base}/{name}.dat"\n')
+            if name == names[0]:
+                stream.write(f'checksum = "{_md5(payloads[name])}"\n')
 
     _run(tmp_path, "lock")
     assert archive.payloads() == {}
+    declared = _record(tmp_path, names[0])
+    assert declared["checksum"] == _md5(payloads[names[0]])
+    assert declared["checksum_source"] == "user-declared"
     with _spawn(tmp_path, "install", "--pin", "--jobs", "4") as process:
         try:
             concurrent = all(event.wait(timeout=10) for event in first_two)
@@ -374,10 +640,14 @@ def test_parallel_pin_commits_79_of_100_and_retries_only_failures(tmp_path, arch
         (file,) = entries[name]["files"]
         final = tmp_path / file["path"]
         if i < 79:
-            assert file["checksum"] == _sha(payloads[name])
+            if name == names[0]:
+                assert file == declared
+            else:
+                assert file["checksum"] == _sha(payloads[name])
+                assert file["checksum_source"] == "first-acquisition"
             assert final.read_bytes() == payloads[name]
         else:
-            assert "checksum" not in file and not final.exists()
+            assert "checksum" not in file and "checksum_source" not in file and not final.exists()
             assert name in partial.stderr and file["path"] in partial.stderr
 
     before = archive.requests()

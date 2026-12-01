@@ -55,8 +55,9 @@ def _parser():
         else:
             url = categories.add_parser("url", help="register one directly retrievable remote file", allow_abbrev=False)
             url.add_argument("url", help="shareable source URL")
-            local = categories.add_parser("local", help="register an existing project file", allow_abbrev=False)
-            local.add_argument("path", help="path relative to the project directory")
+            url.add_argument("--checksum", metavar="ALGORITHM:HEX", help="expected MD5 or SHA-256 of the downloaded bytes")
+            local = categories.add_parser("local", help="register existing project files", allow_abbrev=False)
+            local.add_argument("paths", nargs="+", metavar="PATH", help="path relative to the project directory")
             for sub in (ref, seq, url, local):
                 sub.add_argument("--name", required=True, metavar="NAME", help="unique dataset name")
                 if sub is not local:
@@ -73,10 +74,10 @@ def _parser():
         seq.add_argument("--format", choices=models.READ_FORMATS, default="ena_fastq",
                          help="archive distribution (default: ena_fastq)")
 
-    description = "Reconcile mona.lock with mona.toml without downloading dataset files."
+    description = "Register additions and removals in mona.lock, or refresh named locked datasets."
     lock = commands.add_parser("lock", help=description, description=description, allow_abbrev=False)
     lock.add_argument("--refresh", action="append", metavar="NAME", default=[],
-                      help="resolve this dataset again or adopt changed local or URL content (repeatable)")
+                      help="resolve this previously locked dataset using its current declaration (repeatable)")
     description = "Restore files from mona.lock, reuse matching bytes and verify local inputs in place."
     install = commands.add_parser("install", help=description, description=description, allow_abbrev=False,
                                   epilog=INSTALL_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,11 +90,12 @@ def _parser():
 
 
 def _spec(args):
+    if args.category == "local":
+        return {"path": args.paths[0]} if len(args.paths) == 1 else {"paths": args.paths}
     fields = {
         "reference": ("provider", "assembly", "species", "taxon", "release", "annotation", "format", "files"),
         "reads": ("accession", "format"),
-        "url": ("url",),
-        "local": ("path",),
+        "url": ("url", "checksum"),
     }[args.category]
     return {key: value for key in (*fields, "out", "out_dir") if (value := getattr(args, key, None)) is not None}
 
@@ -208,16 +210,13 @@ def _read_lock(before):
         raise SpecError(f"Cannot read mona.lock: {exc}\nRestore a valid v3 copy of mona.lock.") from exc
 
 
-def _stale(differences):
-    return SpecError("mona.lock differs from mona.toml:\n  " + "\n  ".join(differences) + "\nRun mona lock.")
-
-
 def _require_consistent(manifest, lock, project, *, allow_first=False):
     if lock is None and allow_first and not planner.declarations(manifest):
         return
-    differences = planner.lock_differences(manifest, lock, project=project)
+    differences, hints = planner.lock_reconciliation(manifest, lock, project=project)
     if differences:
-        raise _stale(differences)
+        raise SpecError("mona.lock differs from mona.toml:\n  " + "\n  ".join(differences) + "\n"
+                        + "\n".join(hints))
 
 
 def _resolve(manifest, old, project, *, refresh=(), report=None):
@@ -227,7 +226,7 @@ def _resolve(manifest, old, project, *, refresh=(), report=None):
 
         def resolve(category, name, spec):
             if category == "local":
-                return {"files": [fetcher.local_identity(project, spec["path"])]}
+                return {"files": [fetcher.local_identity(project, path) for path in models.local_paths(spec)]}
             if category == "url" and urlsplit(spec["url"]).scheme == "ftp":
                 return direct.resolve_url(None, name, spec)
             renew = name in refresh
@@ -260,7 +259,7 @@ def _add(args, project, manifest_file, lock_file, before, manifest):
         differences = planner.declaration_differences(*existing, *declaration)
         if differences:
             raise SpecError(f"dataset {args.name!r} has a different declaration:\n  " + "\n  ".join(differences)
-                            + "\nEdit mona.toml and run mona lock to change it.")
+                            + f"\nEdit mona.toml and run {planner.refresh_command([args.name])} to change it.")
         _report_lock(old, [args.name])
         return 0
 
@@ -342,7 +341,7 @@ def _project(args):
         before = {path: _snapshot(path) for path in (manifest_file, lock_file)}
         if before[manifest_file] is None:
             raise SpecError(f"missing {manifest_file}; run mona init")
-        manifest = models.loads_manifest(before[manifest_file], project=project)
+        manifest = models.loads_manifest(before[manifest_file], project=project, check_placements=args.command != "lock")
         if args.command == "add":
             return _add(args, project, manifest_file, lock_file, before, manifest)
         if args.command == "lock":
