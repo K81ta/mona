@@ -1,6 +1,6 @@
 # Install mona
 
-Choose the method you use to manage command-line tools. You need Git to install mona from GitHub and aria2 to download data. The commands below are for Linux and macOS.
+Choose the method you use to manage command-line tools. You need Git to install mona from GitHub and aria2 to download data. The commands below are for Linux and macOS. If you received a `mona.toml` and `mona.lock` from a collaborator, follow the [shared project guide](../guides/shared-project.md) after installation.
 
 === "Pixi"
 
@@ -46,5 +46,3 @@ mona --help
 ```
 
 Check that aria2 is version 1.35.0 or later and that mona lists its commands. The examples above install the current `main` branch. To install a particular tag, replace `@main` with that tag in the Git URL.
-
-[Try your first dataset](first-dataset.md) or [install data from a shared project](../guides/shared-project.md).
