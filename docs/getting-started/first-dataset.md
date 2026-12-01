@@ -34,4 +34,4 @@ Look for a FASTA header beginning with `>MT`. Tools that require uncompressed FA
 
 ## Share the result
 
-Send `mona.toml` and `mona.lock` to a colleague. With mona installed, they can put both files in a new directory and run `mona install` there to [fetch the same sequence](../guides/shared-project.md).
+Commit `mona.toml` and `mona.lock` with your analysis code. To [restore this FASTA on another machine](../guides/reproduce-datasets.md), check out the same revision and run `mona install` in the project directory.

@@ -1,6 +1,6 @@
 # Install mona
 
-Choose the method you use to manage command-line tools. You need Git to install mona from GitHub and aria2 to download data. The commands below are for Linux and macOS. If you received a `mona.toml` and `mona.lock` from a collaborator, follow the [shared project guide](../guides/shared-project.md) after installation.
+Choose the method you use to manage command-line tools. You need Git to install mona from GitHub and aria2 to download data. The commands below are for Linux and macOS.
 
 === "Pixi"
 

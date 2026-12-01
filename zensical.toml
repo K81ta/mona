@@ -17,7 +17,7 @@ nav = [
     { "Ensembl reference FASTA" = "guides/ensembl-fasta.md" },
     { "GENCODE gene annotation" = "guides/gencode-gtf.md" },
     { "Reads from a GEO or SRA accession" = "guides/sequencing-reads.md" },
-    { "Reproduce a shared project" = "guides/shared-project.md" },
+    { "Reproduce a dataset" = "guides/reproduce-datasets.md" },
   ] },
   { "Reference" = [
     { "Command reference" = "commands.md" },

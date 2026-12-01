@@ -55,7 +55,7 @@ The example produces this FASTA header.
 
 ## Share or update the dataset
 
-Commit `mona.toml` and `mona.lock` together. A collaborator or CI can run `mona install` in that directory. If the files disagree, installation stops before downloading. An edited file at a destination is preserved and mona reports the path.
+To share the dataset definition, commit `mona.toml` and `mona.lock` alongside the analysis code. On another machine or in CI, check out that revision and run `mona install` in the directory containing both files. If the files disagree, installation stops before downloading. An edited file at a destination is preserved and mona reports the path.
 
 After editing `mona.toml` by hand, run `mona lock` and review the diff. To check the archive again for an unchanged declaration, run `mona lock --refresh mt`. Files dropped from the lock remain on disk.
 
