@@ -34,4 +34,4 @@ nav = [
 [project.theme]
 logo = "assets/mona-hat.png"
 favicon = "assets/favicon.ico"
-features = ["navigation.tabs", "content.code.copy"]
+features = ["navigation.tabs", "navigation.footer", "content.code.copy"]

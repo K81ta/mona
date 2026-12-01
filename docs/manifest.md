@@ -81,6 +81,4 @@ filename = "genes.gtf.gz"
 
 Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and MD5 or SHA-256 hashes and known byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
 
-Run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. URL files install under `<directory>/<name>/<filename>`. All archives retain their distribution bytes.
-
-[Lockfile fields and metadata cache](reference/lockfile.md) · [Reproduce a shared project](guides/shared-project.md)
+When you [reproduce a shared project](guides/shared-project.md), run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. URL files install under `<directory>/<name>/<filename>`. All archives retain their distribution bytes.
