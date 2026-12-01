@@ -139,7 +139,7 @@ def _ena_report(client, target, format, *, fresh=False):
             if value not in (None, "") and (
                 not isinstance(value, str) or not pattern.fullmatch(value)
             ):
-                raise DataError(f"Invalid {field} accession for {run}: {value!r}")
+                raise DataError(f"Invalid {field} accession for {run}")
     return rows
 
 
@@ -215,7 +215,7 @@ def _file(filename, url, size, md5, *, sha256=None, temporary=False):
         or filename in {".", ".."}
         or re.search(r"[/\\\x00-\x1f\x7f]", filename)
     ):
-        raise DataError(f"Invalid archive filename: {filename!r}")
+        raise DataError("Invalid archive filename")
     entry = {"member": filename}
     if url is not None:
         entry["transfer_url"] = url
@@ -224,15 +224,15 @@ def _file(filename, url, size, md5, *, sha256=None, temporary=False):
             entry["url"] = url
     if size not in (None, ""):
         if not re.fullmatch(r"[0-9]+", str(size)):
-            raise DataError(f"Invalid byte count for {filename}: {size!r}")
+            raise DataError(f"Invalid byte count for {filename}")
         entry["size_bytes"] = int(size)
     if sha256 not in (None, ""):
         if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
-            raise DataError(f"Invalid SHA-256 for {filename}: {sha256!r}")
+            raise DataError(f"Invalid SHA-256 for {filename}")
         entry["checksum"] = f"sha256:{sha256.lower()}"
     if md5 not in (None, ""):
         if not isinstance(md5, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", md5):
-            raise DataError(f"Invalid MD5 for {filename}: {md5!r}")
+            raise DataError(f"Invalid MD5 for {filename}")
         entry.setdefault("checksum", f"md5:{md5.lower()}")
     return entry
 
@@ -248,9 +248,7 @@ def _ena_files(row, format, *, member=None):
         elif key == "bytes" and type(value) is int:
             value = str(value)
         if not isinstance(value, str):
-            raise DataError(
-                f"Invalid ENA {field} for {row['run_accession']}: {value!r}"
-            )
+            raise DataError(f"Invalid ENA {field} for {row['run_accession']}")
         values.append(value)
     if not any(values):
         return []
@@ -327,8 +325,8 @@ def _submitted(client, run, *, member=None, fresh=False):
         root = ElementTree.fromstring(response.content)
     except ElementTree.ParseError as exc:
         raise DataError(f"Invalid NCBI run record for {run}") from exc
-    if (error := root.find(".//ERROR")) is not None:
-        raise DataError(f"NCBI run lookup failed for {run}: {error.text}")
+    if next(root.iter("ERROR"), None) is not None:
+        raise DataError(f"NCBI run lookup failed for {run}")
     files = []
     for package in root.findall(".//EXPERIMENT_PACKAGE") or [root]:
         for node in package.findall(f".//RUN[@accession='{run}']/SRAFiles/SRAFile[@supertype='Original']"):
@@ -389,7 +387,7 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
     for result in results:
         status = result.get("status")
         if type(status) is not int:
-            raise DataError(f"Invalid SDL status for {run}: {status!r}")
+            raise DataError(f"Invalid SDL status for {run}")
         if status in UNAVAILABLE:
             continue
         if status != 200:
@@ -488,30 +486,29 @@ def _format(format):
     return format
 
 
-def _available(client, runs, format):
+def _discover(client, accession, format):
+    runs, unresolved = _catalogue(client, accession, format)
     available = []
-    missing = []
-    malformed = []
+    missing = {}
     for run, (row, sample) in sorted(runs.items()):
         try:
-            archive, files = _distribution(client, row, format)
+            archive, entries = _distribution(client, row, format)
         except DataError as exc:
-            malformed.append(f"{run}: {exc}")
-            continue
-        if files:
-            available.append((run, row, sample, archive, files))
-        else:
-            missing.append(run)
-    return available, missing, malformed
+            raise DataError(f"{run}: {exc}") from exc
+        if not entries:
+            missing[run] = _ids(row, sample)
+        for entry in sorted(entries, key=lambda file: file["member"]):
+            identity = dict(run=run, archive=archive, **_ids(row, sample, entry))
+            available.append((identity, entry))
 
-
-def _missing_errors(unresolved, format, missing):
-    errors = []
+    diagnostics = []
     if unresolved:
-        errors.append(f"No public runs for: {', '.join(unresolved)}")
+        diagnostics.append(f"No public runs for: {', '.join(unresolved)}")
     if missing:
-        errors.append(f"No public {format} files for: {', '.join(missing)}")
-    return errors
+        diagnostics.append(f"No public {format} files for: {', '.join(missing)}")
+    if not runs:
+        raise SpecError("\n".join(diagnostics))
+    return available, missing, diagnostics
 
 
 def _ids(row, geo_sample, file=None):
@@ -525,45 +522,30 @@ def _ids(row, geo_sample, file=None):
 
 def search_reads(client, accession, format=None):
     format = _format(format)
-    runs, unresolved = _catalogue(client, accession, format)
-    available, missing, malformed = _available(client, runs, format)
-    diagnostics = _missing_errors(unresolved, format, missing)
-    if malformed:
-        raise DataError("\n".join([*malformed, *diagnostics]))
-    if not runs:
-        raise SpecError("\n".join(diagnostics))
+    available, missing, diagnostics = _discover(client, accession, format)
     rows = [
-        dict(accession=accession, run=run, format=format, archive=archive, file=file["member"],
-             size_bytes=file.get("size_bytes"), checksum=file.get("checksum"), status="ok",
-             **_ids(row, sample, file))
-        for run, row, sample, archive, files in available for file in files
+        dict(accession=accession, format=format, file=file["member"], size_bytes=file.get("size_bytes"),
+             checksum=file.get("checksum"), status="ok", **identity)
+        for identity, file in available
     ]
-    rows.extend(dict(accession=accession, run=run, format=format, status="unavailable",
-                     **_ids(*runs[run])) for run in missing)
-    return sorted(rows, key=lambda row: (row["run"], row.get("file", ""))), diagnostics, bool(unresolved or missing)
+    rows.extend(dict(accession=accession, run=run, format=format, status="unavailable", **ids)
+                for run, ids in missing.items())
+    return sorted(rows, key=lambda row: row["run"]), diagnostics, bool(diagnostics)
 
 
 def resolve_reads(client, name, spec):
-    accession = spec["accession"]
-    format = _format(spec.get("format"))
-    runs, unresolved = _catalogue(client, accession, format)
-    available, missing, malformed = _available(client, runs, format)
-    errors = _missing_errors(unresolved, format, missing)
-    if malformed:
-        raise DataError("\n".join([*malformed, *errors]))
+    available, _, errors = _discover(client, spec["accession"], _format(spec.get("format")))
     if errors:
         raise SpecError("\n".join(errors))
     seen = set()
     files = []
-    for run, row, sample, archive, entries in available:
-        for entry in sorted(entries, key=lambda f: f["member"]):
-            member = entry["member"]
-            if (run, member) in seen:
-                raise SpecError(f"Conflicting reads members: {name}/{run}/{member}")
-            seen.add((run, member))
-            file = {key: value for key, value in entry.items() if key != "transfer_url"}
-            file.update(run=run, archive=archive, **_ids(row, sample, entry))
-            files.append(file)
+    for identity, entry in available:
+        run, member = identity["run"], entry["member"]
+        if (run, member) in seen:
+            raise SpecError(f"Conflicting reads members: {name}/{run}/{member}")
+        seen.add((run, member))
+        file = {key: value for key, value in entry.items() if key != "transfer_url"}
+        files.append(file | identity)
     return {"files": files}
 
 

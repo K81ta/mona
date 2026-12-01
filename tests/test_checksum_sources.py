@@ -116,7 +116,7 @@ def test_kept_archive_digest_preserves_its_source_or_legacy_absence(legacy):
     manifest = {"version": 3, "reads": {"sample": {"accession": "ERR1"}}}
 
     def resolve(category, name, spec):
-        return {"files": [{"run": "ERR1", "archive": "ena", "member": "reads.fq", "size_bytes": 8}]}
+        return {"files": [{"run": "ERR1", "archive": "ena", "member": "reads.fq", "size_bytes": 8, "bsd_sum": [7, 1]}]}
 
     before = planner.plan(manifest, None, resolve)
     file = before["datasets"]["sample"]["files"][0]
@@ -128,6 +128,7 @@ def test_kept_archive_digest_preserves_its_source_or_legacy_absence(legacy):
     after = planner.plan(manifest, before, resolve, refresh=["sample"], report=messages.append)
     assert messages == []
     assert after == before
+    assert models.serialize_lock(after) == models.dump_lock(before)
 
 
 def test_archive_refresh_drops_invalidated_pin_and_records_new_provider_digest():

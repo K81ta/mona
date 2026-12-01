@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from mona import fetcher
+from mona import fetcher, models
 from mona.models import DataError, SpecError
 
 
@@ -49,9 +49,20 @@ def locked(*files, **datasets):
     return {"lock_version": 3, "directory": "data", "datasets": datasets}
 
 
-def install(lock, project, **options):
+def saved_files(project):
+    return json.loads((project / "mona.lock").read_bytes())["datasets"]["genome"]["files"]
+
+
+def install(lock, project, *, only=None, **options):
     with fetcher.project_lock(project):
-        return fetcher.install(lock, project, **options)
+        path = project / "mona.lock"
+        if path.is_file():
+            lock = json.loads(path.read_bytes())
+        batch = fetcher.acquire(fetcher.select_files(lock, only), project, **options)
+        updated = batch.pinned_lock(lock)
+        if updated is not lock:
+            path.write_text(models.serialize_lock(updated), encoding="utf-8")
+        batch.publish(project, pin_error=None)
 
 
 @pytest.fixture
@@ -93,11 +104,11 @@ def test_check_status_and_preflight_never_access_unselected_payloads(tmp_path, d
         return measure(path, *args, **kwargs)
 
     monkeypatch.setattr(fetcher, "_measure", watched)
-    with pytest.raises(SpecError, match=r"(?s)install --pin.*genome: data/genome/missing.*genome: data/genome/unpinned"):
+    with pytest.raises(SpecError, match=r"(?s)genome: data/genome/missing.*genome: data/genome/unpinned.*install --pin"):
         install(lock, tmp_path, only=["genome"])
     assert inspected == [] and downloader[1] == []
     with fetcher.project_lock(tmp_path, write=False):
-        rows = fetcher.check(lock, tmp_path, only=["genome"])
+        rows = fetcher.check(fetcher.select_files(lock, ["genome"]), tmp_path)
     assert rows == [
         {"name": "genome", "path": file["path"], "status": status, "checksum": file.get("checksum", "")}
         for file, status in [(mismatch, "mismatch"), (missing, "missing"), (ok, "ok"),
@@ -106,7 +117,7 @@ def test_check_status_and_preflight_never_access_unselected_payloads(tmp_path, d
     assert [p.name for p in inspected] == ["mismatch", "missing", "ok", "unpinned", "unreadable"]
     assert downloader[1] == [] and sorted(tmp_path.rglob("*")) == paths_before
     with pytest.raises(SpecError, match="unknown dataset"):
-        fetcher.check(lock, tmp_path, only=["unknown"])
+        fetcher.select_files(lock, ["unknown"])
 
 
 def test_pin_check_bsd_then_commit_before_reporting_conflict(tmp_path, downloader):
@@ -122,41 +133,25 @@ def test_pin_check_bsd_then_commit_before_reporting_conflict(tmp_path, downloade
     dispatch[file["url"]] = wire
     unselected = distribution("excluded", b"not requested", path="data/other/excluded", pinned=False)
     lock = locked(file, other=archive_set(unselected))
-    saves = []
-
-    def commit(updated):
-        assert final.read_bytes() == old
-        assert "checksum" not in file
-        saved = updated["datasets"]["genome"]["files"][0]
-        assert saved == {**file, "checksum": checksum(wire), "checksum_source": "first-acquisition"}
-        saves.append(updated)
-
     with pytest.raises(DataError, match=f"expected {checksum(wire)}, actual {checksum(old)}"):
-        install(lock, tmp_path, only=["genome"], pin=True, commit=commit)
-    assert len(saves) == 1 and file["checksum"] == checksum(wire)
-    assert file["checksum_source"] == "first-acquisition"
+        install(lock, tmp_path, only=["genome"], pin=True)
+    assert saved_files(tmp_path) == [{**file, "checksum": checksum(wire), "checksum_source": "first-acquisition"}]
+    assert "checksum" not in file
     assert final.read_bytes() == old
     assert len(requests) == 1 and requests[0][1].read_bytes() == wire
     final.unlink()
-    install(saves[0], tmp_path, only=["genome"])
+    install(lock, tmp_path, only=["genome"])
     assert final.read_bytes() == wire
     assert len(requests) == 1 and not requests[0][1].exists()
 
 
-@pytest.mark.parametrize("failure", ["size", "BSD sum", "incomplete", "commit failure"])
-def test_unverified_or_unsaved_first_use_stays_unpublished(tmp_path, downloader, failure):
+@pytest.mark.parametrize("failure", ["size", "BSD sum", "incomplete"])
+def test_unverified_first_use_stays_unpublished(tmp_path, downloader, failure):
     wire = b"source"
     file = distribution("source", wire, pinned=False)
     lock = locked(file)
     dispatch, requests = downloader
     dispatch[file["url"]] = wire
-    commits = []
-
-    def commit(updated):
-        commits.append(updated)
-        if failure == "commit failure":
-            raise OSError(failure)
-
     if failure == "size":
         file["size_bytes"] += 1
     if failure == "BSD sum":
@@ -167,9 +162,9 @@ def test_unverified_or_unsaved_first_use_stays_unpublished(tmp_path, downloader,
             fetcher._control(archive).write_bytes(b"unfinished")
         dispatch[file["url"]] = incomplete
     with pytest.raises(DataError, match=failure.capitalize() if failure == "size" or failure == "incomplete" else failure):
-        install(lock, tmp_path, pin=True, commit=commit)
+        install(lock, tmp_path, pin=True)
     assert len(requests) == 1
-    assert len(commits) == int(failure == "commit failure")
+    assert not (tmp_path / "mona.lock").exists()
     assert "checksum" not in file and not (tmp_path / file["path"]).exists()
 
 
@@ -196,12 +191,12 @@ def test_parallel_partial_success_retains_only_verified_pins(tmp_path, downloade
         raise fetcher._TransportError(1, file["path"])
 
     dispatch.update({good["url"]: success, absent["url"]: http_error, incomplete["url"]: early_eof})
-    saves = []
     with pytest.raises(DataError, match=r"(?s)data/genome/b.*data/genome/c"):
-        install(lock, tmp_path, pin=True, jobs=3, commit=saves.append)
-    assert good["checksum"] == checksum(b"a") and len(saves) == 1
+        install(lock, tmp_path, pin=True, jobs=3)
+    saved, still_absent, still_incomplete = saved_files(tmp_path)
+    assert saved["checksum"] == checksum(b"a")
     assert (tmp_path / good["path"]).read_bytes() == b"a"
-    assert "checksum" not in absent and "checksum" not in incomplete
+    assert "checksum" not in still_absent and "checksum" not in still_incomplete
     assert not (tmp_path / absent["path"]).exists() and not (tmp_path / incomplete["path"]).exists()
 
     def retry_from_start(archive, *_):
@@ -209,10 +204,9 @@ def test_parallel_partial_success_retains_only_verified_pins(tmp_path, downloade
         archive.write_bytes(b"c")
 
     dispatch.update({absent["url"]: b"b", incomplete["url"]: retry_from_start})
-    install(lock, tmp_path, pin=True, commit=saves.append)
+    install(lock, tmp_path, pin=True)
     assert sorted(url for url, _ in requests[3:]) == [absent["url"], incomplete["url"]]
-    assert good["checksum"] == saves[1]["datasets"]["genome"]["files"][0]["checksum"]
-    assert len(saves) == 2
+    assert saved == saved_files(tmp_path)[0]
     assert all((tmp_path / f["path"]).read_bytes() == f["member"].encode() for f in (good, absent, incomplete))
 
 
@@ -281,16 +275,16 @@ def test_mismatch_and_identified_local_io_skip_renewal(tmp_path, downloader):
     dispatch[filesystem["url"]] = disk_full
     lock = locked(mismatch, unable, filesystem)
     with pytest.raises(DataError) as error:
-        install(lock, tmp_path, pin=True, commit=lambda _: pytest.fail("wrote lock"),
+        install(lock, tmp_path, pin=True,
                 locate=lambda *_: pytest.fail("renewed after a content or local I/O failure"))
     assert f"expected {checksum(b'a', 'md5')}, actual {checksum(b'wrong bytes', 'md5')}" in str(error.value)
     assert "Not a regular staging file" in str(error.value) and "Local aria2c failure" in str(error.value)
     stages = dict(requests)
     assert not stages[mismatch["url"]].exists()
-    assert "checksum" not in filesystem
+    assert not (tmp_path / "mona.lock").exists() and "checksum" not in filesystem
     dispatch.update({mismatch["url"]: b"a", unable["url"]: b"b", filesystem["url"]: b"c"})
     stages[unable["url"]].rmdir()
-    install(lock, tmp_path, pin=True, commit=lambda _: None)
+    install(lock, tmp_path, pin=True)
     assert (tmp_path / mismatch["path"]).read_bytes() == b"a"
 
 
@@ -346,10 +340,9 @@ def test_cross_filesystem_conflict_retains_committed_pin_and_verified_source(tmp
         return link(source, target, parent, source_parent=source_parent)
 
     monkeypatch.setattr(fetcher, "_link", separate_mount)
-    commits = []
     with pytest.raises(DataError, match=f"expected {checksum(payload)}, actual {checksum(original)}"):
-        install(lock, tmp_path, pin=True, commit=commits.append)
-    assert len(commits) == 1 and file["checksum"] == checksum(payload)
+        install(lock, tmp_path, pin=True)
+    assert saved_files(tmp_path)[0]["checksum"] == checksum(payload)
     assert final.read_bytes() == original
     archive = requests[0][1]
     assert archive.read_bytes() == payload
@@ -398,7 +391,8 @@ def test_interrupted_first_use_discards_uncertain_stage(tmp_path, downloader):
 
     dispatch[file["url"]] = interrupted
     with pytest.raises(KeyboardInterrupt):
-        install(lock, tmp_path, pin=True, commit=lambda _: pytest.fail("wrote an uncertain pin"))
+        install(lock, tmp_path, pin=True)
+    assert not (tmp_path / "mona.lock").exists()
     assert "checksum" not in file and not (tmp_path / file["path"]).exists()
 
     def retry(archive, *_):
@@ -406,7 +400,7 @@ def test_interrupted_first_use_discards_uncertain_stage(tmp_path, downloader):
         archive.write_bytes(b"finished source")
 
     dispatch[file["url"]] = retry
-    install(lock, tmp_path, pin=True, commit=lambda _: None)
+    install(lock, tmp_path, pin=True)
     assert requests[0] == requests[1]
     assert (tmp_path / file["path"]).read_bytes() == b"finished source"
 
@@ -416,13 +410,12 @@ def test_project_guard_serializes_pin_and_restore(tmp_path, downloader):
     lock = locked(file)
     dispatch, requests = downloader
     dispatch[file["url"]] = b"archive"
-    commits = []
     with ThreadPoolExecutor(2) as pool:
-        futures = [pool.submit(install, lock, tmp_path, pin=True, commit=commits.append) for _ in range(2)]
+        futures = [pool.submit(install, lock, tmp_path, pin=True) for _ in range(2)]
         for future in futures:
             future.result()
-    assert len(requests) == 1 and len(commits) == 1
-    assert file["checksum"] == checksum(b"archive")
+    assert len(requests) == 1
+    assert saved_files(tmp_path)[0]["checksum"] == checksum(b"archive")
 
 
 def test_signed_url_reaches_aria_only_through_private_input(tmp_path, monkeypatch):
@@ -477,8 +470,8 @@ def test_real_aria_preserves_gzip_members_and_empty_files(tmp_path):
                     file = distribution(name, payload, pinned=False)
                     file["url"] = f"http://127.0.0.1:{server.server_port}/{name}"
                     files.append(file)
-                install(locked(*files), tmp_path, pin=True, commit=lambda _: None)
-                for file in files:
+                install(locked(*files), tmp_path, pin=True)
+                for file in saved_files(tmp_path):
                     contents = bodies[file["member"]]
                     assert (tmp_path / file["path"]).read_bytes() == contents
                     assert file["checksum"] == checksum(contents)

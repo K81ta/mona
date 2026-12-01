@@ -259,6 +259,17 @@ def test_refresh_validates_new_archive_members_against_preserved_locked_files():
     assert dump_lock(initial) == previous
 
 
+def test_existing_archive_member_conflict_fails_before_resolving_an_addition():
+    resolve = Resolver()
+    manifest = {"version": 3, "reference": {"retained": {"out_dir": "shared"}}}
+    initial = plan(manifest, None, resolve)
+    manifest["url"] = {"new": {"url": "https://example.org/new", "out": "shared/genome/a"}}
+    resolve.calls.clear()
+    with pytest.raises(SpecError, match="duplicate destination"):
+        plan(manifest, initial, resolve)
+    assert resolve.calls == []
+
+
 def test_invalid_refresh_and_known_collision_fail_before_any_resolution():
     resolve = Resolver()
     initial = plan({"version": 3, "reference": {"locked": {}, "remove": {}}}, None, resolve)

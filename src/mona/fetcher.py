@@ -10,9 +10,10 @@ import signal
 import stat
 import subprocess
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
@@ -431,7 +432,7 @@ def project_lock(project, *, write=True):
         yield
 
 
-def _selection(lock, only):
+def select_files(lock, only=None):
     datasets = lock["datasets"]
     selected = set(datasets) if only is None else set(only)
     unknown = selected - datasets.keys()
@@ -444,10 +445,10 @@ def _selection(lock, only):
     ]
 
 
-def check(lock, project, only=None):
+def check(selected, project):
     """Inspect the selected paths and return offline status rows without writes."""
     rows = []
-    for name, _, file in _selection(lock, only):
+    for name, _, file in selected:
         relative = file["path"]
         expected = file.get("checksum", "")
         try:
@@ -462,24 +463,71 @@ def check(lock, project, only=None):
     return rows
 
 
-def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=None):
-    """Restore selected files from a validated lock under the caller's project guard.
+@dataclass(frozen=True)
+class _VerifiedDownload:
+    name: str
+    path: str
+    archive: Path
+    final: Path
+    digest: str
+    needs_pin: bool
 
-    The optional commit callback receives a new lock before any fresh pin is
-    published. Once it succeeds, the in-memory lock reflects the saved digests.
-    """
+
+@dataclass
+class Acquisition:
+    verified: list[_VerifiedDownload]
+    failures: list[str]
+    interrupted: bool
+
+    def pinned_lock(self, lock):
+        """Return the original lock if there are no new pins, or a lock ready to save."""
+        pins = defaultdict(dict)
+        for download in self.verified:
+            if download.needs_pin:
+                pins[download.name][download.path] = download.digest
+        if not pins:
+            return lock
+
+        datasets = dict(lock["datasets"])
+        for name, digests in pins.items():
+            dataset = datasets[name]
+            files = [
+                models.with_checksum(file, digests[file["path"]], models.FIRST_ACQUISITION)
+                if file["path"] in digests else file
+                for file in dataset["files"]
+            ]
+            datasets[name] = {**dataset, "files": files}
+        return {**lock, "datasets": datasets}
+
+    def publish(self, project, *, pin_error):
+        """Publish verified downloads whose pins are on disk, then report failures."""
+        failures = self.failures.copy()
+        if pin_error is not None:
+            failures.append(f"Cannot save verified digests in mona.lock: {pin_error}")
+        for download in self.verified:
+            if download.needs_pin and pin_error is not None:
+                continue
+            try:
+                _publish(download.archive, project, download.path, download.final, download.digest)
+            except (DataError, OSError, SpecError) as exc:
+                failures.append(f"{download.path}: {exc}")
+        if self.interrupted:
+            if failures:
+                raise KeyboardInterrupt("\n".join(failures))
+            raise KeyboardInterrupt
+        if failures:
+            raise DataError("\n".join(failures))
+
+
+def acquire(selected, project, *, jobs=4, pin=False, locate=None):
+    """Preflight the selection and collect its verified downloads under the project guard."""
     project = Path(project).resolve()
     if jobs < 1:
         raise SpecError("jobs must be positive")
-    selected = _selection(lock, only)
-    unpinned = [(name, file["path"]) for name, _, file in selected if "checksum" not in file]
-    if unpinned and not pin:
-        details = "\n".join(f"  {name}: {path}" for name, path in unpinned)
-        raise SpecError(f"Unpinned files; run mona install --pin to record their source digests:\n{details}")
-    if unpinned and commit is None:
-        raise DataError("Pinning requires an atomic mona.lock commit")
-    if not selected:
-        return
+    if not pin:
+        pending = [f"{name}: {file['path']}" for name, _, file in selected if "checksum" not in file]
+        if pending:
+            raise SpecError("unpinned files:\n  " + "\n  ".join(pending) + "\nRun mona install --pin.")
 
     stop = Event()
     pool = ThreadPoolExecutor(max_workers=jobs)
@@ -498,7 +546,7 @@ def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=
     finally:
         pool.shutdown(wait=True, cancel_futures=interrupted)
 
-    complete, failures, pins = [], [], {}
+    verified, failures = [], []
     for future, (name, file) in futures.items():
         if future.cancelled():
             continue
@@ -511,36 +559,5 @@ def install(lock, project, only=None, jobs=4, *, pin=False, locate=None, commit=
             continue
         if result is not None:
             archive, final, digest = result
-            complete.append((archive, file["path"], final, digest, "checksum" not in file))
-            if "checksum" not in file:
-                pins[name, file["path"]] = digest
-
-    if pins:
-        updated = deepcopy(lock)
-        for name, dataset in updated["datasets"].items():
-            for file in dataset["files"]:
-                if (name, file["path"]) in pins:
-                    file.update(checksum=pins[name, file["path"]], checksum_source=models.FIRST_ACQUISITION)
-        try:
-            commit(updated)
-        except (DataError, OSError, SpecError) as exc:
-            failures.append(f"Cannot save verified digests in mona.lock: {exc}")
-        else:
-            for name, _, file in selected:
-                if (name, file["path"]) in pins:
-                    file.update(checksum=pins[name, file["path"]], checksum_source=models.FIRST_ACQUISITION)
-            pins.clear()
-
-    for archive, relative, final, digest, needs_commit in complete:
-        if needs_commit and pins:
-            continue
-        try:
-            _publish(archive, project, relative, final, digest)
-        except (DataError, OSError, SpecError) as exc:
-            failures.append(f"{relative}: {exc}")
-    if interrupted:
-        if failures:
-            raise KeyboardInterrupt("\n".join(failures))
-        raise KeyboardInterrupt
-    if failures:
-        raise DataError("\n".join(failures))
+            verified.append(_VerifiedDownload(name, file["path"], archive, final, digest, "checksum" not in file))
+    return Acquisition(verified, failures, interrupted)

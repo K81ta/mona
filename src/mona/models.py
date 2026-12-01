@@ -319,23 +319,23 @@ def _check_collisions(files, directories, project):
                     )
 
 
-def validate_placements(directory, entries, project=None):
-    """Validate the destinations that are known before source resolution."""
+def validate_placements(directory, entries, project=None, *, resolved=None):
+    """Check destinations using concrete members wherever they are already known."""
     _check_project_path(directory, "directory", project)
     files, directories = [], []
     for name, (category, spec) in entries.items():
-        if category == "local":
-            files.extend((name, path) for path in local_paths(spec))
-            continue
         target = destination(directory, name, category, spec)
-        if "out" in spec:
-            files.append((name, target))
-        else:
+        if category != "local" and "out" not in spec:
             directories.append((name, target))
-            if category == "url":
-                files.append((name, file_destination(directory, name, category, spec, {})))
+        if resolved is not None and name in resolved:
+            files.extend((name, file["path"]) for file in resolved[name]["files"])
+        elif category == "local":
+            files.extend((name, path) for path in local_paths(spec))
+        elif "out" in spec:
+            files.append((name, target))
+        elif category == "url":
+            files.append((name, file_destination(directory, name, category, spec, {})))
     _check_collisions(files, directories, project)
-    return directories
 
 
 def normalize_manifest(doc, *, project=None, check_placements=True):
@@ -451,6 +451,54 @@ def _validate_file(file, category, name, spec, directory):
     return _ordered(file, FILE_FIELDS)
 
 
+def with_checksum(file, checksum, source):
+    """Attach a measured or inherited digest in canonical file-field order."""
+    pinned = dict(file, checksum=checksum)
+    if source is not None:
+        pinned["checksum_source"] = source
+    return _ordered(pinned, FILE_FIELDS)
+
+
+def normalize_dataset(directory, name, dataset):
+    dataset = _table(dataset, f"dataset {name}")
+    category = _choice(dataset.get("category"), CATEGORIES, f"{name} category")
+    expected_keys = {"category", "spec", "files"}
+    if category == "reference":
+        expected_keys.add("resolved")
+    _keys(dataset, expected_keys, f"dataset {name}")
+    spec = normalize_spec(category, name, dataset.get("spec"))
+    result = {"category": category, "spec": spec}
+    if category == "reference":
+        resolved_fields = ("provider", "assembly", "release", "annotation", "species", "taxon", "distribution")
+        resolved = _table(dataset.get("resolved"), f"{name} resolved")
+        _keys(resolved, resolved_fields, f"{name} resolved")
+        _reference_fields(resolved, f"{name} resolved", resolved_fields)
+        provider = _choice(resolved.get("provider"), REFERENCE_PROVIDERS, f"{name} resolved.provider")
+        if spec.get("provider", provider) != provider:
+            raise SpecError(f"{name}: resolved provider disagrees with specification")
+        if "distribution" in resolved and "://" in resolved["distribution"]:
+            _source_url(resolved["distribution"], f"{name} resolved.distribution")
+        result["resolved"] = _ordered(resolved, resolved_fields)
+    records = dataset.get("files")
+    if not isinstance(records, list) or not records:
+        raise SpecError(f"{name}: files must be a nonempty array of objects")
+    if len(records) != 1 and (category == "url" or "out" in spec):
+        raise SpecError(f"{name}: expected one file, found {len(records)}")
+    result["files"] = sorted(
+        (_validate_file(file, category, name, spec, directory) for file in records),
+        key=lambda file: file["path"],
+    )
+    if category == "local" and tuple(file["path"] for file in result["files"]) != local_paths(spec):
+        raise SpecError(f"{name}: locked local file paths do not match the declared paths")
+    return result
+
+
+def validate_lock_layout(directory, datasets, project):
+    """Check all concrete members and dataset directories of a normalized lock."""
+    entries = {name: (dataset["category"], dataset["spec"]) for name, dataset in datasets.items()}
+    validate_placements(directory, entries, project, resolved=datasets)
+
+
 def validate_lock(lock, *, project=None):
     lock = _table(lock, "lock")
     _keys(lock, {"lock_version", "directory", "datasets"}, "lock")
@@ -459,45 +507,8 @@ def validate_lock(lock, *, project=None):
     datasets = _table(lock.get("datasets"), "datasets")
     for name in datasets:
         _name(name)
-    normalized = {}
-    files = []
-    entries = {}
-    for name in sorted(datasets):
-        dataset = _table(datasets[name], f"dataset {name}")
-        category = _choice(dataset.get("category"), CATEGORIES, f"{name} category")
-        expected_keys = {"category", "spec", "files"}
-        if category == "reference":
-            expected_keys.add("resolved")
-        _keys(dataset, expected_keys, f"dataset {name}")
-        spec = normalize_spec(category, name, dataset.get("spec"))
-        entries[name] = (category, spec)
-        result = {"category": category, "spec": spec}
-        if category == "reference":
-            resolved_fields = ("provider", "assembly", "release", "annotation", "species", "taxon", "distribution")
-            resolved = _table(dataset.get("resolved"), f"{name} resolved")
-            _keys(resolved, resolved_fields, f"{name} resolved")
-            _reference_fields(resolved, f"{name} resolved", resolved_fields)
-            provider = _choice(resolved.get("provider"), REFERENCE_PROVIDERS, f"{name} resolved.provider")
-            if spec.get("provider", provider) != provider:
-                raise SpecError(f"{name}: resolved provider disagrees with specification")
-            if "distribution" in resolved and "://" in resolved["distribution"]:
-                _source_url(resolved["distribution"], f"{name} resolved.distribution")
-            result["resolved"] = _ordered(resolved, resolved_fields)
-        records = dataset.get("files")
-        if not isinstance(records, list) or not records:
-            raise SpecError(f"{name}: files must be a nonempty array of objects")
-        if len(records) != 1 and (category == "url" or "out" in spec):
-            raise SpecError(f"{name}: expected one file, found {len(records)}")
-        result["files"] = sorted(
-            (_validate_file(file, category, name, spec, directory) for file in records),
-            key=lambda file: file["path"],
-        )
-        if category == "local" and tuple(file["path"] for file in result["files"]) != local_paths(spec):
-            raise SpecError(f"{name}: locked local file paths do not match the declared paths")
-        normalized[name] = result
-        files.extend((name, file["path"]) for file in result["files"])
-    directories = validate_placements(directory, entries, project)
-    _check_collisions(files, directories, project)
+    normalized = {name: normalize_dataset(directory, name, datasets[name]) for name in sorted(datasets)}
+    validate_lock_layout(directory, normalized, project)
     return {"lock_version": version, "directory": directory, "datasets": normalized}
 
 
@@ -532,5 +543,9 @@ def read_lock(path):
 
 
 def dump_lock(lock, *, project=None):
-    normalized = validate_lock(lock, project=project)
-    return json.dumps(normalized, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+    return serialize_lock(validate_lock(lock, project=project))
+
+
+def serialize_lock(lock):
+    """Serialize normalized v3 records from the reader or planner."""
+    return json.dumps(lock, ensure_ascii=False, allow_nan=False, indent=2) + "\n"

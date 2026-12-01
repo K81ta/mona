@@ -1,4 +1,3 @@
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -215,10 +214,13 @@ def test_install_preflights_all_selected_and_locks_read_only(project, monkeypatc
     before = content()
     calls = []
 
-    def install(lock, root, **kwargs):
-        calls.append((lock, root, kwargs))
+    acquire = cli.fetcher._acquire
 
-    monkeypatch.setattr(cli.fetcher, "install", install)
+    def acquire_file(name, dataset, file, root, locate, stop):
+        calls.append((name, file["path"], root))
+        return acquire(name, dataset, file, root, locate, stop)
+
+    monkeypatch.setattr(cli.fetcher, "_acquire", acquire_file)
     assert cli.main(["install"]) == 2
     err = capsys.readouterr().err
     assert "targets: data/targets/targets.txt" in err and "mona install --pin" in err
@@ -231,11 +233,7 @@ def test_install_preflights_all_selected_and_locks_read_only(project, monkeypatc
     subdir.mkdir()
     monkeypatch.chdir(subdir)
     assert cli.main(["install", "--only", "reads", "--jobs", "2"]) == 0
-    lock, root, kwargs = calls[0]
-    assert root == project
-    assert kwargs["only"] == ("reads",) and kwargs["jobs"] == 2
-    assert kwargs["commit"] is None and not kwargs["pin"]
-    assert lock["datasets"]["reads"]["category"] == "local"
+    assert calls == [("reads", "ERR11", project)]
     monkeypatch.chdir(project)
     assert content() == before
 
@@ -255,7 +253,7 @@ def test_check_tsv_without_write_transfer_or_aria2(project, monkeypatch, capsys)
 
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
     monkeypatch.setattr(cli, "_commit", forbidden)
-    monkeypatch.setattr(cli.fetcher, "install", forbidden)
+    monkeypatch.setattr(cli.fetcher, "acquire", forbidden)
     before = content()
     filesystem = list(project.rglob("*"))
     capsys.readouterr()
@@ -273,28 +271,69 @@ def test_check_tsv_without_write_transfer_or_aria2(project, monkeypatch, capsys)
     assert list(project.rglob("*")) == filesystem
 
 
-def test_pin_callback_commits_before_publication_failure(monkeypatch, capsys):
+def test_pin_is_saved_before_publication_conflict(monkeypatch, capsys):
     assert cli.main(["init"]) == 0
     assert add_url("a") == 0
     assert add_url("b") == 0
     old_manifest = Path("mona.toml").read_bytes()
+    destination = Path("data/a/a.txt")
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"existing")
+    calls = []
 
-    def install(lock, root, *, only, pin, jobs, locate, commit):
-        assert pin and jobs == 4 and only is None
-        updated = deepcopy(lock)
-        updated["datasets"]["a"]["files"][0]["checksum"] = digest(b"download")
-        commit(updated)
-        lock.update(updated)
-        assert read_lock(root / "mona.lock")["datasets"]["a"]["files"][0]["checksum"] == digest(b"download")
-        raise DataError("publication conflict")
+    def download(url, archive, file, stop):
+        calls.append(file["path"])
+        if file["path"] == "data/b/b.txt":
+            raise DataError("download failed")
+        archive.write_bytes(b"download")
 
+    monkeypatch.setattr(cli.fetcher, "_download", download)
     capsys.readouterr()
-    monkeypatch.setattr(cli.fetcher, "install", install)
     assert cli.main(["install", "--pin"]) == 1
-    captured = capsys.readouterr()
-    assert "publication conflict" in captured.err
-    assert "remaining unpinned files:\n  b: data/b/b.txt" in captured.err
+    err = capsys.readouterr().err
+    assert "Existing destination conflicts with data/a/a.txt" in err
+    assert "remaining unpinned files:\n  b: data/b/b.txt" in err
+    saved = read_lock("mona.lock")["datasets"]
+    assert saved["a"]["files"][0]["checksum"] == digest(b"download")
+    assert saved["a"]["files"][0]["checksum_source"] == "first-acquisition"
+    assert "checksum" not in saved["b"]["files"][0]
+    assert not Path("data/b/b.txt").exists()
+    assert destination.read_bytes() == b"existing"
     assert Path("mona.toml").read_bytes() == old_manifest
+
+    destination.unlink()
+    assert cli.main(["install", "--only", "a"]) == 0
+    assert destination.read_bytes() == b"download"
+    assert sorted(calls) == ["data/a/a.txt", "data/b/b.txt"]
+
+
+def test_failed_pin_save_publishes_only_previously_pinned_downloads(monkeypatch, capsys):
+    assert cli.main(["init"]) == 0
+    assert add_url("pinned") == 0
+    monkeypatch.setattr(cli.fetcher, "_download", lambda url, archive, file, stop: archive.write_bytes(b"verified"))
+    assert cli.main(["install", "--pin"]) == 0
+    pinned = Path("data/pinned/pinned.txt")
+    pinned.unlink()
+    assert add_url("new") == 0
+    lock = Path("mona.lock").read_bytes()
+    manifest = Path("mona.toml")
+    edited = manifest.read_bytes() + b"# external edit\n"
+
+    def download(url, archive, file, stop):
+        if file["path"] == "data/new/new.txt":
+            archive.write_bytes(b"new bytes")
+            manifest.write_bytes(edited)
+        else:
+            archive.write_bytes(b"verified")
+
+    monkeypatch.setattr(cli.fetcher, "_download", download)
+    capsys.readouterr()
+    assert cli.main(["install", "--pin"]) == 1
+    assert "Cannot save verified digests in mona.lock: project files changed" in capsys.readouterr().err
+    assert manifest.read_bytes() == edited
+    assert Path("mona.lock").read_bytes() == lock
+    assert pinned.read_bytes() == b"verified"
+    assert not Path("data/new/new.txt").exists()
 
 
 def test_recover_between_manifest_and_lock_replacements(monkeypatch, capsys):
@@ -434,7 +473,7 @@ def test_a_selected_install_still_rejects_duplicate_names(monkeypatch, capsys):
         pytest.fail("invalid project must stop before installing or creating a client")
 
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
-    monkeypatch.setattr(cli.fetcher, "install", forbidden)
+    monkeypatch.setattr(cli.fetcher, "acquire", forbidden)
     assert cli.main(["install", "--pin", "--only", "sample"]) == 2
     assert "[reads.sample]" in (err := capsys.readouterr().err) and "[url.sample]" in err
     assert content() == before

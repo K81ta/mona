@@ -13,9 +13,12 @@ from .models import (
     SpecError,
     destination,
     file_destination,
+    normalize_dataset,
     normalize_manifest,
     validate_lock,
+    validate_lock_layout,
     validate_placements,
+    with_checksum,
 )
 
 
@@ -44,16 +47,6 @@ def declaration_differences(before_category, before_spec, after_category, after_
     return changes
 
 
-def _declaration_changes(current, previous):
-    changes = {}
-    for name in sorted(current.keys() & previous.keys()):
-        old = previous[name]
-        fields = declaration_differences(old["category"], old["spec"], *current[name])
-        if fields:
-            changes[name] = fields
-    return changes
-
-
 def _uses_default_directory(category, spec):
     return category != "local" and not any(field in spec for field in PLACEMENT_FIELDS)
 
@@ -69,42 +62,98 @@ def refresh_command(names):
     return "mona lock " + " ".join(options)
 
 
-def _reconciliation_hints(current, previous, changed, old_dir, new_dir):
-    defaults = _locked_defaults(previous) if old_dir != new_dir else set()
-    refresh = set(changed) | (defaults & current.keys())
-    changes_directory = any(_uses_default_directory(*current[name]) for name in refresh) and old_dir != new_dir
-    if changes_directory and defaults - current.keys():
-        steps = f"run {refresh_command(changed)} and then mona lock" if changed else "run mona lock"
-        new_defaults = {name for name, spec in current.items() if _uses_default_directory(*spec)}
-        return [f"Temporarily restore directory to {old_dir!r} and {steps} to remove undeclared inputs.",
-                f"Set directory to {new_dir!r} again and run {refresh_command(new_defaults)}."]
-    hints = [f"Run {refresh_command(refresh)}."] if refresh else []
-    if not refresh or current.keys() != previous.keys() or (old_dir != new_dir and not changes_directory):
-        hints.append("Then run mona lock." if hints else "Run mona lock.")
-    return hints
+class DeclarationChanges:
+    """Compare a normalized manifest with its locked declaration snapshot."""
+
+    def __init__(self, manifest, lock):
+        self.current = declarations(manifest)
+        self.previous = {} if lock is None else lock["datasets"]
+        self.directory = manifest["directory"]
+        self.old_directory = None if lock is None else lock["directory"]
+        self.added = self.current.keys() - self.previous.keys()
+        self.removed = self.previous.keys() - self.current.keys()
+        self.changed = {}
+        for name in self.current.keys() & self.previous.keys():
+            old = self.previous[name]
+            fields = declaration_differences(old["category"], old["spec"], *self.current[name])
+            if fields:
+                self.changed[name] = fields
+        self.defaults = _locked_defaults(self.previous) if self.old_directory != self.directory else set()
+
+    def hints(self):
+        refresh = self.changed.keys() | (self.defaults & self.current.keys())
+        changes_directory = self.old_directory != self.directory and any(
+            _uses_default_directory(*self.current[name]) for name in refresh
+        )
+        if changes_directory and self.defaults & self.removed:
+            steps = f"run {refresh_command(self.changed)} and then mona lock" if self.changed else "run mona lock"
+            new_defaults = {name for name, spec in self.current.items() if _uses_default_directory(*spec)}
+            return [f"Temporarily restore directory to {self.old_directory!r} and {steps} to remove undeclared inputs.",
+                    f"Set directory to {self.directory!r} again and run {refresh_command(new_defaults)}."]
+        hints = [f"Run {refresh_command(refresh)}."] if refresh else []
+        if not refresh or self.added or self.removed or (self.old_directory != self.directory and not changes_directory):
+            hints.append("Then run mona lock." if hints else "Run mona lock.")
+        return hints
+
+    def reconciliation(self):
+        if self.old_directory is None:
+            return ["missing mona.lock", *(f"{name}: missing from mona.lock" for name in self.current)], ["Run mona lock."]
+        differences = []
+        if self.old_directory != self.directory:
+            differences.append(f"directory: {self.old_directory!r} -> {self.directory!r}")
+        for name in sorted(self.added | self.removed | self.changed.keys()):
+            if name in self.added:
+                differences.append(f"{name}: missing from mona.lock")
+            elif name in self.removed:
+                differences.append(f"{name}: no longer declared in mona.toml")
+            else:
+                differences.extend(f"{name}: {change}" for change in self.changed[name])
+        return differences, self.hints() if differences else []
+
+    def plain_scope(self):
+        defaults = self.defaults & self.current.keys()
+        if self.changed or defaults:
+            differences = []
+            for name in sorted(self.changed.keys() | defaults):
+                differences.extend(f"{name}: {change}" for change in self.changed.get(name, ()))
+                if name in defaults:
+                    differences.append(f"{name}: directory: {self.old_directory!r} -> {self.directory!r}")
+            raise SpecError("locked declarations changed in mona.toml:\n  " + "\n  ".join(differences) + "\n"
+                            + "\n".join(self.hints()))
+        entries = {name: dataset for name, dataset in self.previous.items() if name not in self.removed}
+        pending = {name: self.current[name] for name in sorted(self.added)}
+        return self.directory, entries, pending
+
+    def refresh_scope(self, refresh):
+        invalid = []
+        for name in sorted(refresh - (self.current.keys() & self.previous.keys())):
+            if name in self.added:
+                invalid.append(f"{name}: missing from mona.lock. Run mona lock to register it first.")
+            elif name in self.removed:
+                invalid.append(f"{name}: no longer declared in mona.toml. Run mona lock to remove it.")
+            else:
+                invalid.append(f"{name}: unknown dataset")
+        if invalid:
+            raise SpecError("cannot refresh dataset(s):\n  " + "\n  ".join(invalid))
+        pending = {name: self.current[name] for name in sorted(refresh)}
+        directory = self.old_directory
+        if directory != self.directory and any(_uses_default_directory(*spec) for spec in pending.values()):
+            unselected = self.defaults - refresh
+            if unselected:
+                names = ", ".join(sorted(unselected))
+                hints = (self.hints() if unselected & self.removed else
+                         [f"Run {refresh_command(refresh | unselected)} to refresh all affected inputs together."])
+                raise SpecError(f"cannot adopt directory: {directory!r} -> {self.directory!r} without refreshing "
+                                f"default-placed locked inputs: {names}\n" + "\n".join(hints))
+            directory = self.directory
+        entries = {name: dataset for name, dataset in self.previous.items() if name not in refresh}
+        return directory, entries, pending
 
 
 def lock_reconciliation(manifest, lock, *, project=None):
-    """Return declaration differences and the commands that can reconcile them."""
     manifest = normalize_manifest(manifest, project=project)
-    current = declarations(manifest)
-    if lock is None:
-        return ["missing mona.lock", *(f"{name}: missing from mona.lock" for name in current)], ["Run mona lock."]
-    lock = validate_lock(lock, project=project)
-    previous = lock["datasets"]
-    changed = _declaration_changes(current, previous)
-    differences = []
-    if lock["directory"] != manifest["directory"]:
-        differences.append(_value_change("directory", lock, manifest))
-    for name in sorted(current.keys() | previous.keys()):
-        if name not in previous:
-            differences.append(f"{name}: missing from mona.lock")
-        elif name not in current:
-            differences.append(f"{name}: no longer declared in mona.toml")
-        else:
-            differences.extend(f"{name}: {change}" for change in changed.get(name, ()))
-    hints = _reconciliation_hints(current, previous, changed, lock["directory"], manifest["directory"])
-    return differences, hints if differences else []
+    previous = None if lock is None else validate_lock(lock, project=project)
+    return DeclarationChanges(manifest, previous).reconciliation()
 
 
 def lock_differences(manifest, lock, *, project=None):
@@ -158,11 +207,11 @@ def _archive_members(dataset):
         )
         if distribution[-1] is None:
             distribution += (resolved.get("species"), resolved.get("taxon"))
-        return {(*distribution, file["member"]): file for file in dataset["files"]}
-    return {
-        (file["archive"], file["run"], dataset["spec"]["format"], file["member"]): file
-        for file in dataset["files"]
-    }
+        for file in dataset["files"]:
+            yield (*distribution, file["member"]), file
+    else:
+        for file in dataset["files"]:
+            yield (file["archive"], file["run"], dataset["spec"]["format"], file["member"]), file
 
 
 def _member_description(category, file, dataset):
@@ -176,13 +225,14 @@ def _member_description(category, file, dataset):
 
 def _refresh_archive(name, before, after):
     category = after["category"]
-    old = _archive_members(before)
-    new = _archive_members(after)
+    old = dict(_archive_members(before))
+    new = list(_archive_members(after))
+    identities = {identity for identity, _ in new}
     messages = []
     for identity, file in old.items():
-        if identity not in new:
+        if identity not in identities:
             messages.append(f"{name}: removed archive member {_member_description(category, file, before)}")
-    for identity, file in new.items():
+    for index, (identity, file) in enumerate(new):
         member = _member_description(category, file, after)
         if identity not in old:
             messages.append(f"{name}: added archive member {member}")
@@ -198,59 +248,10 @@ def _refresh_archive(name, before, after):
                 messages.append(f"{name}: {member}: {_value_change('checksum', previous, file)}")
         elif "checksum" in previous:
             if not evidence_changed:
-                file["checksum"] = previous["checksum"]
-                if "checksum_source" in previous:
-                    file["checksum_source"] = previous["checksum_source"]
+                after["files"][index] = with_checksum(file, previous["checksum"], previous.get("checksum_source"))
             else:
                 messages.append(f"{name}: {member}: content digest needs pinning")
     return messages
-
-
-def _refresh_scope(refresh, current, previous):
-    invalid = []
-    for name in sorted(refresh - (current.keys() & previous.keys())):
-        if name in current:
-            invalid.append(f"{name}: missing from mona.lock. Run mona lock to register it first.")
-        elif name in previous:
-            invalid.append(f"{name}: no longer declared in mona.toml. Run mona lock to remove it.")
-        else:
-            invalid.append(f"{name}: unknown dataset")
-    if invalid:
-        raise SpecError("cannot refresh dataset(s):\n  " + "\n  ".join(invalid))
-    return {name: current[name] for name in sorted(refresh)}
-
-
-def _refresh_directory(old_dir, manifest, current, previous, refresh):
-    directory = manifest["directory"]
-    if old_dir == directory or not any(_uses_default_directory(*current[name]) for name in refresh):
-        return old_dir
-    unselected = _locked_defaults(previous) - refresh
-    if not unselected:
-        return directory
-    names = ", ".join(sorted(unselected))
-    change = f"directory: {old_dir!r} -> {directory!r}"
-    if unselected - current.keys():
-        hints = _reconciliation_hints(current, previous, _declaration_changes(current, previous), old_dir, directory)
-    else:
-        hints = [f"Run {refresh_command(refresh | unselected)} to refresh all affected inputs together."]
-    raise SpecError(f"cannot adopt {change} without refreshing default-placed locked inputs: {names}\n"
-                    + "\n".join(hints))
-
-
-def _reject_plain_changes(manifest, old, current, previous):
-    changes = _declaration_changes(current, previous)
-    old_dir, new_dir = old["directory"], manifest["directory"]
-    defaults = (_locked_defaults(previous) & current.keys()) if old_dir != new_dir else set()
-    if not changes and not defaults:
-        return
-    differences = []
-    for name in sorted(changes.keys() | defaults):
-        differences.extend(f"{name}: {change}" for change in changes.get(name, ()))
-        if name in defaults:
-            differences.append(f"{name}: {_value_change('directory', old, manifest)}")
-    hints = _reconciliation_hints(current, previous, changes, old_dir, new_dir)
-    raise SpecError("locked declarations changed in mona.toml:\n  " + "\n  ".join(differences) + "\n"
-                    + "\n".join(hints))
 
 
 def plan(manifest, old_lock, resolve, refresh=(), *, project=None, report=None):
@@ -261,33 +262,28 @@ def plan(manifest, old_lock, resolve, refresh=(), *, project=None, report=None):
     (category, name, spec) without placement fields and returns a mapping with
     files and, for reference datasets, resolved metadata.
     """
-    # Validate placements after choosing which declarations will enter the lock.
     manifest = normalize_manifest(manifest, check_placements=False)
-    directory = manifest["directory"]
-    current = declarations(manifest)
-    refresh = {refresh} if isinstance(refresh, str) else set(refresh)
     old = None if old_lock is None else validate_lock(old_lock)
-    previous = {} if old is None else old["datasets"]
-    if refresh:
-        pending = _refresh_scope(refresh, current, previous)
-        directory = _refresh_directory(old["directory"], manifest, current, previous, refresh)
-        entries = {name: dataset for name, dataset in previous.items() if name not in refresh}
-    else:
-        if old is not None:
-            _reject_plain_changes(manifest, old, current, previous)
-        entries = {name: dataset for name, dataset in previous.items() if name in current}
-        pending = {name: spec for name, spec in current.items() if name not in previous}
-    placements = {name: (dataset["category"], dataset["spec"]) for name, dataset in entries.items()} | pending
-    validate_placements(directory, placements, project)
+    return plan_changes(DeclarationChanges(manifest, old), resolve, refresh, project=project, report=report)
+
+
+def plan_changes(changes, resolve, refresh=(), *, project=None, report=None):
+    """Resolve the proposed snapshot, reusing normalized entries where possible."""
+    refresh = {refresh} if isinstance(refresh, str) else set(refresh)
+    directory, entries, pending = changes.refresh_scope(refresh) if refresh else changes.plain_scope()
+    if pending:
+        placements = {name: (dataset["category"], dataset["spec"]) for name, dataset in entries.items()} | pending
+        validate_placements(directory, placements, project, resolved=entries)
+    messages = []
     for name, (category, spec) in pending.items():
         selected = resolve(category, name, _selection(spec))
-        entries[name] = _dataset(directory, name, category, spec, selected)
-    result = validate_lock({"lock_version": VERSION, "directory": directory, "datasets": entries}, project=project)
-    messages = []
-    for name in sorted(refresh):
-        updated = result["datasets"][name]
-        if updated["category"] == previous[name]["category"] and updated["category"] in ("reference", "reads"):
-            messages.extend(_refresh_archive(name, previous[name], updated))
+        dataset = normalize_dataset(directory, name, _dataset(directory, name, category, spec, selected))
+        if name in refresh and category in ("reference", "reads") and changes.previous[name]["category"] == category:
+            messages.extend(_refresh_archive(name, changes.previous[name], dataset))
+        entries[name] = dataset
+    entries = dict(sorted(entries.items()))
+    validate_lock_layout(directory, entries, project)
+    result = {"lock_version": VERSION, "directory": directory, "datasets": entries}
     if report is not None:
         for message in messages:
             report(message)
