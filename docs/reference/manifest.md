@@ -4,7 +4,7 @@ title: Manifest reference
 
 # Manifest reference
 
-Declare datasets in `mona.toml`, a UTF-8 TOML file. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](project/product-specification.md#v1x-schema-compatibility) and the [matching lockfile schema](reference/lockfile.md).
+Declare datasets in `mona.toml`, a UTF-8 TOML file. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](../project/product-specification.md#v1x-schema-compatibility) and the [matching lockfile schema](lockfile.md).
 
 This example specifies a RefSeq FASTA and the ENA FASTQ distribution for a GEO series.
 
@@ -90,7 +90,7 @@ checksum = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6b
 
 Supply local files separately at their declared paths. mona records each file's SHA-256 and size and verifies it in place. `paths` lists files explicitly and does not scan directories. URL declarations accept the output fields below. If you omit `out`, mona uses the decoded URL basename as the filename, or `download` when the URL has no usable basename.
 
-If a provider publishes a digest separately from the download URL, copy the algorithm and digest into `checksum`. Use the digest of the distributed file itself, including its compression, rather than the digest of a decompressed copy. Replace the example digest and URL with those for your file. mona records the value as a user-declared expectation and verifies it on the first transfer. If the server advertises a different digest for the same algorithm during resolution, mona reports the conflict and preserves the previous lock. [Checksum provenance](reference/lockfile.md#file-records)
+If a provider publishes a digest separately from the download URL, copy the algorithm and digest into `checksum`. Use the digest of the distributed file itself, including its compression, rather than the digest of a decompressed copy. Replace the example digest and URL with those for your file. mona records the value as a user-declared expectation and verifies it on the first transfer. If the server advertises a different digest for the same algorithm during resolution, mona reports the conflict and preserves the previous lock. [Checksum provenance](lockfile.md#file-records)
 
 ## Placement
 
@@ -103,4 +103,4 @@ All project-relative paths start at the directory containing `mona.toml`. By def
 
 Remote declarations accept either `out` or `out_dir`, or neither. A local declaration accepts neither. Use relative paths with `/` between components and no `..` components. `directory` also accepts `"."`. mona rejects paths outside the project, including through symlinks, as well as duplicate destinations, file and directory collisions, and conflicts with `mona.toml`, `mona.lock`, or mona's working paths.
 
-Use `mona lock` for new or removed declarations and `mona lock --refresh NAME` to adopt edits to an existing locked declaration. Review the resulting paths and pin any missing digests before committing the project files. [Manifest edits and refresh](commands.md#resolve-or-refresh-a-lock) · [Restore the exact locked paths](guides/reproduce-a-dataset.md)
+Use `mona lock` for new or removed declarations and `mona lock --refresh NAME` to adopt edits to an existing locked declaration. Review the resulting paths and pin any missing digests before committing the project files. [Manifest edits and refresh](commands.md#resolve-or-refresh-a-lock) · [Restore the exact locked paths](../quickstart/restore.md)

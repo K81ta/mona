@@ -47,4 +47,4 @@ mona --help
 
 The first command prints the aria2 version. The second lists mona's commands. The examples install from `main`. To install a specific version, replace `@main` with a Git tag or commit that supports the documented file formats.
 
-If you already have `mona.toml` and a matching, fully pinned `mona.lock`, [restore the recorded files](../guides/reproduce-a-dataset.md). To select data for a new project, [pin your first dataset](first-dataset.md).
+If you already have `mona.toml` and a matching, fully pinned `mona.lock`, [restore the recorded files](restore.md). To select and share inputs, [set up a new project](new-project.md).

@@ -1,0 +1,9 @@
+version = 3
+
+[reference.mt]
+provider = "ensembl"
+species = "homo_sapiens"
+release = "116"
+format = "fasta"
+files = ["*.dna.chromosome.MT.fa.gz"]
+out = "refs/mt.fa.gz"

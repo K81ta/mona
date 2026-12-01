@@ -3,34 +3,30 @@ site_name = "mona"
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
-copyright = '<a href="/mona/THIRD-PARTY-NOTICES.txt">Third-party notices</a>'
+copyright = '<a href="/mona/project/changelog.html">Changelog</a> · <a href="/mona/project/contributing.html">Contributing</a> · <a href="/mona/THIRD-PARTY-NOTICES.txt">Third-party notices</a>'
 use_directory_urls = false
 nav = [
-  { "Home" = "index.md" },
-  { "Getting started" = [
-    { "Install mona" = "getting-started/install.md" },
-    { "Your first dataset" = "getting-started/first-dataset.md" },
-    { "How mona reproduces a dataset" = "getting-started/reproducibility.md" },
+  { "Quickstart" = [
+    { "Install mona" = "quickstart/install.md" },
+    { "Restore an existing project" = "quickstart/restore.md" },
+    { "Set up a new project" = "quickstart/new-project.md" },
   ] },
   { "Guides" = [
-    { "Find a guide" = "guides/index.md" },
-    { "Ensembl reference FASTA" = "guides/ensembl-fasta.md" },
-    { "GENCODE gene annotation" = "guides/gencode-gtf.md" },
-    { "Reads from a GEO or SRA accession" = "guides/sequencing-reads.md" },
-    { "Reproduce a dataset" = "guides/reproduce-a-dataset.md" },
+    { "Get a reference genome or annotation" = "guides/reference-data.md" },
+    { "Get sequencing reads" = "guides/sequencing-reads.md" },
+    { "Use direct URLs and local files" = "guides/local-and-urls.md" },
+    { "Update project inputs" = "guides/update-inputs.md" },
   ] },
   { "Reference" = [
-    { "Command reference" = "commands.md" },
-    { "Manifest reference" = "manifest.md" },
-    { "Lockfile and metadata cache" = "reference/lockfile.md" },
     { "Supported data" = "reference/supported-data.md" },
-  ] },
-  { "Project" = [
-    { "Product specification" = "project/product-specification.md" },
-    { "Changelog" = "project/changelog.md" },
-    { "Contributing" = "project/contributing.md" },
+    { "CLI commands" = "reference/commands.md" },
+    { "Manifest (mona.toml)" = "reference/manifest.md" },
+    { "Lockfile and metadata cache" = "reference/lockfile.md" },
   ] },
 ]
+
+[project.extra]
+homepage = "index.html"
 
 [project.theme]
 logo = "assets/mona-hat.png"
