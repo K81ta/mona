@@ -1,7 +1,6 @@
 """Download into resumable staging files and install verified distribution files."""
 
 import errno
-import gzip
 import hashlib
 import json
 import os
@@ -9,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,79 +34,36 @@ def _child(root, relative):
     return path
 
 
-class _ArchiveReader:
-    """Update the archive checksums on the same reads used by gzip."""
-
-    def __init__(self, stream, checksum, archive_digest):
-        self.stream = stream
-        self.count = 0
-        self.checksum = checksum
-        self.bsd = 0
-        self.hashes = {}
-        algorithm = checksum.partition(":")[0]
-        if algorithm in {"sha256", "md5"}:
-            self.hashes[algorithm] = hashlib.new(algorithm)
-        if archive_digest and "sha256" not in self.hashes:
-            self.hashes["sha256"] = hashlib.sha256()
-        self.use_bsd = algorithm == "bsd"
-
-    def read(self, size=-1):
-        data = self.stream.read(size)
-        self.count += len(data)
-        for digest in self.hashes.values():
-            digest.update(data)
-        if self.use_bsd:
-            total = self.bsd
-            for byte in data:
-                total = (((total >> 1) | ((total & 1) << 15)) + byte) & 0xFFFF
-            self.bsd = total
-        return data
-
-    def verify(self, file):
-        expected_size = file.get("size_bytes")
-        if expected_size is not None and self.count != expected_size:
-            raise DataError(
-                f"Size mismatch for {file['path']}: expected {expected_size}, got {self.count}"
-            )
-        if self.checksum:
-            fields = self.checksum.split(":")
-            if self.use_bsd:
-                matches = [self.bsd, (self.count + 1023) // 1024] == list(
-                    map(int, fields[1:])
-                )
-            else:
-                matches = self.hashes[fields[0]].hexdigest() == fields[1].lower()
-            if not matches:
-                raise DataError(
-                    f"Checksum mismatch for {file['path']}: expected {self.checksum}"
-                )
+def _measure(path, file):
+    """Read once, checking any upstream evidence while computing the digest."""
+    if not path.is_file():
+        raise DataError(f"Missing or non-regular file: {path}")
+    expected = file.get("checksum", "")
+    algorithm = expected.partition(":")[0]
+    digest = hashlib.md5() if algorithm == "md5" else hashlib.sha256()
+    bsd = 0
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(_CHUNK):
+            size += len(chunk)
+            digest.update(chunk)
+            if algorithm == "bsd":
+                for byte in chunk:
+                    bsd = (((bsd >> 1) | ((bsd & 1) << 15)) + byte) & 0xffff
+    if "size_bytes" in file and size != file["size_bytes"]:
+        raise DataError(f"Size mismatch for {file['path']} ({path}): expected {file['size_bytes']}, got {size}")
+    checksum = f"{digest.name}:{digest.hexdigest()}"
+    if algorithm == "bsd":
+        matches = (bsd, (size + 1023) // 1024) == tuple(map(int, expected.split(":")[1:]))
+    else:
+        matches = not expected or checksum == expected.lower()
+    if not matches:
+        raise DataError(f"Checksum mismatch for {file['path']} ({path}): expected {expected}")
+    return {"checksum": checksum, "size_bytes": size}
 
 
-def _verify(archive, file, expanded):
-    extract = file["extract"]
-    digest = hashlib.sha256() if extract else None
-    try:
-        with archive.open("rb") as stream:
-            reader = _ArchiveReader(stream, file.get("checksum", ""), not extract)
-            if extract:
-                if stream.peek(2)[:2] != b"\x1f\x8b":
-                    raise DataError(f"Invalid gzip header for {file['path']}")
-                with (
-                    gzip.GzipFile(fileobj=reader, mode="rb") as payload,
-                    expanded.open("wb") as output,
-                ):
-                    while chunk := payload.read(_CHUNK):
-                        output.write(chunk)
-                        digest.update(chunk)
-            else:
-                while reader.read(_CHUNK):
-                    pass
-            reader.verify(file)
-            return (
-                digest.hexdigest() if extract else reader.hashes["sha256"].hexdigest()
-            )
-    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
-        raise DataError(f"Invalid gzip stream for {file['path']}: {exc}") from exc
+def local_identity(project, path):
+    return {"path": path, **_measure(_child(project, path), {"path": path})}
 
 
 def _transfer(targets, work, jobs):
@@ -121,7 +76,7 @@ def _transfer(targets, work, jobs):
                     from .providers.reads import fresh_sdl_url
 
                     url = fresh_sdl_url(file["run"], file)
-                if urlsplit(url).scheme not in {"https", "http"} or any(
+                if urlsplit(url).scheme not in {"https", "http", "ftp"} or any(
                     c.isspace() for c in url
                 ):
                     raise DataError(f"Invalid download URL for {file['path']}")
@@ -135,6 +90,8 @@ def _transfer(targets, work, jobs):
             "--max-connection-per-server=2",
             "--split=2",
             "--continue=true",
+            "--follow-torrent=false",
+            "--follow-metalink=false",
             "--max-tries=5",
             "--retry-wait=3",
             "--auto-file-renaming=false",
@@ -152,158 +109,104 @@ def _transfer(targets, work, jobs):
             raise DataError(f"aria2c exited with status {exc.returncode}") from exc
 
 
-def _read_receipt(path, package):
-    if not path.exists():
-        return {}
-    with path.open(encoding="utf-8") as stream:
-        entries = json.load(stream)
-    if not isinstance(entries, dict):
-        raise DataError(f"Invalid installation receipt: {path}")
-    for name, entry in entries.items():
-        parts = Path(name).parts
-        if (
-            len(parts) < 2
-            or parts[0] != package
-            or ".." in parts
-            or not isinstance(entry, dict)
-        ):
-            raise DataError(f"Invalid installation receipt: {path}")
-    return entries
-
-
-def _write_receipt(path, receipt):
-    with tempfile.TemporaryDirectory(prefix="receipt-", dir=path.parent) as transaction:
-        temporary = Path(transaction) / "receipt.json"
-        with temporary.open("w", encoding="utf-8") as stream:
-            json.dump(receipt, stream, sort_keys=True)
-        os.replace(temporary, path)
-
-
-def _matches(final, record, source):
-    if (
-        record.get("source") != source
-        or not final.is_file()
-        or final.stat().st_size != record.get("size")
-    ):
-        return False
-    with final.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == record.get("sha256")
-
-
-def _publish(content, final, archive):
+def _publish(archive, final):
     final.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.link(content, final)
+        os.link(archive, final)
     except FileExistsError as exc:
         raise DataError(f"Existing path blocks installation: {final}") from exc
-    content.unlink()
-    if archive != content:
-        archive.unlink()
+    archive.unlink()
 
 
-def _install_locked(lock, root, work, selected, jobs):
-    packages = []
+def _check_existing(path, file):
+    if not path.is_file():
+        raise DataError(f"Existing path blocks installation: {path}")
+    try:
+        _measure(path, file)
+    except DataError as exc:
+        raise DataError(f"Existing file blocks installation: {path}. {exc}") from exc
+
+
+def _materialize(files, root, work, jobs, *, pin):
+    staged = []
     transfers = []
+    identities = {}
     recovered = {}
-    destinations = {}
-    for package in lock["packages"]:
-        name = package["name"]
-        if name not in selected:
-            continue
-        receipt = _child(work, _key(name) + ".json")
-        previous = _read_receipt(receipt, name)
-        records = {}
-        claimed = {file["path"] for file in package["files"]}
-        for relative in sorted(previous.keys() - claimed):
-            path = root / relative
-            if os.path.lexists(path):
-                print(f"Retained file outside the lock: {path}", file=sys.stderr)
-                records[relative] = previous[relative]
-        staged = []
-        for file in package["files"]:
-            relative = file["path"]
-            if Path(relative).parts[:1] != (name,) or name == ".tmp":
-                raise DataError(f"Invalid installation path: {relative}")
-            final = _child(root, relative)
-            for parent in final.parents:
-                if parent == root:
-                    break
-                if parent.exists() and not parent.is_dir():
-                    raise DataError(f"Existing path blocks installation: {parent}")
-            regular = final.is_file()
-            if regular:
-                info = final.stat()
-                identity = (info.st_dev, info.st_ino)
-                if identity in destinations:
-                    raise DataError(f"Installation paths share a file: {destinations[identity]} and {final}")
-                destinations[identity] = final
-            source = _key([package["provider"], file])
-            archive = _child(work, source + ".download")
-            control = _child(work, archive.name + ".aria2")
-            expanded = _child(work, source + ".expanded")
-            if _matches(final, previous.get(relative, {}), source):
-                records[relative] = previous[relative]
-                # A process may have exited just after linking the verified file.
+    for file in files:
+        final = _child(root, file["path"])
+        for parent in final.parents:
+            if parent == root:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise DataError(f"Existing path blocks installation: {parent}")
+        archive = _child(work, _key(file) + ".download")
+        control = _child(work, archive.name + ".aria2")
+        if final.exists():
+            info = final.stat()
+            identity = (info.st_dev, info.st_ino)
+            if identity in identities:
+                raise DataError(f"Installation paths share a file: {identities[identity]} and {final}")
+            identities[identity] = final
+            if not pin:
+                _check_existing(final, file)
                 archive.unlink(missing_ok=True)
-                expanded.unlink(missing_ok=True)
                 continue
-            if final.exists():
-                if previous.get(relative, {}).get("source") == source:
-                    raise DataError(f"Installed file has changed: {final}")
-                if not regular or file["extract"] or not file.get("checksum"):
-                    raise DataError(f"Existing path blocks installation: {final}")
-                try:
-                    digest = _verify(final, file, None)
-                except DataError as exc:
-                    raise DataError(f"Existing file blocks installation: {final}. {exc}") from exc
-                records[relative] = {
-                    "source": source,
-                    "sha256": digest,
-                    "size": final.stat().st_size,
-                }
+        staged.append((file, archive, final))
+        # An unpinned transfer has no expected digest to authenticate stale
+        # staging bytes, including a partial from an earlier source revision.
+        if pin:
+            archive.unlink(missing_ok=True)
+            control.unlink(missing_ok=True)
+        elif archive.is_file() and not control.exists():
+            try:
+                recovered[archive] = _measure(archive, file)
                 continue
-            staged.append((file, source, archive, expanded))
-            # A leftover staging link can still refer to a user-visible inode.
-            expanded.unlink(missing_ok=True)
-            if archive.is_file() and not control.exists():
-                # A previous invocation may have stopped after its transfer.
-                try:
-                    recovered[source] = _verify(archive, file, expanded)
-                    continue
-                except DataError:
-                    archive.unlink()
-                    expanded.unlink(missing_ok=True)
-            transfers.append((file, archive))
-        packages.append((receipt, previous, records, staged))
+            except DataError:
+                archive.unlink()
+        transfers.append((file, archive))
     if transfers:
         _transfer(transfers, work, jobs)
-    for receipt, previous, records, staged in packages:
-        verified = []
-        for file, source, archive, expanded in staged:
-            if not archive.is_file() or archive.with_suffix(".download.aria2").exists():
-                raise DataError(f"Incomplete transfer for {file['path']}")
-            try:
-                digest = recovered.get(source) or _verify(archive, file, expanded)
-            except DataError:
-                archive.unlink(missing_ok=True)
-                expanded.unlink(missing_ok=True)
-                raise
-            content = expanded if file["extract"] else archive
-            records[file["path"]] = {
-                "source": source,
-                "sha256": digest,
-                "size": content.stat().st_size,
-            }
-            final = _child(root, file["path"])
+    verified = []
+    for file, archive, final in staged:
+        if not archive.is_file() or archive.with_suffix(".download.aria2").exists():
+            raise DataError(f"Incomplete transfer for {file['path']}")
+        try:
+            identity = recovered.get(archive) or _measure(archive, file)
+        except DataError:
+            archive.unlink(missing_ok=True)
+            raise
+        if pin:
+            file.update(identity)
             if final.exists():
-                raise DataError(f"Existing path blocks installation: {final}")
-            verified.append((content, final, archive))
-        # Persist identities before publishing. A retry can verify either the
-        # staged archive or an already installed (possibly extracted) output.
-        if previous != records:
-            _write_receipt(receipt, records)
-        for content, final, archive in verified:
-            _publish(content, _child(root, final.relative_to(root)), archive)
+                try:
+                    _check_existing(final, file)
+                finally:
+                    archive.unlink()
+                continue
+        verified.append((archive, file["path"]))
+    for archive, relative in verified:
+        _publish(archive, _child(root, relative))
+
+
+def _with_staging(files, root, jobs, *, pin=False):
+    if not files:
+        return
+    root = Path(root).resolve()
+    work = _child(root, ".tmp")
+    work.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        with exclusive_lock(_child(work, "install.lock")):
+            _materialize(files, root, work, jobs, pin=pin)
+    except OSError as exc:
+        raise DataError(str(exc)) from exc
+
+
+def pin_missing(lock, root, offline):
+    files = [f for p in lock["packages"] for f in p["files"]
+             if not f.get("checksum", "").startswith(("md5:", "sha256:"))]
+    if files and offline:
+        raise DataError(f"offline: locking {files[0]['path']} requires a source download")
+    _with_staging(files, root, 4, pin=True)
 
 
 @contextmanager
@@ -338,17 +241,13 @@ def install(lock, root: Path, only=None, jobs=4):
     unknown = selected - names
     if unknown:
         raise SpecError("Unknown package(s): " + ", ".join(sorted(unknown)))
-    try:
-        root = Path(root).resolve()
-        work = _child(root, ".tmp")
-        if not selected and not work.is_dir():
-            return
-        work.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with exclusive_lock(_child(work, "install.lock")):
-            if only is None:
-                for path in sorted(root.iterdir()):
-                    if path.name not in names and (work / (_key(path.name) + ".json")).is_file():
-                        print(f"Retained package outside the lock: {path}", file=sys.stderr)
-            _install_locked(lock, root, work, selected, jobs)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise DataError(str(exc)) from exc
+    files = []
+    for package in lock["packages"]:
+        if package["name"] not in selected:
+            continue
+        if package["category"] == "local":
+            for file in package["files"]:
+                _measure(_child(Path.cwd(), file["path"]), file)
+        else:
+            files.extend(package["files"])
+    _with_staging(files, root, jobs)

@@ -6,7 +6,7 @@ If a colleague gave you `mona.toml` and `mona.lock`, you already have a project.
 mona install
 ```
 
-mona checks that the manifest matches the lock, then installs the recorded files in the directory named by the lock (usually `data/`). Look up a package's `files` entries in `mona.lock` for the exact paths under that directory. If the files disagree, get the matching pair from the same revision of the analysis before retrying.
+mona checks that the manifest matches the lock, then installs the recorded files in the directory named by the lock (usually `data/`). For a local input, supply the file separately at its project-relative path. Look up a remote package's `files` entries in `mona.lock` for the exact paths under that directory. If the files disagree, get the matching pair from the same revision of the analysis before retrying.
 
 If you received only a lockfile, ask for the matching `mona.toml` from the same revision. Missing data files require access to their recorded download sources.
 

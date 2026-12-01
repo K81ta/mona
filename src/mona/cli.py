@@ -1,4 +1,4 @@
-"""Command-line interface for managing a Mona project."""
+"""Manage reference genomes, annotations, sequencing reads and project input files."""
 
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -12,7 +12,7 @@ import tempfile
 import httpx
 import tomlkit
 
-from . import fetcher, models, planner, providers
+from . import fetcher, migration, models, planner, providers
 from .http import MetadataClient
 from .models import DataError, SpecError
 from .providers import reads
@@ -31,11 +31,11 @@ def _positive(value):
 
 def _parser():
     parser = argparse.ArgumentParser(prog="mona", description=__doc__, allow_abbrev=False)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", title="commands", required=True)
     init = commands.add_parser("init", help="create mona.toml", allow_abbrev=False)
-    init.add_argument("--directory", default="data")
-    for action, description in (("search", "search published data"), ("add", "resolve and add a declaration")):
-        command = commands.add_parser(action, help=description, allow_abbrev=False)
+    init.add_argument("--directory", default="data", help="installation directory (default: data)")
+    for action, description in (("search", "search published data"), ("add", "declare an input in mona.toml without downloading it")):
+        command = commands.add_parser(action, help=description, description=description, allow_abbrev=False)
         categories = command.add_subparsers(dest="category", required=True)
         ref = categories.add_parser("reference", help="reference files", allow_abbrev=False)
         seq = categories.add_parser("reads", help="sequencing reads", allow_abbrev=False)
@@ -47,31 +47,45 @@ def _parser():
                 mode.add_argument("--refresh", action="store_true")
         else:
             for sub in (ref, seq):
-                sub.add_argument("name")
-                sub.add_argument("--extract", action="store_true", default=None)
+                sub.add_argument("name", help="unique package name")
+            local = categories.add_parser("local", help="verify an existing project file", allow_abbrev=False)
+            local.add_argument("name")
+            local.add_argument("path", help="path relative to the project directory")
+            url = categories.add_parser("url", help="fetch a file over HTTP, HTTPS or FTP", allow_abbrev=False)
+            url.add_argument("name")
+            url.add_argument("url", help="stable download URL without credentials")
+            url.add_argument("--filename", help="installed basename (default: URL basename)")
         ref.add_argument("--provider", choices=models.REFERENCE_PROVIDERS)
         for key in ("release", "species", "assembly", "annotation", "format"):
             ref.add_argument("--" + key)
         ref.add_argument("--taxon", type=_positive)
         files = ref.add_mutually_exclusive_group()
-        files.add_argument("--file")
+        files.add_argument("--file", metavar="GLOB", help="match one distribution-relative path; quote the glob")
         if action == "add":
-            files.add_argument("--files", nargs="+")
+            files.add_argument("--files", nargs="+", metavar="GLOB", help="select all matches; each quoted glob must match")
         seq.add_argument("accession")
         seq.add_argument("--format", choices=models.READ_FORMATS, required=action == "add")
-    lock = commands.add_parser("lock", help="resolve declarations into mona.lock", allow_abbrev=False)
-    lock.add_argument("--refresh", nargs="+", metavar="NAME", default=[])
-    lock.add_argument("--offline", action="store_true")
-    description = "Install files from mona.lock after checking the entire manifest. Run mona lock after edits."
+    description = "Lock all file hashes. Downloads files whose source supplies no MD5 or SHA-256."
+    lock = commands.add_parser("lock", help=description, description=description, allow_abbrev=False)
+    migration_help = "Upgrade v1 selections and pin archive hashes. May download files."
+    commands.add_parser("migrate", help=migration_help, description=migration_help, allow_abbrev=False)
+    lock.add_argument("--refresh", nargs="+", metavar="NAME", default=[], help="resolve these packages again; accept new local hashes")
+    lock.add_argument("--offline", action="store_true", help="use cached metadata and prohibit archive transfers")
+    description = "Install files from mona.lock after checking the entire manifest. Verify local files in place and reuse matching archives."
     install = commands.add_parser("install", help=description, description=description, allow_abbrev=False)
-    install.add_argument("--only", metavar="NAME,...", help="download only these locked packages")
+    install.add_argument("--only", metavar="NAME,...", help="verify and install only these comma-separated packages")
     install.add_argument("--jobs", type=_positive, default=4, help="maximum simultaneous transfers (default: 4)")
     return parser
 
 
 def _spec(args):
-    fields = (*REFERENCE_COLUMNS[:7], "file", "files") if args.category == "reference" else ("accession", "format")
-    return {key: getattr(args, key) for key in (*fields, "extract") if getattr(args, key, None) is not None}
+    fields = {
+        "reference": (*REFERENCE_COLUMNS[:7], "file", "files"),
+        "reads": ("accession", "format"),
+        "local": ("path",),
+        "url": ("url", "filename"),
+    }[args.category]
+    return {key: getattr(args, key) for key in fields if getattr(args, key, None) is not None}
 
 
 def _search(args):
@@ -102,13 +116,22 @@ def _resolve(manifest, old, refresh=(), offline=False):
         clients = {}
 
         def resolve(category, name, spec):
+            if category in ("local", "url"):
+                if category == "local":
+                    file = fetcher.local_identity(Path.cwd(), spec["path"])
+                else:
+                    filename = models.url_filename(spec)
+                    file = {"url": spec["url"], "filename": filename, "path": f"{name}/{filename}"}
+                return {"category": category, "name": name, "spec": spec, "files": [file]}
             renew = name in refresh
             if renew not in clients:
                 clients[renew] = stack.enter_context(MetadataClient(offline=offline, refresh=renew))
             resolver = providers.resolve_reference if category == "reference" else reads.resolve_reads
             return resolver(clients[renew], name, spec)
 
-        return planner.plan(manifest, old, resolve, refresh=refresh)
+        lock = planner.plan(manifest, old, resolve, refresh=refresh)
+    fetcher.pin_missing(lock, Path.cwd() / manifest["directory"], offline)
+    return lock
 
 
 @contextmanager
@@ -148,7 +171,7 @@ def _stage(path, content, stack):
 
 
 def _commit(before, new):
-    # Stage all writes first. For add, the manifest goes first so lock can recover.
+    # Stage all writes first. For migration, publish the manifest first so migrate can resume.
     with ExitStack() as stack:
         pending = []
         for path, content in new.items():
@@ -162,7 +185,7 @@ def _commit(before, new):
                 os.replace(staged, path)
             except OSError as exc:
                 if len(pending) == 2 and path.name == "mona.lock":
-                    raise DataError(f"mona.toml saved, lock update failed: {exc}. Run mona lock") from exc
+                    raise DataError(f"mona.toml saved, lock update failed: {exc}. Run mona migrate") from exc
                 raise
 
 
@@ -192,7 +215,7 @@ def _project(args):
         if args.command == "init":
             if manifest_file.exists():
                 raise SpecError("mona.toml already exists")
-            doc = tomlkit.document().add("version", 1).add("directory", args.directory)
+            doc = tomlkit.document().add("version", 2).add("directory", args.directory)
             models.normalize_manifest(doc.unwrap())
             _commit({manifest_file: None}, {manifest_file: tomlkit.dumps(doc)})
             return
@@ -213,41 +236,38 @@ def _project(args):
 
 
 def _sync_project(args, manifest_file, lock_file):
-    before = {p: _snapshot(p) for p in (manifest_file, lock_file)}
+    paths = (manifest_file,) if args.command == "add" else (manifest_file, lock_file)
+    before = {p: _snapshot(p) for p in paths}
     if before[manifest_file] is None:
         raise SpecError("missing mona.toml")
     doc = _document(before[manifest_file])
-    manifest = models.normalize_manifest(doc.unwrap())
-    old = models.read_lock(lock_file) if before[lock_file] is not None else None
     updates = {}
-    if args.command == "add":
-        if args.name in manifest["reference"] or args.name in manifest["reads"]:
-            raise SpecError(f"package already declared: {args.name}")
-        if args.category not in doc:
-            doc.add(args.category, tomlkit.table())
-        doc[args.category][args.name] = _spec(args)
-        manifest = models.normalize_manifest(doc.unwrap())
+    if args.command == "migrate":
+        # A v2 manifest beside a v1 lock can result from interruption between
+        # the two atomic replacements. Resume with the original selections.
+        old = models._read(lock_file) if before[lock_file] is not None else None
+        if doc.get("version") == 2 and (old is None or old.get("lock_version") == 1):
+            manifest = models.normalize_manifest(doc.unwrap())
+        else:
+            manifest = migration.upgrade_manifest(doc)
+        if old is not None:
+            old = migration.upgrade_lock(old)
         updates[manifest_file] = tomlkit.dumps(doc)
+    else:
+        manifest = models.normalize_manifest(doc.unwrap())
+        if args.command == "add":
+            if any(args.name in manifest[category] for category in models.CATEGORIES):
+                raise SpecError(f"package already declared: {args.name}")
+            if args.category not in doc:
+                doc.add(args.category, tomlkit.table())
+            doc[args.category][args.name] = _spec(args)
+            models.normalize_manifest(doc.unwrap())
+            _commit(before, {manifest_file: tomlkit.dumps(doc)})
+            return
+        old = models.read_lock(lock_file) if before[lock_file] is not None else None
     lock = _resolve(manifest, old, getattr(args, "refresh", ()), getattr(args, "offline", False))
     updates[lock_file] = models.dump_lock(lock)
     _commit(before, updates)
-    if args.command == "add":
-        package = next(p for p in lock["packages"] if p["name"] == args.name)
-        files = package["files"]
-        counts = []
-        if args.category == "reads":
-            counts.append(f"{len({f['run'] for f in files})} run(s)")
-        counts.append(f"{len(files)} file(s)")
-        counts.append(f"{sum(f.get('size_bytes', 0) for f in files)} known bytes")
-        unknown = sum("size_bytes" not in f for f in files)
-        if unknown:
-            counts.append(f"{unknown} file(s) of unknown size")
-        print(f"{args.name}: " + ", ".join(counts))
-    else:
-        files = [f for p in lock["packages"] for f in p["files"]]
-    size_only = sum("checksum" not in f for f in files)
-    if size_only:
-        print(f"mona: {size_only} file(s) verified by size alone", file=sys.stderr)
 
 
 def main(argv=None):

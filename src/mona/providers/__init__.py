@@ -115,10 +115,9 @@ def resolve_reference(client, name, spec):
     elif len(rows) != 1:
         raise SpecError(f"{name}: matched {len(rows)} files; select one file or specify files")
 
-    extract = spec.get("extract", False)
     first = rows[0]
     package = {"name": name, "category": "reference", "provider": first["provider"],
-               "spec": {"extract": False, **spec}, "files": []}
+               "spec": dict(spec), "files": []}
     for key in ("release", "taxon", "species", "assembly", "annotation", "format"):
         if first.get(key) not in (None, "") and all(row.get(key) == first[key] for row in rows):
             package[key] = first[key]
@@ -126,23 +125,17 @@ def resolve_reference(client, name, spec):
     destinations = set()
     for row in rows:
         path = safe_relative(row.get("relative_path", row["filename"]))
-        if extract:
-            if not path.lower().endswith((".gz", ".bgz")):
-                raise SpecError(f"{name}: extract requires a gzip file: {path}")
-            path = path.rsplit(".", 1)[0]
         if path in destinations:
             raise SpecError(f"{name}: multiple files would install to {path}")
         destinations.add(path)
         entry = {"path": f"{name}/{path}", "filename": row["filename"],
-                 "url": row["url"], "extract": extract}
+                 "url": row["url"]}
         checksum = row.get("checksum")
         if "checksum_url" in row:
             url = row["checksum_url"]
             if url not in manifests:
-                manifests[url] = checksums(client.get(url).text, url)
+                manifests[url] = checksums(catalog_text(client, url) or "", url)
             checksum = manifests[url].get(row["filename"])
-            if not checksum:
-                raise DataError(f"{row['filename']} missing from {url}")
         if checksum:
             entry["checksum"] = checksum
         size = row.get("size_bytes")
@@ -150,7 +143,7 @@ def resolve_reference(client, name, spec):
             try:
                 length = client.head(row["url"]).headers.get("content-length")
             except httpx.HTTPStatusError as exc:
-                if not checksum or exc.response.status_code not in (405, 501):
+                if exc.response.status_code not in (405, 501):
                     raise
                 length = None
             if length is not None:
@@ -159,7 +152,5 @@ def resolve_reference(client, name, spec):
                 size = int(length)
         if size is not None:
             entry["size_bytes"] = size
-        elif not checksum:
-            raise DataError(f"Missing size and checksum for {row['url']}")
         package["files"].append(entry)
     return package

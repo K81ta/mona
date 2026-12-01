@@ -68,20 +68,19 @@ def test_geo_superseries_nested_deduplicated():
     result = reads.resolve_reads(
         client_for(handler),
         "seq",
-        {"accession": "GSE1", "format": "ena_fastq", "extract": True},
+        {"accession": "GSE1", "format": "ena_fastq"},
     )
     assert queries == ["SRX1", "SRX2"]
     assert len(result["files"]) == 4
     assert result["files"][0] == {
         "filename": "R1.fastq.gz",
-        "path": "seq/SRR1/R1.fastq",
+        "path": "seq/SRR1/R1.fastq.gz",
         "url": "https://host/R1.fastq.gz",
         "checksum": f"md5:{MD5}",
         "size_bytes": 100,
         "geo_sample": "GSM1",
         "experiment": "SRX1",
         "run": "SRR1",
-        "extract": True,
     }
 
 
@@ -426,3 +425,10 @@ def test_search_reports_partial_study_without_hiding_rows(monkeypatch, capsys, f
     assert "SRR1\tena\tena_fastq\t2\t210" in captured.out
     assert "ena_fastq: 2 known run(s), 1 available, 1 missing" in captured.err
     assert "No public ena_fastq files for: ERR2" in captured.err
+
+
+def test_files_without_published_digest_remain_resolvable():
+    client = client_for(lambda req: [pair() | {"fastq_md5": "", "fastq_bytes": ""}])
+    package = reads.resolve_reads(client, "sample", {"accession": "SRR1", "format": "ena_fastq"})
+    assert len(package["files"]) == 2
+    assert all("checksum" not in file and "size_bytes" not in file for file in package["files"])

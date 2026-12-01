@@ -157,9 +157,11 @@ def _file(filename, url, size, md5):
         or re.search(r"[/\\\x00-\x1f\x7f]", filename)
     ):
         raise DataError(f"Invalid archive filename: {filename!r}")
-    if not re.fullmatch(r"[0-9]+", str(size)):
-        raise DataError(f"Invalid byte count for {filename}: {size!r}")
-    entry = {"filename": filename, "url": url, "size_bytes": int(size)}
+    entry = {"filename": filename, "url": url}
+    if size not in (None, ""):
+        if not re.fullmatch(r"[0-9]+", str(size)):
+            raise DataError(f"Invalid byte count for {filename}: {size!r}")
+        entry["size_bytes"] = int(size)
     if md5 is not None and md5 != "":
         if not isinstance(md5, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", md5):
             raise DataError(f"Invalid MD5 for {filename}: {md5!r}")
@@ -185,7 +187,11 @@ def _ena_files(row, format):
     if not any(values):
         return []
     urls, md5s, sizes = [value.split(";") for value in values]
-    if not (len(urls) == len(md5s) == len(sizes)) or not all(urls + md5s + sizes):
+    if not values[1]:
+        md5s = [""] * len(urls)
+    if not values[2]:
+        sizes = [""] * len(urls)
+    if not all(urls) or not (len(urls) == len(md5s) == len(sizes)):
         raise DataError(f"Incomplete ENA {format} metadata for {row['run_accession']}")
     files = []
     for url, md5, size in zip(urls, md5s, sizes, strict=True):
@@ -342,9 +348,12 @@ def fresh_sdl_url(run, file_dict):
         raise DataError(f"Invalid locked SDL identity for {run}")
     with httpx.Client(follow_redirects=True, timeout=30) as client:
         for resolved, url in _sdl(client, run):
-            if all(
-                resolved.get(key) == file_dict.get(key)
-                for key in ("filename", "size_bytes", "checksum")
+            # SDL reports MD5 when available. A locally pinned SHA-256 is
+            # checked against the payload after transfer.
+            if file_dict.get("checksum", "").startswith("md5:") and resolved.get("checksum") != file_dict["checksum"]:
+                continue
+            if resolved["filename"] == file_dict["filename"] and (
+                "size_bytes" not in resolved or resolved["size_bytes"] == file_dict.get("size_bytes")
             ):
                 return url
     raise DataError(f"Normalized SDL file for {run} no longer matches lock")
@@ -405,7 +414,8 @@ def search_reads(client, accession, format=None):
                 "archive": archive,
                 "format": distribution,
                 "files": len(files),
-                "size_bytes": sum(f["size_bytes"] for f in files),
+                "size_bytes": (sum(f["size_bytes"] for f in files)
+                               if all("size_bytes" in f for f in files) else None),
             })
         diagnostics.append(
             f"{distribution}: {len(runs)} known run(s), {len(available)} available, {len(missing)} missing"
@@ -430,20 +440,14 @@ def resolve_reads(client, name, spec):
         raise SpecError("\n".join(errors))
     paths = set()
     files = []
-    extract = spec.get("extract", False)
     for run, row, sample, _, entries in available:
         for entry in sorted(entries, key=lambda f: f["filename"]):
             filename = entry["filename"]
-            installed = filename
-            if extract:
-                if not filename.lower().endswith((".gz", ".bgz")):
-                    raise SpecError(f"Cannot extract non-gzip file: {filename}")
-                installed = filename.rsplit(".", 1)[0]
-            path = f"{name}/{run}/{installed}"
+            path = f"{name}/{run}/{filename}"
             if path in paths:
                 raise SpecError(f"Conflicting reads destination: {path}")
             paths.add(path)
-            entry.update(run=run, path=path, extract=extract)
+            entry.update(run=run, path=path)
             if sample:
                 entry["geo_sample"] = sample
             if row.get("experiment_accession"):
@@ -455,6 +459,6 @@ def resolve_reads(client, name, spec):
         "provider": "ena",
         "accession": accession,
         "format": format,
-        "spec": {**spec, "extract": extract},
+        "spec": dict(spec),
         "files": files,
     }

@@ -14,6 +14,7 @@ In the directory with your `mona.toml` (run `mona init` for a new project), add 
 ```sh
 mona add reference genes --provider gencode --species human --release 46 \
   --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
+mona lock
 mona install --only genes
 ls data/genes/
 ```

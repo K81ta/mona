@@ -20,14 +20,14 @@ class Resolver:
             "category": category, "name": name, "provider": provider, "spec": spec,
             "files": [{
                 **run, "filename": "a", "path": f"{parent}/a", "url": "https://example.org/a",
-                "size_bytes": len(self.calls), "extract": False,
+                "size_bytes": len(self.calls), "checksum": "md5:" + "0" * 32,
             }],
         }
 
 
 def test_normalized_equality_ignores_comments_defaults_and_table_order():
     before = tomllib.loads("""
-version=1
+version=2
 [reads.seq]
 accession='ERP1'
 format='sra'
@@ -36,13 +36,11 @@ release='116'
 """)
     after = tomllib.loads("""
 directory='data'
-version=1
+version=2
 [reference.ref]
-extract=false # explicit default
 release='116'
 [reads.seq]
 format='sra'
-extract=false
 accession='ERP1'
 """)
     resolve = Resolver()
@@ -54,7 +52,7 @@ accession='ERP1'
 
 
 def test_update_refresh_remove_relocate_and_change_category():
-    manifest = {"version": 1, "reference": {key: {} for key in ("fresh", "change", "rm", "move", "same")}}
+    manifest = {"version": 2, "reference": {key: {} for key in ("fresh", "change", "rm", "move", "same")}}
     resolve = Resolver()
     before = plan(manifest, None, resolve)
     resolve.calls.clear()
@@ -79,5 +77,5 @@ def test_update_refresh_remove_relocate_and_change_category():
 def test_invalid_refresh_fails_before_any_resolution():
     resolve = Resolver()
     with pytest.raises(SpecError, match="unknown"):
-        plan({"version": 1, "reference": {"ok": {}}}, None, resolve, refresh=["missing"])
+        plan({"version": 2, "reference": {"ok": {}}}, None, resolve, refresh=["missing"])
     assert resolve.calls == []

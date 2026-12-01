@@ -49,18 +49,19 @@ def test_init_add_resolve_comments_install_and_offline(ena, monkeypatch, capsys)
     assert add("first", "ERR11") == 0
     assert "# notes for my project" in manifest.read_text()
     assert add("first", "ERR22") == 2
+    assert not Path("mona.lock").exists()
+    assert ena == []
+    assert cli.main(["lock"]) == 0
     before = [p.read_bytes() for p in (manifest, Path("mona.lock"))]
-    assert add("missing", "ERR404") == 2
-    assert [p.read_bytes() for p in (manifest, Path("mona.lock"))] == before
     assert cli.main(["lock", "--refresh", "first", "--offline"]) == 0
-    assert ena == ["ERR11", "ERR404"]
+    assert ena == ["ERR11"]
     assert read_lock(Path("mona.lock"))["packages"][0]["files"][0]["path"] == "first/ERR11/ERR11.fq.gz"
 
     manifest.write_text(manifest.read_text().replace("ERR11", "ERR12"))
     installed = []
     monkeypatch.setattr(cli.fetcher, "install", lambda lock, root, **kw: installed.append((lock, root, kw)))
     assert cli.main(["install", "--only", "first"]) == 2
-    assert ena == ["ERR11", "ERR404"]
+    assert ena == ["ERR11"]
     assert Path("mona.lock").read_bytes() == before[1]
     assert cli.main(["lock"]) == 0
     assert not installed
@@ -71,7 +72,7 @@ def test_init_add_resolve_comments_install_and_offline(ena, monkeypatch, capsys)
     manifest.write_bytes(b"invalid TOML\xff")
     assert cli.main(["install"]) == 2
     assert len(installed) == 1
-    assert capsys.readouterr().out == "first: 1 run(s), 1 file(s), 10 known bytes\n"
+    assert capsys.readouterr().out == ""
 
 
 def test_search_tsv_and_exit_codes(ena, monkeypatch, capsys):
@@ -92,9 +93,10 @@ def test_search_tsv_and_exit_codes(ena, monkeypatch, capsys):
     assert cli.main(["search", "reference"]) == 130
 
 
-def test_add_reports_failure_and_keeps_manifest_on_second_replace(ena, monkeypatch):
+def test_lock_failure_preserves_previous_lock(ena, monkeypatch):
     assert cli.main(["init"]) == 0
     assert add("first", "ERR11") == 0
+    assert cli.main(["lock"]) == 0
     paths = [Path("mona.toml"), Path("mona.lock")]
     previous_lock = paths[1].read_bytes()
     replace = cli.os.replace
@@ -105,7 +107,8 @@ def test_add_reports_failure_and_keeps_manifest_on_second_replace(ena, monkeypat
         replace(staged, path)
 
     monkeypatch.setattr(cli.os, "replace", fail_lock)
-    assert add("second", "ERR12") == 1
+    assert add("second", "ERR12") == 0
+    assert cli.main(["lock"]) == 1
     assert paths[1].read_bytes() == previous_lock
     assert "second" in tomllib.loads(paths[0].read_text())["reads"]
     assert cli.main(["install", "--only", "first"]) == 2
@@ -115,7 +118,7 @@ def test_add_reports_failure_and_keeps_manifest_on_second_replace(ena, monkeypat
     assert len(read_lock(paths[1])["packages"]) == 2
 
 
-def test_concurrent_adds_merge_after_resolution(ena):
+def test_concurrent_declarations_are_retained(ena):
     assert cli.main(["init"]) == 0
     statuses = []
     start = threading.Barrier(2)
@@ -132,6 +135,8 @@ def test_concurrent_adds_merge_after_resolution(ena):
         worker.join(10)
     assert statuses == [0, 0]
     assert set(tomllib.loads(Path("mona.toml").read_text())["reads"]) == {"first", "second"}
+    assert ena == []
+    assert cli.main(["lock"]) == 0
     assert {pkg["name"] for pkg in read_lock(Path("mona.lock"))["packages"]} == {"first", "second"}
 
 
@@ -139,6 +144,7 @@ def test_refresh_names_use_network_only_for_named_packages(ena):
     assert cli.main(["init"]) == 0
     assert add("first", "ERR11") == 0
     assert add("second", "ERR12") == 0
+    assert cli.main(["lock"]) == 0
     path = Path("mona.toml")
     path.write_text(path.read_text().replace("ERR12", "ERR11"))
     assert cli.main(["lock", "--refresh", "first"]) == 0
@@ -146,7 +152,7 @@ def test_refresh_names_use_network_only_for_named_packages(ena):
 
 
 def test_argparse_rejects_incompatible_options():
-    for args in [["install", "--locked"], ["install", "--frozen"], ["install", "--jobs", "0"],
+    for args in [["add", "reference", "x", "--extract"], ["install", "--locked"], ["install", "--frozen"], ["install", "--jobs", "0"],
                  ["lock", "--refresh"], ["add", "reads", "seq", "ERR11"],
                  ["add", "reference", "ref", "--file", "a", "--files", "b"]]:
         with pytest.raises(SystemExit) as exc:
@@ -158,20 +164,21 @@ def test_reference_add_preserves_cli_filters_and_official_paths(monkeypatch):
     def catalogue(client, spec, query=None):
         assert spec == {"provider": "ensembl", "release": "116", "taxon": 9606,
                         "species": "homo_sapiens", "assembly": "GRCh38", "annotation": "116",
-                        "format": "fasta", "files": ["dna/*.fa.gz"], "extract": True}
+                        "format": "fasta", "files": ["dna/*.fa.gz"]}
         return [
             {"provider": "ensembl", "unit": "116/human", "filename": f"{chrom}.fa.gz",
              "relative_path": f"dna/{chrom}.fa.gz", "url": f"https://example.org/{chrom}.fa.gz",
-             "size_bytes": 1000} for chrom in ("1", "2")
+             "size_bytes": 1000, "checksum": "md5:" + "a" * 32} for chrom in ("1", "2")
         ]
 
     monkeypatch.setattr(cli.providers, "search_reference", catalogue)
     assert cli.main(["init"]) == 0
     assert cli.main(["add", "reference", "chrom", "--provider", "ensembl", "--release", "116",
                      "--taxon", "9606", "--species", "homo_sapiens", "--assembly", "GRCh38",
-                     "--annotation", "116", "--format", "fasta", "--files", "dna/*.fa.gz", "--extract"]) == 0
+                     "--annotation", "116", "--format", "fasta", "--files", "dna/*.fa.gz"]) == 0
+    assert cli.main(["lock"]) == 0
     pkg = read_lock(Path("mona.lock"))["packages"][0]
-    assert [file["path"] for file in pkg["files"]] == ["chrom/dna/1.fa", "chrom/dna/2.fa"]
+    assert [file["path"] for file in pkg["files"]] == ["chrom/dna/1.fa.gz", "chrom/dna/2.fa.gz"]
     assert pkg["spec"] == tomllib.loads(Path("mona.toml").read_text())["reference"]["chrom"]
 
 
@@ -186,7 +193,8 @@ def test_external_edit_while_resolving_retained(ena, monkeypatch):
         return resolve(*args)
 
     monkeypatch.setattr(cli.reads, "resolve_reads", change_manifest)
-    assert add("seq", "ERR11") == 1
+    assert add("seq", "ERR11") == 0
+    assert cli.main(["lock"]) == 1
     assert path.read_text() == edited
     assert not Path("mona.lock").exists()
 
@@ -230,15 +238,13 @@ def test_search_path_can_be_added_directly(monkeypatch, capsys):
 
     path = "geneset/genes.gtf.bgz"
     row = {"provider": "ensembl", "unit": "release/human", "filename": "genes.gtf.bgz",
-           "relative_path": path, "url": "https://example.org/" + path, "size_bytes": 42}
+           "relative_path": path, "url": "https://example.org/" + path, "size_bytes": 42, "checksum": "md5:" + "a" * 32}
     monkeypatch.setattr(ensembl, "search", lambda *args: [row])
     assert cli.main(["search", "reference", "--provider", "ensembl"]) == 0
     header, values = capsys.readouterr().out.splitlines()
     selected = dict(zip(header.split("\t"), values.split("\t")))["relative_path"]
     assert cli.main(["init"]) == 0
     assert cli.main(["add", "reference", "genes", "--provider", "ensembl", "--file", selected]) == 0
-    result = capsys.readouterr()
-    assert "genes: 1 file(s), 42 known bytes" in result.out
-    assert "1 file(s) verified by size alone" in result.err
+    assert cli.main(["lock"]) == 0
     assert read_lock(Path("mona.lock"))["packages"][0]["files"][0]["path"] == "genes/" + path
     assert not Path("data").exists()
