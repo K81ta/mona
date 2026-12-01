@@ -38,7 +38,7 @@ mona search reference --provider ncbi_refseq --assembly GCF_002263795.3
 
 The TSV columns are `provider`, `species`, `taxon`, `assembly`, `release`, `annotation`, `format`, and `file`, in that order. Copy the `file` value to `add reference --file`. A reference search with no matches prints only the header.
 
-**Reads.** Supply the full accession. Search one format at a time. Use `ena_fastq` (the default), `submitted`, or `sra` to select a [distribution format](reference/supported-data.md#sequencing-reads).
+**Reads.** Supply the full accession. Search one format at a time. Use `ena_fastq` (the default), `submitted`, or `sra` to select a [distribution format](supported-data.md#sequencing-reads).
 
 | Accession type | Accepted prefixes |
 | --- | --- |
@@ -113,7 +113,7 @@ Use `mona lock --refresh NAME` to adopt an edit to an existing declaration or to
 
 The lock records one default `directory` for the project. If you change it, refresh all previously locked inputs that rely on default placement in the same command, using repeated `--refresh NAME`. A refresh that selects only inputs with explicit placement leaves the pending directory change untouched. If you are also removing an input that uses the old default, process the removal with the old `directory` before changing it. If all retained inputs already have explicit paths or output directories, ordinary `mona lock` can adopt the new default directory.
 
-Review the diff before installing. Locking leaves existing files in place, including when their expected bytes change. A metadata, selection, or validation failure, including a destination collision across any entries in the proposed lock, preserves the previous lock. [Product specification](project/product-specification.md#deliberate-updates-and-deterministic-locks)
+Review the diff before installing. Locking leaves existing files in place, including when their expected bytes change. A metadata, selection, or validation failure, including a destination collision across any entries in the proposed lock, preserves the previous lock. [Product specification](../project/product-specification.md#deliberate-updates-and-deterministic-locks)
 
 ### Registration and lock summaries
 
@@ -184,7 +184,7 @@ The `checksum` column prints the locked expected digest when present. An empty f
 
 ## Cache and credentials
 
-Search and resolution cache public metadata under `~/.cache/mona`. Set `MONA_CACHE_DIR` to change the location. Online lookups reuse successful responses for up to 24 hours and 404 or 410 responses for up to five minutes. mona does not cache 403 responses. `mona lock --refresh NAME` explicitly queries the named dataset again. Set `NCBI_API_KEY` to supply credentials for HTTPS requests to NCBI Datasets and Entrez E-utilities. Keep credentials and temporary archive URLs out of project files. [Lockfile and URL behavior](reference/lockfile.md)
+Search and resolution cache public metadata under `~/.cache/mona`. Set `MONA_CACHE_DIR` to change the location. Online lookups reuse successful responses for up to 24 hours and 404 or 410 responses for up to five minutes. mona does not cache 403 responses. `mona lock --refresh NAME` explicitly queries the named dataset again. Set `NCBI_API_KEY` to supply credentials for HTTPS requests to NCBI Datasets and Entrez E-utilities. Keep credentials and temporary archive URLs out of project files. [Lockfile and URL behavior](lockfile.md)
 
 ## Exit codes
 
@@ -195,4 +195,4 @@ Search and resolution cache public metadata under `~/.cache/mona`. Set `MONA_CAC
 | 2 | Invalid usage, declaration, lock, or selection. Includes a stale lock and an unpinned selection in plain install. |
 | 130 | Interrupted by the user. |
 
-Diagnostics go to stderr. For worked examples, see the [task guides](guides/index.md).
+Diagnostics go to stderr.

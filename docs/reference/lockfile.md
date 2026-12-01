@@ -1,6 +1,6 @@
 # Lockfile and metadata cache
 
-`mona.lock` is generated UTF-8 JSON. `mona add` and `mona lock` record file selections and available digests. `mona install --pin` fills in missing digests from complete source transfers. Plain `mona install` restores the recorded files without rewriting the lock. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](../project/product-specification.md#v1x-schema-compatibility) and the [matching manifest schema](../manifest.md).
+`mona.lock` is generated UTF-8 JSON. `mona add` and `mona lock` record file selections and available digests. `mona install --pin` fills in missing digests from complete source transfers. Plain `mona install` restores the recorded files without rewriting the lock. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](../project/product-specification.md#v1x-schema-compatibility) and the [matching manifest schema](manifest.md).
 
 ## Fields in mona.lock
 
@@ -10,7 +10,7 @@
 | `directory` | String | Effective default dataset directory from the manifest, relative to the project root. |
 | `datasets` | Object | Map from unique dataset names to records. May be empty. |
 | `datasets[NAME].category` | String | `reference`, `reads`, `url`, or `local`, from the manifest. |
-| `datasets[NAME].spec` | Object | Normalized snapshot of the [declaration](../manifest.md), with the same field names and value types. Includes selectors, any declared checksum, and any placement override. An omitted reads `format` is recorded as `ena_fastq`. Reference `files` patterns and local `paths` are sorted. |
+| `datasets[NAME].spec` | Object | Normalized snapshot of the [declaration](manifest.md), with the same field names and value types. Includes selectors, any declared checksum, and any placement override. An omitted reads `format` is recorded as `ena_fastq`. Reference `files` patterns and local `paths` are sorted. |
 | `datasets[NAME].resolved` | Object | Concrete source identity for a reference. Required for `reference` and omitted for other categories. |
 | `datasets[NAME].files` | Nonempty array of objects | Concrete selected files, each with a project-relative `path`. A direct URL has one file. A local input has one record per declared path. |
 
@@ -59,9 +59,9 @@ Direct URL records store the source in `spec.url`. For local records, mona norma
 
 An older schema-version-3 record can have a digest with no `checksum_source`. Verify it using `checksum` and treat its origin as unknown. Size and BSD sum alone do not pin a file.
 
-Only share a lock once every file has a content digest. To check readiness across the project, run `mona lock` and check that every `unpinned_files` value is zero. [Registration and lock summaries](../commands.md#registration-and-lock-summaries)
+Only share a lock once every file has a content digest. To check readiness across the project, run `mona lock` and check that every `unpinned_files` value is zero. [Registration and lock summaries](commands.md#registration-and-lock-summaries)
 
-## Use the paths in a pipeline
+## List the recorded paths
 
 List all files planned for `rnaseq` before downloading. The lock preserves single-end and extra unpaired FASTQs alongside other members.
 
@@ -75,7 +75,7 @@ Verify the installed bytes offline.
 mona install --check --only rnaseq
 ```
 
-The offline check prints TSV with `name`, `path`, `status`, and `checksum`. The statuses are `missing`, `unreadable`, `unpinned`, `ok`, and `mismatch`. The checksum column gives the locked digest or remains empty when none is recorded. [Offline check statuses and exit codes](../commands.md#verify-offline)
+The offline check prints TSV with `name`, `path`, `status`, and `checksum`. The statuses are `missing`, `unreadable`, `unpinned`, `ok`, and `mismatch`. The checksum column gives the locked digest or remains empty when none is recorded. [Offline check statuses and exit codes](commands.md#verify-offline)
 
 ## Transfer locations and metadata cache
 
@@ -83,4 +83,4 @@ For missing remote files, mona tries the recorded stable URL if present. For an 
 
 Renewed and signed archive URLs stay out of the lock. The lock stores file identities, not a copy of the upstream data. An archive can remove a locked member, in which case installation fails if the file is missing. Supply local inputs separately.
 
-Search and resolution cache public archive responses under `~/.cache/mona` by default. Set `MONA_CACHE_DIR` to change the cache location. [Cache behavior and NCBI credentials](../commands.md#cache-and-credentials)
+Search and resolution cache public archive responses under `~/.cache/mona` by default. Set `MONA_CACHE_DIR` to change the cache location. [Cache behavior and NCBI credentials](commands.md#cache-and-credentials)

@@ -1,0 +1,42 @@
+{
+  "lock_version": 3,
+  "directory": "data",
+  "datasets": {
+    "mt": {
+      "category": "reference",
+      "spec": {
+        "provider": "ensembl",
+        "species": "homo_sapiens",
+        "release": "116",
+        "format": "fasta",
+        "files": [
+          "*.dna.chromosome.MT.fa.gz"
+        ],
+        "out": "refs/mt.fa.gz"
+      },
+      "resolved": {
+        "provider": "ensembl",
+        "assembly": "GRCh38",
+        "release": "116",
+        "annotation": "116",
+        "species": "homo_sapiens",
+        "taxon": 9606,
+        "distribution": "numbered:116:homo_sapiens:GRCh38"
+      },
+      "files": [
+        {
+          "path": "refs/mt.fa.gz",
+          "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz",
+          "url": "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz",
+          "size_bytes": 5400,
+          "checksum": "sha256:f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574",
+          "checksum_source": "first-acquisition",
+          "bsd_sum": [
+            54088,
+            6
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,10 +1,10 @@
-# Get sequencing reads from a GEO or SRA accession
+# Get sequencing reads
 
-Start with a full accession from the analysis or publication. A GEO series (`GSE`) or sample (`GSM`) can link to public sequencing runs. A run accession such as `SRR1039508` selects one run. [Supported accession types](../commands.md#search-public-data)
+Start with a GEO, ENA or SRA accession from the analysis or publication. A GEO series (`GSE`) or sample (`GSM`) can link to public sequencing runs. A run accession such as `SRR1039508` selects one run. [Supported accession types](../reference/commands.md#search-public-data)
 
 ## Find files and estimate download size
 
-[Install mona](../getting-started/install.md), then use the search from any directory. Replace the example accession with yours.
+[Install mona](../quickstart/install.md), then use the search from any directory. Replace the example accession with yours.
 
 ```sh
 accession=SRR1039508
@@ -28,4 +28,4 @@ mona install --check --only rnaseq
 
 The `jq` command prints all planned paths before installation, including single-end files and extra unpaired FASTQs. Each run's files install under `fastq/rnaseq/<run>/`. `--pin` acquires digests only for files that still lack one and verifies the existing digests for the others.
 
-Registration requires the selected format for every run in the accession. If an archive lacks that format for some runs, choose a format all intended runs offer, or register specific run accessions under different dataset names. [Read dataset fields](../manifest.md#sequencing-reads-datasets)
+Registration requires the selected format for every run in the accession. If an archive lacks that format for some runs, choose a format all intended runs offer, or register specific run accessions under different dataset names. [Read dataset fields](../reference/manifest.md#sequencing-reads-datasets)
