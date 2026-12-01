@@ -4,81 +4,92 @@ title: Manifest reference
 
 # Manifest reference
 
-Declare the data packages for a project in `mona.toml`. This example selects the mitochondrial chromosome from Ensembl release 116 and installs the compressed FASTA at `data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz`.
+Declare datasets in `mona.toml`. This example specifies a RefSeq FASTA and the ENA FASTQ distribution for a GEO series.
 
 ```toml
-version = 2
+version = 3
 
-[reference.mt]
-provider = "ensembl"
-species = "homo_sapiens"
-release = "116"
-format = "fasta"
-file = "*.dna.chromosome.MT.fa.gz"
+[reference.genome]
+provider = "ncbi_refseq"
+assembly = "GCF_002263795.3"
+files = ["GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz"]
+out = "refs/genome.fa.gz"
+
+[reads.rnaseq]
+accession = "GSE132901"
+format = "ena_fastq"
+out_dir = "fastq/rnaseq"
 ```
 
 ## Project settings
 
 | Field | TOML type | Meaning |
 | --- | --- | --- |
-| `version` | Integer, required | Set to `2`. |
-| `directory` | String, default `"data"` | Installation root. Relative paths start at the project directory. |
-| `[reference.<name>]` | Table, optional | Declare one reference package. |
-| `[reads.<name>]` | Table, optional | Declare one sequencing reads package. |
-| `[local.<name>]` | Table, optional | Verify one project-relative file. |
-| `[url.<name>]` | Table, optional | Download one file from its URL. |
+| `version` | Integer, required | Set to `3`. |
+| `directory` | String, default `"data"` | Default directory for remote datasets, relative to the manifest. |
+| `[reference.NAME]` | Table | Declare files from one reference distribution. |
+| `[reads.NAME]` | Table | Declare one distribution format for sequencing runs. |
+| `[url.NAME]` | Table | Declare a file from a direct URL. |
+| `[local.NAME]` | Table | Declare a project-relative file to verify in place. |
 
-Choose a unique name across all four table types. For downloads, mona uses the name as a directory under `directory`. Use a single path component such as `mt` or `reads`. The names `.`, `..`, and `.tmp`, path separators, and drive prefixes are invalid. Quote a name containing a literal dot, for example `[reference."mt.v1"]`.
+Choose a unique name across all four categories. For example, `[reference.sample]` and `[reads.sample]` cannot both exist. Use a single path component such as `mt` or `rnaseq`. Quote names with literal dots, for example `[reference."mt.v1"]`.
 
-## Reference packages
+## Reference datasets
 
-Combine the filters below to select files from one published distribution. Every supplied filter must match. All fields are optional, but if you omit both `file` and `files`, the filters must select exactly one file.
+Choose filters that identify one published distribution. Each supplied selector must match that distribution.
 
 | Field | TOML type | Selection |
 | --- | --- | --- |
-| `provider` | String | One of `"ncbi_refseq"`, `"ncbi_genbank"`, `"ensembl"`, or `"gencode"`. |
-| `release` | String | Provider release identifier. Quote numeric releases, for example `"116"`. |
-| `taxon` | Positive integer | NCBI taxonomy ID, for example `9606` for humans. |
+| `provider` | String | `"ncbi_refseq"`, `"ncbi_genbank"`, `"ensembl"`, or `"gencode"`. |
+| `assembly` | String | A versioned NCBI assembly accession or a provider-recognized assembly name. |
 | `species` | String | Species name recognized by the provider. |
-| `assembly` | String | Assembly name or accession recognized by the provider. |
+| `taxon` | Positive integer | NCBI taxonomy ID, for example `9606` for humans. |
+| `release` | String | Provider release identifier. Quote numeric releases such as `"116"`. |
 | `annotation` | String | Provider annotation identifier or release label. |
-| `format` | String | Published file format, for example `"fasta"`, `"gtf"`, or `"gff3"`. Available formats depend on the distribution. |
-| `file` | String | One glob pattern that must match exactly one file. |
-| `files` | Nonempty array of strings | Each pattern must match at least one file. mona selects their union and counts overlapping matches once. |
+| `format` | String | File format, for example `"fasta"`, `"gtf"`, or `"gff3"`. |
+| `files` | Nonempty array of strings | Quoted glob patterns for the desired files. Use an array even for one pattern. |
 
-Use either `file` or `files`. Patterns match the full, case-sensitive path relative to the distribution directory. Use `/` between components. The wildcard `*` matches any number of characters, including `/`, and `?` matches one character. For example, `files = ["*.dna.chromosome.*.fa.gz"]` selects matching chromosome FASTAs.
+Every pattern must match at least one file. mona combines the matching files, counting overlapping matches once. Omit `files` to select all files in that distribution matching the other filters. Patterns match case-sensitive paths relative to the distribution. A pattern without `/` can also match a member’s basename. Use `/` between path components. For example, `files = ["*.dna.chromosome.*.fa.gz"]` selects chromosome FASTAs. Search and copy the `file` value to select a specific member.
 
 | Provider | Release and assembly filters |
 | --- | --- |
-| NCBI RefSeq | Use a `GCF_` assembly accession. The `release` field selects the assembly release date. To select an archived annotation, set `annotation` to its release ID, such as `<assembly>-RS_YYYY_MM`. |
-| NCBI GenBank | Use a `GCA_` assembly accession. As with RefSeq, `release` selects the assembly release date. |
-| Ensembl | Use a numbered release such as `"116"` or a calendar release in `"YYYY-MM"` form. Omitting `release` selects the current integrated release. |
-| GENCODE | Select human or mouse using `species` or `taxon`. Human releases use labels such as `"46"` and mouse releases use labels such as `"M36"`. Omitting `release` selects the latest listed release for the species. |
+| NCBI RefSeq | Use a versioned `GCF_` accession. `release` selects an assembly release date. Use the official annotation release identifier, such as `<assembly>-RS_YYYY_MM`, to select an archived RefSeq annotation. |
+| NCBI GenBank | Use a versioned `GCA_` accession. `release` selects an assembly release date. |
+| Ensembl | Use a numbered release such as `"116"` or a calendar release in `"YYYY-MM"` form. Omitting `release` selects the current integrated release when applicable. |
+| GENCODE | Select human or mouse with `species` or `taxon`. Human releases use labels such as `"46"` and mouse releases use labels such as `"M36"`. Omitting `release` selects the latest listed release for the species. |
 
-## Sequencing reads packages
+## Sequencing reads datasets
 
 | Field | TOML type | Meaning |
 | --- | --- | --- |
 | `accession` | String, required | An uppercase accession prefix followed by digits. [Supported accession prefixes](commands.md#search-public-data) |
-| `format` | String, required | `"ena_fastq"` for archive-distributed FASTQ files, `"submitted"` for original submitted files, or `"sra"` for SRA Normalized files. |
+| `format` | String, default `"ena_fastq"` | Archive-distributed FASTQs (`"ena_fastq"`), original submitted files (`"submitted"`), or normalized SRA (`"sra"`). |
 
-mona resolves the accession to its public sequencing runs and records the files for every run in `mona.lock`. If any run lacks the requested format, resolution stops and reports the affected runs.
+mona resolves the accession to its public sequencing runs and records every member of the selected distribution for every run. If a run lacks that format, resolution reports the affected runs and preserves the previous lock.
 
-## Local and URL packages
+## Local and URL datasets
 
 ```toml
 [local.sample]
 path = "inputs/sample_R1.fastq.gz"
 
-[url.annotation]
-url = "https://example.org/releases/v1/genes.gtf.gz"
-filename = "genes.gtf.gz"
+[url.targets]
+url = "https://example.org/releases/v1/targets.bed.gz"
+out = "refs/targets.bed.gz"
 ```
 
-`local.path` is relative to the project and verified in place. Distribute local files separately. For a URL, use HTTP, HTTPS or FTP and an optional single-component `filename` (default: URL basename). Use a stable address that can be shared without credentials. SSH-transferred files can be declared as local inputs.
+Supply a local input separately at its declared project-relative path. mona records its SHA-256 and size and verifies it in place. For a URL, use a stable, shareable HTTP, HTTPS, or FTP address without credentials. A directly downloaded file defaults to the URL basename, or `download` if the URL has no basename.
 
-## Lock and install paths
+## Placement
 
-Run `mona lock` after editing the manifest. The lock records each declaration with its defaults, the selected files, download URLs, destination paths, and MD5 or SHA-256 hashes and known byte sizes. Unchanged declarations reuse their locked files and run lists. To resolve a package again, run `mona lock --refresh <name>`.
+By default, mona places remote data under `<directory>/<NAME>/`. It preserves distribution-relative member paths for references and `<run>/<member>` paths for reads.
 
-When you [reproduce a shared project](guides/shared-project.md), run `mona install` to place reference files at `<directory>/<name>/<distribution-relative-path>` and reads at `<directory>/<name>/<run>/<filename>`. URL files install under `<directory>/<name>/<filename>`. All archives retain their distribution bytes.
+| Field | Meaning |
+| --- | --- |
+| `out` | Exact project-relative file path. The declaration must select exactly one file. If a refresh selects more, mona reports the count and preserves the previous lock. |
+| `out_dir` | Replacement project-relative dataset directory. Retain the relative member layout even for one file. |
+| `path` | Project-relative path of a local input, verified in place. |
+
+Remote declarations accept either `out` or `out_dir`. A local declaration accepts neither. Use relative paths with no `..` components. mona rejects paths outside the project, including through symlinks, as well as duplicate destinations, file and directory collisions, and conflicts with `mona.toml`, `mona.lock`, or mona's working paths.
+
+Run `mona lock` after editing the manifest. Review the resulting paths and pin any missing digests before committing the project files. [Manifest edits and refresh](commands.md#resolve-or-refresh-a-lock) · [Restore the exact locked paths](guides/reproduce-a-dataset.md)

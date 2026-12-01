@@ -117,3 +117,36 @@ def test_forbidden_response_is_rechecked():
         with pytest.raises(httpx.HTTPStatusError):
             client.get("https://example.org/data")
         assert client.get("https://example.org/data").status_code == 200
+
+
+def test_private_catalogue_reuses_selection_within_invocation_but_renews_location(tmp_path):
+    calls = []
+    url = "https://example.org/locator"
+
+    def respond(request):
+        calls.append(request.method)
+        return httpx.Response(200, json={"url": f"https://files.example.org/member?token=private-{len(calls)}"})
+
+    with MetadataClient(transport=httpx.MockTransport(respond)) as client:
+        first = client.get_private(url, {"acc": "SRR1"}).json()
+        assert client.get_private(url, {"acc": "SRR1"}).json() == first
+        assert client.get_private(url, {"acc": "SRR1"}, fresh=True).json() != first
+    assert calls == ["GET", "GET"]
+    assert all(b"token=private" not in file.read_bytes() for file in tmp_path.iterdir() if file.is_file())
+    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
+        with pytest.raises(DataError, match="offline metadata cache miss"):
+            client.get_private(url, {"acc": "SRR1"})
+
+
+def test_private_error_omits_signed_query_and_redirect(tmp_path):
+    def respond(request):
+        if request.url.host == "example.org":
+            return httpx.Response(302, headers={"location": "https://other.org/file?token=redirect-secret"})
+        return httpx.Response(403)
+
+    with MetadataClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(httpx.HTTPStatusError) as caught:
+            client.head_private("https://example.org/source?token=original-secret")
+    assert "403" in str(caught.value)
+    assert "secret" not in str(caught.value)
+    assert all(b"secret" not in file.read_bytes() for file in tmp_path.iterdir() if file.is_file())

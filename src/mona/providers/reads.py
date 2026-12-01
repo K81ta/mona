@@ -1,29 +1,24 @@
 """Resolve public sequencing runs and their archive-distributed files."""
 
 import re
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 import httpx
 
-from ..models import DataError, SpecError
+from ..models import ACCESSION, RUN, DataError, SpecError
+from . import locked_member_matches, private_get, private_head
 
 GEO = "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi"
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
 EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 SDL = "https://locate.ncbi.nlm.nih.gov/sdl/2/retrieve"
 FORMATS = {"ena_fastq": "fastq", "submitted": "submitted", "sra": "sra"}
-FIELDS = ",".join(
-    ["run_accession", "experiment_accession"]
-    + [
-        f"{prefix}_{field}"
-        for prefix in FORMATS.values()
-        for field in ("ftp", "md5", "bytes")
-    ]
-)
-ACCESSION = re.compile(r"(?:GS[EM]|PRJ(?:NA|EB|DB)|[SED]R[PXR]|SAM(?:N|EA|D))[0-9]+")
-RUN = re.compile(r"[SED]RR[0-9]+")
+IDS = ("run_accession", "experiment_accession", "sample_accession")
 EXPERIMENT = re.compile(r"\b[SED]RX[0-9]+\b")
+SRA_RELATION = re.compile(r"\b[SED]R[RX][0-9]+\b")
+SAMPLE = re.compile(r"(?:SAM(?:N|EA|D)|[SED]RS)[0-9]+")
 UNAVAILABLE = {401, 403, 404, 410}
 
 
@@ -42,42 +37,52 @@ def _geo_records(client, accession, target):
 
 
 def _geo_experiments(client, accession):
-    """Map experiment IDs to samples, retaining only sample-level SRA relations."""
+    """Map experiment or run IDs to their GEO samples using sample-level relations."""
     series = [accession]
     visited = set()
     experiments = {}
+
+    def add_relations(lines, linked=None):
+        sample = None
+        found = set()
+        for line in lines:
+            if line.startswith("^"):
+                match = re.fullmatch(r"\^SAMPLE\s*=\s*(GSM[0-9]+)\s*", line)
+                sample = match[1] if match and (linked is None or match[1] in linked) else None
+                if sample:
+                    found.add(sample)
+            elif sample and line.startswith("!Sample_relation") and "SRA:" in line:
+                for experiment in SRA_RELATION.findall(line):
+                    if experiments.setdefault(experiment, sample) != sample:
+                        # A shared library has no single GEO sample accession.
+                        experiments[experiment] = ""
+        return found
+
     while series:
         current = series.pop()
         if current in visited:
             continue
         visited.add(current)
         if current.startswith("GSE"):
-            for line in _geo_records(client, current, "self"):
-                if line.startswith("!Series_relation") and "SuperSeries of:" in line:
+            metadata = _geo_records(client, current, "self")
+            linked = {sample for line in metadata if line.startswith("!Series_sample_id")
+                      for sample in re.findall(r"\bGSM[0-9]+\b", line)}
+            for line in metadata:
+                if not linked and line.startswith("!Series_relation") and "SuperSeries of:" in line:
                     series.extend(
                         re.findall(
                             r"\bGSE[0-9]+\b", line.partition("SuperSeries of:")[2]
                         )
                     )
-            samples = _geo_records(client, current, "gsm")
+            found = add_relations(_geo_records(client, current, "gsm"), linked or None)
+            for sample in sorted(linked - found):
+                add_relations(_geo_records(client, sample, "self"), {sample})
         else:
-            samples = _geo_records(client, current, "self")
-        sample = None
-        for line in samples:
-            if line.startswith("^"):
-                match = re.fullmatch(r"\^SAMPLE\s*=\s*(GSM[0-9]+)\s*", line)
-                sample = match[1] if match else None
-            elif sample and line.startswith("!Sample_relation") and "SRA:" in line:
-                if current.startswith("GSM") and current != sample:
-                    continue
-                for experiment in EXPERIMENT.findall(line):
-                    if experiments.setdefault(experiment, sample) != sample:
-                        # A shared library has no single GEO sample accession.
-                        experiments[experiment] = ""
+            add_relations(_geo_records(client, current, "self"), {current})
     return experiments
 
 
-def _catalogue(client, accession):
+def _catalogue(client, accession, format):
     if not isinstance(accession, str) or not ACCESSION.fullmatch(accession):
         raise SpecError(f"Unsupported reads accession: {accession}")
     sources = (
@@ -88,51 +93,64 @@ def _catalogue(client, accession):
     runs = {}
     unresolved = []
     for target, sample in sorted(sources.items()):
-        response = client.get(
-            ENA,
-            params={
-                "accession": target,
-                "result": "read_run",
-                "fields": FIELDS,
-                "format": "json",
-                "limit": 0,
-            },
-        )
-        rows = _json(response, "ENA")
-        if not isinstance(rows, list):
-            raise DataError(f"Invalid ENA file report for {target}")
+        rows = _ena_report(client, target, format)
+        # The NCBI catalog can contain publicly available runs missing from ENA.
+        if not rows and RUN.fullmatch(target):
+            rows = [{"run_accession": target}]
         if not rows:
             unresolved.append(target)
         for row in rows:
-            if not isinstance(row, dict) or not RUN.fullmatch(
-                str(row.get("run_accession", ""))
-            ):
-                raise DataError(
-                    f"Invalid run accession in ENA file report for {target}"
-                )
             run = row["run_accession"]
-            experiment = row.get("experiment_accession", "")
-            if (RUN.fullmatch(target) and run != target) or (
-                EXPERIMENT.fullmatch(target) and experiment != target
-            ):
-                raise DataError(f"ENA record for {run} does not match {target}")
-            if experiment is not None and (
-                not isinstance(experiment, str)
-                or (experiment and not EXPERIMENT.fullmatch(experiment))
-            ):
-                raise DataError(f"Invalid experiment accession for {run}: {experiment}")
-            if runs.setdefault(run, (row, sample)) != (row, sample):
+            previous, geo_sample = runs.setdefault(run, (row, sample))
+            if previous != row:
                 raise DataError(f"Conflicting ENA records for {run}")
+            if geo_sample != sample:
+                runs[run] = (row, "")
     if not sources:
         unresolved.append(accession)
     return runs, unresolved
 
 
+def _ena_report(client, target, format, *, fresh=False):
+    fields = (*IDS, *(f"{FORMATS[format]}_{field}" for field in ("ftp", "md5", "bytes")))
+    try:
+        response = private_get(client, ENA, {
+            "accession": target, "result": "read_run", "fields": ",".join(fields),
+            "format": "json", "limit": 0,
+        }, fresh=fresh)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (404, 410):
+            return []
+        raise
+    rows = _json(response, "ENA")
+    if not isinstance(rows, list):
+        raise DataError(f"Invalid ENA file report for {target}")
+    for row in rows:
+        if not isinstance(row, dict) or not RUN.fullmatch(str(row.get("run_accession", ""))):
+            raise DataError(f"Invalid run accession in ENA file report for {target}")
+        run = row["run_accession"]
+        experiment = row.get("experiment_accession", "")
+        if (RUN.fullmatch(target) and run != target) or (
+            EXPERIMENT.fullmatch(target) and experiment != target
+        ):
+            raise DataError(f"ENA record for {run} does not match {target}")
+        for field, value, pattern in (("experiment", experiment, EXPERIMENT),
+                                      ("sample", row.get("sample_accession"), SAMPLE)):
+            if value not in (None, "") and (
+                not isinstance(value, str) or not pattern.fullmatch(value)
+            ):
+                raise DataError(f"Invalid {field} accession for {run}: {value!r}")
+    return rows
+
+
 def _url_parts(url):
     try:
-        return urlsplit(url)
+        parts = urlsplit(url)
+        if parts.port == 0:
+            raise ValueError("Invalid public port")
+        return parts
     except ValueError as exc:
-        raise DataError(f"Invalid archive URL: {url!r}") from exc
+        raise DataError("Invalid archive URL") from exc
 
 
 def _https(url):
@@ -142,14 +160,55 @@ def _https(url):
     if (
         parsed.scheme not in {"https", "ftp", "http"}
         or not parsed.hostname
-        or parsed.username
-        or parsed.password
+        or parsed.username is not None
+        or parsed.password is not None
+        or re.search(r"[\s\\]", url)
     ):
-        raise DataError(f"Invalid public file URL: {url}")
+        raise DataError("Invalid public archive file URL")
     return urlunsplit(parsed._replace(scheme="https"))
 
 
-def _file(filename, url, size, md5):
+def _time(value):
+    try:
+        if isinstance(value, (float, int)) or str(value).isdecimal():
+            timestamp = float(value)
+            if timestamp >= 10**12:
+                timestamp /= 1000
+            return datetime.fromtimestamp(timestamp, timezone.utc)
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _expired(url, explicit=None):
+    now = datetime.now(timezone.utc)
+    if explicit:
+        expiry = _time(explicit)
+        if expiry is None or expiry <= now:
+            return True
+    query = {key.lower(): values[0] for key, values in parse_qs(_url_parts(url).query).items()}
+    for key in ("expires", "expiry", "expiration", "expirationdate"):
+        if key in query and (expiry := _time(query[key])) is not None and expiry <= now:
+            return True
+    for prefix in ("x-amz-", "x-goog-"):
+        try:
+            date = datetime.strptime(query[prefix + "date"], "%Y%m%dT%H%M%SZ")
+            expires = date.replace(tzinfo=timezone.utc) + timedelta(seconds=int(query[prefix + "expires"]))
+            if expires <= now:
+                return True
+        except (KeyError, ValueError, OverflowError):
+            continue
+    return False
+
+
+def _normalized_member(run, name, url):
+    return (name in (run, run + ".sra") and not re.search(
+        r"sra[-_]?lite|no[-_]?qual|(?:^|[/_.-])lite(?:[/_.-]|$)",
+        unquote(_url_parts(url).netloc + _url_parts(url).path), re.I))
+
+
+def _file(filename, url, size, md5, *, sha256=None, temporary=False):
     if (
         not isinstance(filename, str)
         or not filename
@@ -157,19 +216,28 @@ def _file(filename, url, size, md5):
         or re.search(r"[/\\\x00-\x1f\x7f]", filename)
     ):
         raise DataError(f"Invalid archive filename: {filename!r}")
-    entry = {"filename": filename, "url": url}
+    entry = {"member": filename}
+    if url is not None:
+        entry["transfer_url"] = url
+        parts = _url_parts(url)
+        if not (temporary or parts.query or parts.fragment or parts.path.startswith("/sdlr/")):
+            entry["url"] = url
     if size not in (None, ""):
         if not re.fullmatch(r"[0-9]+", str(size)):
             raise DataError(f"Invalid byte count for {filename}: {size!r}")
         entry["size_bytes"] = int(size)
-    if md5 is not None and md5 != "":
+    if sha256 not in (None, ""):
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            raise DataError(f"Invalid SHA-256 for {filename}: {sha256!r}")
+        entry["checksum"] = f"sha256:{sha256.lower()}"
+    if md5 not in (None, ""):
         if not isinstance(md5, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", md5):
             raise DataError(f"Invalid MD5 for {filename}: {md5!r}")
-        entry["checksum"] = f"md5:{md5.lower()}"
+        entry.setdefault("checksum", f"md5:{md5.lower()}")
     return entry
 
 
-def _ena_files(row, format):
+def _ena_files(row, format, *, member=None):
     prefix = FORMATS[format]
     values = []
     for key in ("ftp", "md5", "bytes"):
@@ -197,43 +265,60 @@ def _ena_files(row, format):
     for url, md5, size in zip(urls, md5s, sizes, strict=True):
         url = _https(url)
         filename = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        if member is not None and filename != member:
+            continue
+        # The normalized ENA fields must also identify the requested run's SRA
+        # member. Never accept a Lite path or a filename for another run.
+        if format == "sra" and not _normalized_member(row["run_accession"], filename, url):
+            continue
+        if _expired(url):
+            return []
         files.append(_file(filename, url, size, md5))
     return files
 
 
-def _public_original(client, node):
+def _public_s3(url):
+    parts = _url_parts(url)
+    if re.fullmatch(r"sra-pub-src-[0-9]+", parts.netloc):
+        key = quote(unquote(parts.path), safe="/")
+        return f"https://{parts.netloc}.s3.amazonaws.com{key}"
+    return ""
+
+
+def _public_original(client, node, *, fresh=False):
     direct = node.get("url")
     urls = [direct] if direct else []
     for alternative in node.findall("Alternatives"):
         url = alternative.get("url", "")
         if url.startswith("s3://"):
-            parts = _url_parts(url)
-            if re.fullmatch(r"sra-pub-src-[0-9]+", parts.netloc):
-                key = quote(unquote(parts.path), safe="/")
-                urls.append(f"https://{parts.netloc}.s3.amazonaws.com{key}")
+            urls.append(url)
         elif (
             alternative.get("access_type", "").lower() in {"anonymous", "public"}
             and url
         ):
             urls.append(url)
     for remote in dict.fromkeys(urls):
+        if remote.startswith("s3://"):
+            remote = _public_s3(remote)
         if not remote.startswith(("http://", "https://", "ftp://")):
             continue
         url = _https(remote)
+        if _expired(url):
+            continue
         try:
-            response = client.head(url)
+            response = private_head(client, url, fresh=fresh)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in UNAVAILABLE:
                 continue
             raise
         size = node.get("size") or response.headers.get("content-length")
-        return _file(node.get("filename"), url, size, node.get("md5"))
+        return _file(node.get("filename"), url, size, node.get("md5"), sha256=node.get("sha256"))
     return None
 
 
-def _submitted(client, run):
+def _submitted(client, run, *, member=None, fresh=False):
     try:
-        response = client.get(EFETCH, params={"db": "sra", "id": run, "retmode": "xml"})
+        response = private_get(client, EFETCH, {"db": "sra", "id": run, "retmode": "xml"}, fresh=fresh)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in UNAVAILABLE:
             return []
@@ -245,13 +330,19 @@ def _submitted(client, run):
     if (error := root.find(".//ERROR")) is not None:
         raise DataError(f"NCBI run lookup failed for {run}: {error.text}")
     files = []
-    for node in root.findall(
-        f".//RUN[@accession='{run}']/SRAFiles/SRAFile[@supertype='Original']"
-    ):
-        file = _public_original(client, node)
-        if file is None:
-            return []
-        files.append(file)
+    for package in root.findall(".//EXPERIMENT_PACKAGE") or [root]:
+        for node in package.findall(f".//RUN[@accession='{run}']/SRAFiles/SRAFile[@supertype='Original']"):
+            if member is not None and node.get("filename") != member:
+                continue
+            file = _public_original(client, node, fresh=fresh)
+            if file is None:
+                return []
+            for field, element, pattern in (("experiment", "EXPERIMENT", EXPERIMENT),
+                                           ("sample", "SAMPLE", SAMPLE)):
+                record = package.find(element)
+                if record is not None and pattern.fullmatch(record.get("accession", "")):
+                    file[field] = record.get("accession")
+            files.append(file)
     return files
 
 
@@ -264,16 +355,21 @@ def _sdl_records(record, field, run):
     return values
 
 
-def _sdl(client, run):
+def _requires(value):
+    return value not in (None, "", False, 0, "0", "false", "False", "no")
+
+
+def _lite(record):
+    return (any(_requires(record.get(key)) for key in ("noqual", "noQual", "no_qual"))
+            or str(record.get("quality", "")).casefold() in {"lite", "noqual", "simplified", "reduced"})
+
+
+def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
+    params = {"acc": run, "capability": "zqa:r", "filetype": "sra", "accept-alternate-locations": "yes"}
+    if metadata_only:
+        params["meta-only"] = "yes"
     try:
-        response = client.get(
-            SDL,
-            params={
-                "acc": run,
-                "capability": "zqa:r",
-                "accept-alternate-locations": "yes",
-            },
-        )
+        response = private_get(client, SDL, params, fresh=fresh)
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in UNAVAILABLE:
@@ -302,26 +398,40 @@ def _sdl(client, run):
             if (
                 node.get("type") != "sra"
                 or node.get("name") not in (run, run + ".sra")
-                or node.get("noqual")
+                or _lite(node)
                 or node.get("accession", run) != run
+                or (member is not None and node.get("name") != member)
+                or str(node.get("object", "")).startswith(("sragap|", "sragap_files|"))
             ):
+                continue
+            if metadata_only and ("locations" not in node or node["locations"] == []):
+                files.append(_file(node["name"], None, node.get("size"), node.get("md5"),
+                                   sha256=node.get("sha256")))
                 continue
             links = []
             for location in _sdl_records(node, "locations", run):
-                url = location.get("link")
+                url = location.get("link", "")
                 if not isinstance(url, str):
                     raise DataError(f"Invalid SDL location link for {run}")
                 if (
                     not url.startswith("https://")
-                    or location.get("ceRequired")
-                    or location.get("payRequired")
+                    or _requires(location.get("ceRequired"))
+                    or _requires(location.get("payRequired"))
+                    or _requires(location.get("rehydrationRequired"))
                     or "encryptedForProjectId" in location
+                    or location.get("region") == "dbgap"
+                    or _lite(location)
                 ):
+                    continue
+                url = _https(url)
+                expiry = location.get("expirationDate") or location.get("expiration")
+                if not _normalized_member(run, node["name"], url) or _expired(url, expiry):
                     continue
                 parts = _url_parts(url)
                 signed = bool(
-                    location.get("expirationDate")
+                    expiry
                     or parts.query
+                    or parts.fragment
                     or parts.path.startswith("/sdlr/")
                 )
                 links.append((signed, url))
@@ -329,34 +439,33 @@ def _sdl(client, run):
                 signed, url = min(links)
                 file = _file(
                     node["name"],
-                    f"sdl://{run}" if signed else url,
+                    url,
                     node.get("size"),
                     node.get("md5"),
+                    sha256=node.get("sha256"),
+                    temporary=signed,
                 )
-                files.append((file, url))
+                files.append(file)
     if len(files) > 1:
         raise DataError(f"Multiple normalized SDL files for {run}")
     return files
 
 
-def fresh_sdl_url(run, file_dict):
-    if (
-        not RUN.fullmatch(run)
-        or file_dict.get("run") != run
-        or file_dict.get("url") != f"sdl://{run}"
-    ):
-        raise DataError(f"Invalid locked SDL identity for {run}")
-    with httpx.Client(follow_redirects=True, timeout=30) as client:
-        for resolved, url in _sdl(client, run):
-            # SDL reports MD5 when available. A locally pinned SHA-256 is
-            # checked against the payload after transfer.
-            if file_dict.get("checksum", "").startswith("md5:") and resolved.get("checksum") != file_dict["checksum"]:
-                continue
-            if resolved["filename"] == file_dict["filename"] and (
-                "size_bytes" not in resolved or resolved["size_bytes"] == file_dict.get("size_bytes")
-            ):
-                return url
-    raise DataError(f"Normalized SDL file for {run} no longer matches lock")
+def _sdl_selection(client, run):
+    files = _sdl(client, run, metadata_only=True)
+    if not files or "transfer_url" in files[0]:
+        return files
+    # The SDL metadata-only response can include files that require dbGaP
+    # authorization or cloud charges. Ask for locations only when needed to
+    # establish that the selected normalized member is publicly retrievable.
+    file, = files
+    located = _sdl(client, run, member=file["member"])
+    if not located:
+        return []
+    location, = located
+    if not locked_member_matches(file, location):
+        raise DataError(f"SDL returned inconsistent metadata for {run}/{file['member']}")
+    return [location | file]
 
 
 def _distribution(client, row, format):
@@ -364,31 +473,36 @@ def _distribution(client, row, format):
     if files:
         return "ena", files
     run = row["run_accession"]
-    if format == "submitted" and run.startswith(("SRR", "DRR")):
+    if format == "submitted":
         return "ncbi", _submitted(client, run)
     if format == "sra":
-        return "ncbi", [file for file, _ in _sdl(client, run)]
+        return "ncbi", _sdl_selection(client, run)
     return "ena", []
 
 
-def _formats(format):
+def _format(format):
     if format is None:
-        return FORMATS
+        return "ena_fastq"
     if format not in FORMATS:
         raise SpecError(f"Unsupported reads format: {format}")
-    return [format]
+    return format
 
 
 def _available(client, runs, format):
     available = []
     missing = []
+    malformed = []
     for run, (row, sample) in sorted(runs.items()):
-        archive, files = _distribution(client, row, format)
+        try:
+            archive, files = _distribution(client, row, format)
+        except DataError as exc:
+            malformed.append(f"{run}: {exc}")
+            continue
         if files:
             available.append((run, row, sample, archive, files))
         else:
             missing.append(run)
-    return available, missing
+    return available, missing, malformed
 
 
 def _missing_errors(unresolved, format, missing):
@@ -400,65 +514,76 @@ def _missing_errors(unresolved, format, missing):
     return errors
 
 
+def _ids(row, geo_sample, file=None):
+    file = file or {}
+    return {key: value for key, value in (
+        ("experiment", row.get("experiment_accession") or file.get("experiment")),
+        ("sample", row.get("sample_accession") or file.get("sample")),
+        ("geo_sample", geo_sample),
+    ) if value}
+
+
 def search_reads(client, accession, format=None):
-    formats = _formats(format)
-    runs, unresolved = _catalogue(client, accession)
-    rows = []
-    diagnostics = []
-    incomplete = bool(unresolved)
-    for distribution in formats:
-        available, missing = _available(client, runs, distribution)
-        for run, _, _, archive, files in available:
-            rows.append({
-                "run": run,
-                "archive": archive,
-                "format": distribution,
-                "files": len(files),
-                "size_bytes": (sum(f["size_bytes"] for f in files)
-                               if all("size_bytes" in f for f in files) else None),
-            })
-        diagnostics.append(
-            f"{distribution}: {len(runs)} known run(s), {len(available)} available, {len(missing)} missing"
-        )
-        diagnostics.extend(_missing_errors([], distribution, missing))
-        if format and missing:
-            incomplete = True
-    diagnostics.extend(_missing_errors(unresolved, format, []))
-    rows.sort(key=lambda row: row["run"])
-    return rows, diagnostics, incomplete
+    format = _format(format)
+    runs, unresolved = _catalogue(client, accession, format)
+    available, missing, malformed = _available(client, runs, format)
+    diagnostics = _missing_errors(unresolved, format, missing)
+    if malformed:
+        raise DataError("\n".join([*malformed, *diagnostics]))
+    if not runs:
+        raise SpecError("\n".join(diagnostics))
+    rows = [
+        dict(accession=accession, run=run, format=format, archive=archive, file=file["member"],
+             size_bytes=file.get("size_bytes"), checksum=file.get("checksum"), status="ok",
+             **_ids(row, sample, file))
+        for run, row, sample, archive, files in available for file in files
+    ]
+    rows.extend(dict(accession=accession, run=run, format=format, status="unavailable",
+                     **_ids(*runs[run])) for run in missing)
+    return sorted(rows, key=lambda row: (row["run"], row.get("file", ""))), diagnostics, bool(unresolved or missing)
 
 
 def resolve_reads(client, name, spec):
     accession = spec["accession"]
-    format = spec.get("format")
-    if format not in FORMATS:
-        raise SpecError(f"Unsupported reads format: {format}")
-    runs, unresolved = _catalogue(client, accession)
-    available, missing = _available(client, runs, format)
+    format = _format(spec.get("format"))
+    runs, unresolved = _catalogue(client, accession, format)
+    available, missing, malformed = _available(client, runs, format)
     errors = _missing_errors(unresolved, format, missing)
+    if malformed:
+        raise DataError("\n".join([*malformed, *errors]))
     if errors:
         raise SpecError("\n".join(errors))
-    paths = set()
+    seen = set()
     files = []
-    for run, row, sample, _, entries in available:
-        for entry in sorted(entries, key=lambda f: f["filename"]):
-            filename = entry["filename"]
-            path = f"{name}/{run}/{filename}"
-            if path in paths:
-                raise SpecError(f"Conflicting reads destination: {path}")
-            paths.add(path)
-            entry.update(run=run, path=path)
-            if sample:
-                entry["geo_sample"] = sample
-            if row.get("experiment_accession"):
-                entry["experiment"] = row["experiment_accession"]
-            files.append(entry)
-    return {
-        "name": name,
-        "category": "reads",
-        "provider": "ena",
-        "accession": accession,
-        "format": format,
-        "spec": dict(spec),
-        "files": files,
-    }
+    for run, row, sample, archive, entries in available:
+        for entry in sorted(entries, key=lambda f: f["member"]):
+            member = entry["member"]
+            if (run, member) in seen:
+                raise SpecError(f"Conflicting reads members: {name}/{run}/{member}")
+            seen.add((run, member))
+            file = {key: value for key, value in entry.items() if key != "transfer_url"}
+            file.update(run=run, archive=archive, **_ids(row, sample, entry))
+            files.append(file)
+    return {"files": files}
+
+
+def locate_read(client, spec, file):
+    run, member, archive = (file[key] for key in ("run", "member", "archive"))
+    format = _format(spec.get("format"))
+    if not RUN.fullmatch(run):
+        raise DataError("Invalid locked run identity")
+    if archive == "ena":
+        rows = _ena_report(client, run, format, fresh=True)
+        if rows and any(row != rows[0] for row in rows[1:]):
+            raise DataError(f"Conflicting ENA records for {run}")
+        files = _ena_files(rows[0], format, member=member) if rows else []
+    elif archive == "ncbi" and format == "submitted":
+        files = _submitted(client, run, member=member, fresh=True)
+    elif archive == "ncbi" and format == "sra":
+        files = _sdl(client, run, member=member, fresh=True)
+    else:
+        files = []
+    matches = [entry for entry in files if entry["member"] == member]
+    if len(matches) == 1 and locked_member_matches(file, matches[0]):
+        return matches[0]["transfer_url"]
+    raise DataError(f"{archive} {format} file {run}/{member} no longer matches lock or has no public location")

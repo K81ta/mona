@@ -1,62 +1,55 @@
 # mona
 
-mona is a command-line package manager for reference genomes, gene annotations, and sequencing reads. Select datasets in `mona.toml` and record the selected files in `mona.lock`.
+mona is a command-line package manager for bioinformatics datasets. Use it to restore the exact reference genomes, gene annotations, and sequencing reads your analysis uses. Find references in RefSeq, GenBank, Ensembl, and GENCODE, follow GEO records to public sequencing runs, and select ENA FASTQ, original submitted files, or normalized SRA. You can also declare direct downloads and local inputs.
+
+During initial development (v0.x), mona does not guarantee backward compatibility across releases.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
 [![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Documentation](https://k81ta.github.io/mona/) · [Command reference](https://k81ta.github.io/mona/commands.html) · [Changelog](https://k81ta.github.io/mona/project/changelog.html)
+## How it works
+
+**Search → add → lock → install.** Search archive catalogs, then use `mona add` to register a selection in `mona.toml` and `mona.lock`. If you edit the manifest by hand, run `mona lock` to update the file selection. Both commands use metadata for remote files. Only `mona install` transfers the data. Use `mona install --pin` to record any missing content digests on the first download.
+
+This declaration selects the human mitochondrial FASTA from Ensembl release 116.
+
+```toml
+version = 3
+
+[reference.mt]
+provider = "ensembl"
+species = "homo_sapiens"
+release = "116"
+format = "fasta"
+files = ["*.dna.chromosome.MT.fa.gz"]
+out = "refs/mt.fa.gz"
+```
+
+Commit `mona.toml` and the fully pinned `mona.lock` to Git. Run `mona install` from a checkout or in CI to restore the same bytes at the same project-relative paths.
 
 ## Quickstart
 
-### Install mona with Pixi
-
-Install Git first. If you need Pixi on Linux or macOS, run the installer below and reopen your terminal. [Pixi installation instructions](https://pixi.sh/latest/installation/)
+With Python 3.11+, Git, and aria2 1.35+ installed, install mona from GitHub in your Python environment. [Install with Pixi, uv, or pip](https://k81ta.github.io/mona/getting-started/install.html)
 
 ```sh
-curl -fsSL https://pixi.sh/install.sh | sh
+python -m pip install 'git+https://github.com/K81ta/mona.git@main'
 ```
 
-Create a workspace and install mona from main with the aria2 downloader.
+In a new project directory, run the following commands to install the FASTA declared above.
 
 ```sh
-pixi init mona-example
-cd mona-example
-pixi add 'python>=3.11' 'aria2>=1.35.0'
-pixi add --pypi 'mona-biodata @ git+https://github.com/K81ta/mona.git@main'
+mona init
+mona add reference --name mt --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
+mona install --pin
 ```
 
-### Download your first reference
+## Documentation
 
-Declare the human mitochondrial chromosome from Ensembl release 116 in `mona.toml`.
-
-```sh
-pixi run mona init
-pixi run mona add reference mt \
-  --provider ensembl --species homo_sapiens --release 116 \
-  --format fasta --file '*.dna.chromosome.MT.fa.gz'
-```
-
-Lock the archive bytes, verify the installation, and read the compressed FASTA header. For this numbered Ensembl release, locking downloads the file to compute its SHA-256.
-
-```sh
-pixi run mona lock
-pixi run mona install
-gzip -dc data/mt/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz | head -n 1
-```
-
-The example produces this FASTA header.
-
-```text
->MT dna:chromosome chromosome:GRCh38:MT:1:16569:1 REF
-```
-
-## Share or update the dataset
-
-Commit `mona.toml` and `mona.lock` together. A collaborator or CI can run `mona install` in that directory. If the files disagree, installation stops before downloading. An edited file at a destination is preserved and mona reports the path.
-
-After editing `mona.toml` by hand, run `mona lock` and review the diff. To check the archive again for an unchanged declaration, run `mona lock --refresh mt`. Files dropped from the lock remain on disk.
-
-Projects created with v0.2.0 use schema v1. Run `mona migrate` to preserve their selected archives and produce a v2 lock. Review any compressed output paths reported by the command. [Migration and lock behavior](docs/commands.md#migrate-a-v1-project)
+- [Pin your first dataset](https://k81ta.github.io/mona/getting-started/first-dataset.html)
+- [Reproduce a dataset from a manifest and lock](https://k81ta.github.io/mona/guides/reproduce-a-dataset.html)
+- [Find supported archives, accessions, and formats](https://k81ta.github.io/mona/reference/supported-data.html)
+- [Look up commands and exit codes](https://k81ta.github.io/mona/commands.html)
+- [Read the changelog](https://k81ta.github.io/mona/project/changelog.html)

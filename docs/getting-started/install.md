@@ -1,10 +1,10 @@
 # Install mona
 
-Choose the method you use to manage command-line tools. You need Git to install mona from GitHub and aria2 to download data. The commands below are for Linux and macOS. If you received a `mona.toml` and `mona.lock` from a collaborator, follow the [shared project guide](../guides/shared-project.md) after installation.
+mona requires Python 3.11 or later. Install Git to get mona from GitHub and aria2 1.35.0 or later to transfer remote data. These commands apply to Linux and macOS. Use a tab for the tool you already use, or use Pixi to install Python and aria2 together.
 
 === "Pixi"
 
-    If you need Pixi, follow the [Pixi installation instructions](https://pixi.prefix.dev/latest/installation/) and reopen your terminal. Create a workspace for the tools:
+    Follow the [Pixi installation instructions](https://pixi.sh/latest/installation/) and reopen your terminal. Create a workspace for the tools and activate it in the current shell.
 
     ```sh
     pixi init mona-tools
@@ -14,11 +14,11 @@ Choose the method you use to manage command-line tools. You need Git to install 
     pixi shell
     ```
 
-    Run the guides inside this shell. In a new terminal, return to the tools workspace and run `pixi shell` again.
+    Run the examples from this shell. In a new terminal, return to the tools workspace and run `pixi shell` again.
 
 === "uv"
 
-    Install aria2 with your system package manager (for example, `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu). Then install mona:
+    Install aria2 with your system package manager (for example, `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu). Then install mona.
 
     ```sh
     uv tool install --python 3.11 'git+https://github.com/K81ta/mona.git@main'
@@ -28,7 +28,7 @@ Choose the method you use to manage command-line tools. You need Git to install 
 
 === "pip"
 
-    Use Python 3.11 or later. Install aria2 with your system package manager (for example, `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu). Create and activate a virtual environment:
+    Use Python 3.11 or later. Install aria2 with your system package manager (for example, `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu). Create and activate a virtual environment.
 
     ```sh
     python3 -m venv ~/.venvs/mona
@@ -38,11 +38,13 @@ Choose the method you use to manage command-line tools. You need Git to install 
 
     Activate this environment again when you open a new terminal.
 
-## Check your installation
+## Verify the installation
 
 ```sh
 aria2c --version
 mona --help
 ```
 
-Check that aria2 is version 1.35.0 or later and that mona lists its commands. The examples above install the current `main` branch. To install a particular tag, replace `@main` with that tag in the Git URL.
+The first command prints the aria2 version. The second lists mona's commands. The examples install from `main`. To install a specific version, replace `@main` with a Git tag or commit that supports the documented file formats.
+
+If you already have `mona.toml` and a matching, fully pinned `mona.lock`, [restore the recorded files](../guides/reproduce-a-dataset.md). To select data for a new project, [pin your first dataset](first-dataset.md).

@@ -4,7 +4,7 @@ title: Command reference
 
 # Command reference
 
-Run project commands in the directory containing `mona.toml`. Search works without a project. Use `--help` after any command or subcommand to display its options.
+Search works in any directory. For `add`, `lock`, and all install modes, mona finds the nearest `mona.toml` by walking up from the working directory. All relative paths start at the directory containing that manifest. If mona finds none, create one with `mona init`. Append `--help` to any command or subcommand to list its options.
 
 ## Initialize a project
 
@@ -12,103 +12,185 @@ Run project commands in the directory containing `mona.toml`. Search works witho
 mona init [--directory DIR]
 ```
 
-Create `mona.toml` in the current directory. `DIR` sets the installation root and defaults to `data`. If a manifest already exists, the command stops and preserves it.
+Create a minimal `mona.toml` in the current directory. `DIR` sets the default dataset directory and defaults to `data`. If a manifest is already present in the current directory, mona reports its path and leaves it unchanged. The command leaves Git settings and ignore rules alone.
 
 ## Search public data
 
 ```text
-mona search reference [QUERY] [reference filters] [--file GLOB] [--refresh | --offline]
-mona search reads ACCESSION [--format FORMAT] [--refresh | --offline]
+mona search reference [QUERY] [reference filters] [--file GLOB]...
+mona search reads ACCESSION [--format FORMAT]
 ```
 
-**References.** Supply a free-text query, filters, or both. The following filters also apply to `add reference`. For their TOML equivalents and file-selection rules, see the [manifest reference](manifest.md).
+**References.** Supply a catalog query, filters, or both. The same named filters apply to `add reference`. See the [reference dataset fields](manifest.md#reference-datasets) for TOML equivalents.
 
 | Option | Value |
 | --- | --- |
 | `--provider` | `ncbi_refseq`, `ncbi_genbank`, `ensembl`, or `gencode` |
+| `--assembly` | A versioned `GCF_` or `GCA_` accession or a provider-supported assembly name |
+| `--species`, `--taxon` | A provider-recognized species name or positive integer NCBI taxonomy ID |
 | `--release`, `--annotation` | Provider release or annotation identifier |
-| `--taxon`, `--species` | Positive integer taxonomy ID or species name |
-| `--assembly` | Assembly accession or provider-supported assembly name |
 | `--format` | Reference file format, such as `fasta` or `gtf` |
-| `--file` | Case-sensitive glob against the provider's distribution-relative path. Quote the pattern in the shell. |
-
-For example, this search lists the basic GTF annotation for GENCODE release 46.
+| `--file` | Case-sensitive glob matching a file path within the distribution. Quote patterns in the shell and repeat the option to match more than one pattern. |
 
 ```sh
-mona search reference --provider gencode --species human --release 46 --file 'gencode.v46.basic.annotation.gtf.gz'
+mona search reference --provider ncbi_refseq --assembly GCF_002263795.3
 ```
 
-**Reads.** Supply a full accession, including its numeric part. Search lists the available formats for each run by default. Set `--format` to choose `ena_fastq` (ENA FASTQ), `submitted` (original submitted files), or `sra` (SRA archive).
+The TSV columns are `provider`, `species`, `taxon`, `assembly`, `release`, `annotation`, `format`, and `file`, in that order. Copy the `file` value to `add reference --file`. A reference search with no matches prints only the header.
+
+**Reads.** Supply the full accession. Search one format at a time. Use `ena_fastq` (the default), `submitted`, or `sra` to select a [distribution format](reference/supported-data.md#sequencing-reads).
 
 | Accession type | Accepted prefixes |
 | --- | --- |
 | Run | `SRR`, `ERR`, `DRR` |
 | Experiment | `SRX`, `ERX`, `DRX` |
 | Study | `SRP`, `ERP`, `DRP` |
+| Archive sample | `SRS`, `ERS`, `DRS` |
 | BioProject | `PRJNA`, `PRJEB`, `PRJDB` |
 | BioSample | `SAMN`, `SAMEA`, `SAMD` |
-| GEO series or sample | `GSE`, `GSM`. mona follows links to associated sequencing runs. |
+| GEO series or sample | `GSE`, `GSM` |
 
-Search writes a tab-separated table to standard output. Reference columns are `provider`, `release`, `taxon`, `species`, `assembly`, `annotation`, `format`, `filename`, `relative_path` (copy this value to `add reference --file`), and `url`. Reads columns are `run`, `archive`, `format`, `files` (file count), and `size_bytes` (total bytes, blank if any file size is unknown). An empty result prints only the header. Reads search writes per-format counts of known, available and missing runs to stderr, with the missing run IDs. Accessions for which no runs could be identified are listed separately. With a requested format, any missing run produces exit code 2 and the available rows are still printed. Without a format, gaps in individual formats are informational. Unresolved accessions produce exit code 2 in either case.
-
-## Add a package
-
-```text
-mona add reference NAME [reference filters] [--file GLOB | --files GLOB ...]
-mona add reads NAME ACCESSION --format FORMAT
-mona add local NAME PROJECT_RELATIVE_PATH
-mona add url NAME URL [--filename BASENAME]
+```sh
+mona search reads SRX017289 --format submitted
 ```
 
-Choose a unique package name. `add` validates the declaration and writes only `mona.toml`. Run `mona lock` to resolve the selection, then review and share the lock.
+The TSV columns are `accession`, `run`, `experiment`, `sample`, `geo_sample`, `archive`, `format`, `file`, `size_bytes`, `checksum`, and `status`, in that order. Each available member has an `ok` row. A run missing the format has an `unavailable` row. An empty field indicates missing metadata. Reporting unavailable formats succeeds, while an accession with no identifiable public runs exits 2.
 
-A reference must select one published distribution. With `--file`, exactly one file must match. With `--files`, each pattern must match at least one file and mona selects the union. Omit both when the other filters identify a single file. For reads, `--format` is required and every selected run must provide that format.
+Search prints results to stdout and diagnostics to stderr. Only reference catalogs and reads catalogs support search. Declare direct URL and local inputs with `add url` and `add local`.
 
-Reference files install under `DIR/NAME/` with their relative paths. Reads install under `DIR/NAME/RUN/`. URL files install at `DIR/NAME/FILENAME`. Local files are verified at their declared project-relative path.
+## Register a dataset
+
+```text
+mona add reference --name NAME [reference filters] [--file GLOB]... [--out PATH | --out-dir DIR]
+mona add reads ACCESSION --name NAME [--format FORMAT] [--out PATH | --out-dir DIR]
+mona add url URL --name NAME [--out PATH | --out-dir DIR]
+mona add local PATH --name NAME
+```
+
+```sh
+mona add reference --provider ncbi_refseq --assembly GCF_002263795.3 \
+  --file 'GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz' --name genome --out refs/genome.fa.gz
+mona add reads SRX017289 --format submitted --name reads --out-dir fastq/rnaseq
+mona add url https://example.org/targets.bed.gz --name targets
+mona add local raw/sample.fq.gz --name sample
+```
+
+Use a unique name across all four categories. `add` registers the declaration and selected files in `mona.toml` and `mona.lock`. It uses metadata to select remote files and hashes declared local inputs in place. For a direct HTTP or HTTPS URL, mona records the exact size and a published content digest when the source provides those in a header-only request. To make the URL and local examples executable, substitute a stable URL and an existing project-relative file.
+
+A reference registration must identify one distribution. If several match, use the listed distributions to narrow the provider, release, assembly, or annotation. Within the matching distribution, each `--file` glob must match at least one member. mona selects the union without duplicates. Without a pattern, mona selects all files matching the other filters within the distribution. Only `--out` requires exactly one file. A reads registration requires the chosen format for every selected run and defaults to `ena_fastq`.
+
+Use `--out` for one exact filename and `--out-dir` to replace the default dataset directory while preserving the member layout. A local input uses its declared path. [Placement fields and examples](manifest.md#placement)
+
+| Registration state | Result |
+| --- | --- |
+| Unused name in a consistent project | Register the dataset and report its summary. An empty manifest can create its first lock. |
+| Identical declaration and placement with a matching lock | Report the stored summary without archive lookups or writes. |
+| Existing name with a different declaration or placement | List the differing fields and exit 2. Edit the manifest and run `mona lock` to update the name. |
+| Missing lock, missing entry, or valid lock that differs from the manifest | Report the inconsistency and exit 2. Run `mona lock` to reconcile the project files. |
+| Invalid JSON or invalid record in `mona.lock` | Exit 2. Restore the manifest and lock from a valid project revision. |
+
+A validation or selection failure leaves both project files intact. mona saves the updated manifest before the updated lock. If interrupted between the two saves, run `mona lock`.
 
 ## Resolve or refresh a lock
 
 ```text
-mona lock [--refresh NAME ...] [--offline]
+mona lock [--refresh NAME]...
 ```
 
-After editing the manifest, run `mona lock` to resolve new or changed declarations and remove deleted ones from the lock. Unchanged declarations retain their exact files and run lists. To rediscover files for specific packages, pass their names separated by spaces, for example `mona lock --refresh mt`. Unknown names are errors. The command writes the lock only after resolution succeeds.
+Run `mona lock` after manually editing `mona.toml` or when its matching lock is missing. It reconciles changed definitions, reuses unchanged selections, and removes lock entries for deleted declarations. Locking uses metadata for remote files. It never downloads or changes installed data.
 
-**Locking may download entire datasets.** mona uses published MD5 or SHA-256 when available. For other sources it downloads the original bytes into staging under the installation root, checks any published size or BSD sum, computes SHA-256 and places the verified file at its destination. Run this step on a transfer-capable node. An existing destination must match the freshly obtained bytes. Move a conflicting file before retrying. `--offline` fails if a transfer is required.
+`mona lock` reconciles a valid lock with missing or stale entries. If the file contains invalid JSON or an invalid record, restore `mona.toml` and `mona.lock` from a valid project revision.
 
-For a local declaration, the first lock records its SHA-256 and size. To deliberately accept new bytes or a changed local path, run `mona lock --refresh NAME`. Ordinary locking preserves the previous hash for an unchanged declaration.
+| Change or command | Lock behavior |
+| --- | --- |
+| Comments, whitespace, key order | Retain existing selections. |
+| Only `out`, `out_dir`, or the effective `directory` changes | Recompute destinations from locked members without querying the source. Preserve file identities and digests. |
+| Category, accession, release, annotation, file selection, distribution, or direct URL changes | Resolve the changed declaration and reuse unrelated entries and run lists. |
+| Local source path changes | Hash the file at the new path. |
+| Declaration removed | Remove its lock entry and leave the files on disk. |
+| `mona lock --refresh NAME` for an archive | Query the catalog again for that dataset. Report changes to membership or published metadata. Keep a first-download digest for an unchanged member if the metadata supplies no evidence of a content change. Record newly published digests. A new or changed member without a published digest remains unpinned. |
+| `mona lock --refresh NAME` for a direct URL or local input | Adopt new content at the same source. If the direct source advertises no content digest, the file is unpinned after refresh until the next `install --pin`. For a local input, recompute SHA-256 and byte size. |
 
-## Migrate a v1 project
+Repeat `--refresh NAME` to refresh multiple named datasets. Review the diff before installing. If the expected bytes change, an existing file at the destination can conflict. Locking preserves it. A selection or validation failure also preserves the previous lock.
 
-Run `mona migrate` in the project directory. It upgrades both file formats to version 2, preserves still-applicable selections and resolves missing hashes. It may download archives. Declarations formerly using `extract = true` now install the original compressed files. The command reports the affected names and paths from the old lock. Update downstream commands and retain or remove the old expanded files yourself. If interrupted during the project-file update, rerun the migration.
+### Registration and lock summaries
+
+`add` reports only the requested dataset. `lock` reports every dataset, including unchanged entries. Both print a UTF-8 TSV with LF line endings and the same column order.
+
+```text
+name	runs	files	known_bytes	unknown_size_files	unpinned_files	destination
+```
+
+| Column | Meaning |
+| --- | --- |
+| `name` | Dataset name. |
+| `runs` | Distinct sequencing runs for reads, empty for other categories. |
+| `files` | Number of selected files. |
+| `known_bytes` | Sum of known byte sizes. |
+| `unknown_size_files` | Number of files without a size. A known size of zero contributes zero bytes and does not count as unknown. |
+| `unpinned_files` | Number of files without a content digest. Use `mona install --pin` if any dataset has a positive count. |
+| `destination` | Project-relative path for `out` or a local input, or the project-relative dataset directory otherwise. |
+
+mona calculates the table from lock records without additional queries or reads of file contents. The full lock is ready to share when every dataset has zero unpinned files.
 
 ## Install files
 
 ```text
-mona install [--only NAME,...] [--jobs N]
+mona install [--only NAME]... [--jobs N]
+mona install --pin [--only NAME]... [--jobs N]
+mona install --check [--only NAME]...
 ```
 
-Both project files are required. mona checks the entire manifest against the lock, including the installation directory. A mismatch or missing lock stops installation with exit code 2, before any transfer. After editing the manifest, run `mona lock` and review the result.
+Every mode validates declarations, lock consistency, placements, and collisions across the project first. If the lock is missing or stale, `mona lock` reconciles it with the current manifest. If it contains invalid JSON or an invalid record, restore a valid project revision. To restore a specific dataset revision, start with its matching manifest and lock.
 
-`--only` selects locked packages by name, separated by commas without spaces. `--jobs` sets the maximum number of simultaneous transfers and defaults to 4. For example, `mona install --only mt --jobs 2` installs the locked `mt` package.
+Without `--only`, the selection covers every dataset. Repeat `--only NAME` to select multiple datasets. No install mode reads unselected file contents or requests their transfer URLs. For online installation, `--jobs` sets the maximum concurrent transfers and defaults to four. Offline checks accept no `--jobs` option.
 
-mona verifies existing files directly against the selected lock entries. It downloads missing remote files into resumable staging and publishes the unmodified bytes after verification. Missing local inputs and conflicting destinations produce an error naming the path. A full install checks all packages; `--only` verifies the selected packages. The lock stays unchanged. Files dropped from the lock remain on disk.
+### Restore pinned files
+
+Run plain `mona install` to restore a fully pinned selection. It verifies files already at the locked paths, downloads missing remote files, and verifies separately supplied local inputs in place. mona installs the original bytes and preserves the lock byte for byte.
+
+If any selected file lacks an MD5 or SHA-256 digest, mona lists the unpinned names and paths and exits 2 before making any transfer. Use `mona install --pin` when defining those bytes. For reproduction, start with a fully pinned lock.
+
+### Pin missing digests
+
+`mona install --pin` verifies existing digests. For each file without one, it obtains a complete transfer from the declared source, verifies available size and BSD sum metadata, and records SHA-256 in the lock before publishing the file. A pre-existing file at the destination cannot establish the source digest.
+
+mona resumes supported transfers for known-digest files. Incomplete unpinned transfers restart from the source. On partial failure, mona retains verified files and any newly verified digests, reports remaining unpinned names and paths, and exits 1. The next run reuses verified data without downloading it again.
+
+If the destination contains different bytes, mona reports the path and both digests and preserves the existing destination. After first-use verification, it also preserves the verified download and its committed digest. Move the conflicting file aside, then rerun plain `mona install` for that pinned selection to publish the retained bytes without another transfer.
+
+### Verify offline
+
+List the expected paths from the lock, then check their bytes offline.
+
+```sh
+jq -r '.datasets["rnaseq"].files[].path' mona.lock
+mona install --check --only rnaseq
+```
+
+`--check` makes no network requests or writes and does not require aria2c. It prints one TSV row per selected file with columns `name`, `path`, `status`, and `checksum`.
+
+| Status | Meaning |
+| --- | --- |
+| `missing` | The file is absent. |
+| `unreadable` | The file cannot be read. |
+| `unpinned` | The file is readable but has no locked content digest. |
+| `ok` | The file matches the locked content digest. |
+| `mismatch` | The file differs from the locked content digest. |
+
+The `checksum` column prints the locked expected digest when present. An empty field means that file has no locked digest, whatever its status. The check exits 1 if any selected row is not `ok`.
 
 ## Cache and credentials
 
-Search and resolution cache metadata in `~/.cache/mona`. Set `MONA_CACHE_DIR` to choose another location. Online lookups reuse successful responses for 24 hours and 404/410 responses for five minutes. A 403 is not cached. Offline lookups can use expired responses. On search, `--refresh` fetches fresh metadata and `--offline` requires a cache hit. On lock, combining `--refresh NAME` with `--offline` resolves the named package from cached metadata. An offline lock also prohibits archive downloads. Installing missing files still requires their download sources.
-
-Set `NCBI_API_KEY` to use an API key for HTTPS requests to NCBI Datasets and Entrez E-utilities.
+Search and resolution cache public metadata under `~/.cache/mona`. Set `MONA_CACHE_DIR` to change the location. Online lookups reuse successful responses for up to 24 hours and 404 or 410 responses for up to five minutes. mona does not cache 403 responses. `mona lock --refresh NAME` explicitly queries the named dataset again. Set `NCBI_API_KEY` to supply credentials for HTTPS requests to NCBI Datasets and Entrez E-utilities. Keep credentials and temporary archive URLs out of project files. [Lockfile and URL behavior](reference/lockfile.md)
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success, including a reference search with no matches |
-| 1 | Network, I/O, transfer, verification, or upstream data error |
-| 2 | Invalid arguments, manifest, lock, package selection, manifest/lock mismatch, or incomplete requested reads selection |
-| 130 | Interrupted by the user |
+| 0 | Success, including a search with no matching references or a results table reporting unavailable formats. |
+| 1 | Transfer, publication, verification, I/O, or upstream data failure. An offline check returns 1 for any selected file with a non-`ok` status. |
+| 2 | Invalid usage, declaration, lock, or selection. Includes a stale lock and an unpinned selection in plain install. |
+| 130 | Interrupted by the user. |
 
-Errors are written to standard error.
-
-For worked examples, see the [task guides](guides/index.md).
+Diagnostics go to stderr. For worked examples, see the [task guides](guides/index.md).

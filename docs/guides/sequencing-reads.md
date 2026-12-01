@@ -1,31 +1,31 @@
 # Get sequencing reads from a GEO or SRA accession
 
-Start with the accession from the paper, including its digits. A GEO series (`GSE`) or sample (`GSM`) can link to sequencing runs. A run accession such as `SRR1039508` selects one run. [All supported accession types](../commands.md#search-public-data)
+Start with a full accession from the analysis or publication. A GEO series (`GSE`) or sample (`GSM`) can link to public sequencing runs. A run accession such as `SRR1039508` selects one run. [Supported accession types](../commands.md#search-public-data)
 
-## Check formats and download size
+## Find files and estimate download size
 
-[Install mona](../getting-started/install.md), then run the search from any directory. Replace the example accession with yours.
+[Install mona](../getting-started/install.md), then use the search from any directory. Replace the example accession with yours.
 
 ```sh
 accession=SRR1039508
-mona search reads "$accession"
+mona search reads "$accession" --format ena_fastq
 ```
 
-For example, the ENA FASTQ row for this run lists two files totaling about 2.47 GB. You can stop after the search to inspect availability without downloading any reads.
+Each available row describes one file. To estimate total download size, sum the `size_bytes` column for the selected format. An empty size means the archive did not report one. A row with status `unavailable` identifies a run missing that format.
 
-Each row describes one run in one available format. Read `files` for its file count and `size_bytes` for the combined download size of those files. For a study, add the sizes across runs **for the format you plan to download**. Comparing the format rows first also shows whether every run offers that format.
+Use `ena_fastq` (the default) for archive-distributed FASTQs, `submitted` for the original submitted files, or `sra` for normalized SRA files. Search separately for each format you want to compare. For GEO, mona follows links from the requested series or sample to the sequencing runs.
 
-Choose `ena_fastq` for archive-distributed FASTQ, `submitted` for the original submitted files, or `sra` for SRA archives. A GEO record needs linked public sequencing runs for this workflow. An archive may offer different formats for different runs.
+## Register and install the selected format
 
-## Download the selected runs
-
-In your analysis directory, run `mona init` if it is a new project. In the same shell, use the accession you inspected above:
+Run `mona init` in your analysis directory if it is a new project. Use the accession inspected above in the same shell.
 
 ```sh
-mona add reads study "$accession" --format ena_fastq
-mona lock
-mona install --only study
-ls data/study/
+mona add reads "$accession" --format ena_fastq --name rnaseq --out-dir fastq/rnaseq
+jq -r '.datasets["rnaseq"].files[].path' mona.lock
+mona install --pin --only rnaseq
+mona install --check --only rnaseq
 ```
 
-With the default installation directory, each run's files are under `data/study/<run>/`. Check the filenames there for the inputs to your analysis. If mona reports that some runs lack the chosen format, inspect those runs before proceeding. Choose a format available for all intended runs, or add individual run accessions under separate package names. [Read package settings](../manifest.md#sequencing-reads-packages)
+The `jq` command prints all planned paths before installation, including single-end files and extra unpaired FASTQs. Each run's files install under `fastq/rnaseq/<run>/`. `--pin` acquires digests only for files that still lack one and verifies the existing digests for the others.
+
+Registration requires the selected format for every run in the accession. If an archive lacks that format for some runs, choose a format all intended runs offer, or register specific run accessions under different dataset names. [Read dataset fields](../manifest.md#sequencing-reads-datasets)

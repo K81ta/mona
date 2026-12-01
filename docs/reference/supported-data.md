@@ -4,25 +4,25 @@
 
 | Source | Identify the data | Typical selection |
 | --- | --- | --- |
-| NCBI RefSeq | Assembly accession beginning with `GCF_` | Choose the assembly version and a matching distribution file. |
-| NCBI GenBank | Assembly accession beginning with `GCA_` | Choose the assembly version and a matching distribution file. |
+| NCBI RefSeq | Versioned assembly accession beginning with `GCF_` | Select a genomic FASTA or an annotation release and its GTF or GFF3. |
+| NCBI GenBank | Versioned assembly accession beginning with `GCA_` | Select a genomic FASTA or available annotation files. |
 | Ensembl | Species and numbered or calendar release | [Select a reference FASTA](../guides/ensembl-fasta.md). |
 | GENCODE | Human or mouse and release label | [Select a GTF annotation](../guides/gencode-gtf.md). |
 
-Available formats depend on the release and distribution. [Provider identifiers, release filters and filename patterns](../manifest.md#reference-packages)
+Available formats depend on the release and distribution. [Provider identifiers, release filters, and filename patterns](../manifest.md#reference-datasets)
 
 ## Sequencing reads
 
-Start with a run, experiment, study, BioProject, BioSample, GEO series or GEO sample accession. For GEO, mona follows links to public sequencing runs. Use `mona search reads` to check formats for a particular accession.
+Start with a run, experiment, study, archive sample, BioProject, BioSample, GEO series, or GEO sample accession. For GEO, mona follows the requested samples' relations to public sequencing runs. For each selected run, mona retains every member of the requested distribution.
 
 | Format | Files |
 | --- | --- |
-| `ena_fastq` | FASTQ files distributed by ENA |
-| `submitted` | Original submitted files in the available archive format |
-| `sra` | SRA Normalized archives |
+| `ena_fastq` | FASTQs distributed by ENA, including extra unpaired files when present. This is the default. |
+| `submitted` | Original submitted files from ENA or NCBI SRA when the complete set is directly and publicly retrievable. A run requiring delivery to a user-provided cloud bucket is unavailable in this format. |
+| `sra` | Normalized SRA files from ENA or NCBI SRA. mona excludes SRA Lite and requester-paid locations. |
 
-[Look up accession prefixes](../commands.md#search-public-data) · [Get reads and estimate download size](../guides/sequencing-reads.md)
+[Look up accession prefixes](../commands.md#search-public-data) · [Find reads and estimate download size](../guides/sequencing-reads.md)
 
 ## Project inputs
 
-Use `local` for files supplied with a project and `url` for HTTP, HTTPS or FTP downloads. [Manifest examples](../manifest.md#local-and-url-packages)
+Use `local` for files supplied separately at a project-relative path and `url` for HTTP, HTTPS, or FTP downloads. mona installs the original distribution bytes without changing the file format. [Local and URL declaration examples](../manifest.md#local-and-url-datasets)

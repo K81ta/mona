@@ -1,4 +1,4 @@
-"""Persistent metadata responses shared by online and offline resolution."""
+"""Catalog metadata and private archive-location requests."""
 
 import os
 from pathlib import Path
@@ -30,6 +30,8 @@ class MetadataClient:
     def __init__(self, offline=False, refresh=False, *, transport=None):
         self.offline = offline
         self.refresh = refresh
+        self._completed = {}
+        self._private = {}
         cache = Path(os.environ.get("MONA_CACHE_DIR", Path.home() / ".cache" / "mona"))
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.storage = hishel.SqliteStorage(database_path=cache / "metadata-v2.db", max_size=None)
@@ -44,6 +46,7 @@ class MetadataClient:
         return self
 
     def __exit__(self, *exc):
+        self._private.clear()
         try:
             self.http.close()
         finally:
@@ -55,11 +58,40 @@ class MetadataClient:
     def head(self, url, params=None):
         return self._request("HEAD", url, params)
 
+    def get_private(self, url, params=None, *, fresh=False):
+        return self._private_request("GET", url, params, fresh=fresh)
+
+    def head_private(self, url, params=None, *, fresh=False):
+        return self._private_request("HEAD", url, params, fresh=fresh)
+
+    def _private_request(self, method, url, params, *, fresh):
+        request = self.http.build_request(method, url, params=params, headers=self._headers(method))
+        key = (method, str(_without_api_key(request.url)))
+        safe_url = _without_api_key(request.url).copy_with(query=None, fragment=None)
+        if not fresh and key in self._private:
+            return self._private[key].raise_for_status()
+        if self.offline:
+            raise DataError(f"offline metadata cache miss: {method} {safe_url}")
+        try:
+            response = self.http.send(request)
+        except httpx.RequestError as exc:
+            raise DataError(f"Archive metadata request failed: {method} {safe_url}") from exc
+        if not response.is_success:
+            response.request = httpx.Request(method, safe_url)
+        if not fresh and (response.is_success or response.status_code in (404, 410)):
+            self._private[key] = response
+        return response.raise_for_status()
+
+    @staticmethod
+    def _headers(method):
+        return {"Accept-Encoding": "identity"} if method == "HEAD" else None
+
     def _request(self, method, url, params):
-        headers = {"Accept-Encoding": "identity"} if method == "HEAD" else None
-        request = self.http.build_request(method, url, params=params, headers=headers)
+        request = self.http.build_request(method, url, params=params, headers=self._headers(method))
         public_url = _without_api_key(request.url)
         key = f"{method} {public_url}"
+        if key in self._completed:
+            return self._completed[key].raise_for_status()
         entries = self.storage.get_entries(key)
         if entries and (self.offline or not self.refresh):
             latest = max(entries, key=lambda entry: int(entry.request.headers["mona-stored-at"]))
@@ -106,4 +138,6 @@ class MetadataClient:
         if entries and any(entry.id == saved.id for entry in self.storage.get_entries(key)):
             for entry in entries:
                 self.storage.remove_entry(entry.id)
+        if self.refresh:
+            self._completed[key] = response
         return response.raise_for_status()
