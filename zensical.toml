@@ -4,9 +4,8 @@ site_description = "Pin and restore the reference data, sequencing reads and loc
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
-copyright = '<a href="/mona/project/changelog.html">Changelog</a> · <a href="/mona/project/contributing.html">Contribute</a> · <a href="/mona/project/citation.html">Cite mona</a> · <a href="/mona/project/third-party-notices.html">Third-party notices</a>'
 use_directory_urls = false
-extra_css = ["stylesheets/mona.css"]
+extra_css = ["stylesheets/mona.css?v=2"]
 
 nav = [
   { "Home" = "index.md" },
@@ -32,13 +31,13 @@ nav = [
     { "Changelog" = "project/changelog.md" },
     { "Contribute" = "project/contributing.md" },
     { "Cite mona" = "project/citation.md" },
-    { "Third-party notices" = "project/third-party-notices.md" },
   ] },
 ]
 
 [project.extra]
 homepage = "index.html"
 release_tag = "v0.4.0"
+generator = false
 
 [project.theme]
 language = "en"
@@ -47,10 +46,17 @@ favicon = "assets/favicon.ico"
 custom_dir = "overrides"
 features = ["navigation.tabs", "navigation.footer", "content.code.copy", "content.tabs.link"]
 
-[project.theme.palette]
+[[project.theme.palette]]
 scheme = "default"
 primary = "custom"
 accent = "custom"
+toggle = { icon = "material/weather-night", name = "Switch to dark mode" }
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle = { icon = "material/weather-sunny", name = "Switch to light mode" }
 
 [project.theme.font]
 text = "Inter"

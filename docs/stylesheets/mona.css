@@ -3,17 +3,34 @@
   --md-default-fg-color: #1b1720;
   --md-default-fg-color--light: #49414e;
   --md-primary-fg-color: #510e92;
+  --md-primary-bg-color: #fff;
   --md-accent-fg-color: #510e92;
   --md-typeset-a-color: #510e92;
   --md-code-bg-color: #f6f4f8;
   --md-code-fg-color: #241b2b;
+  --mona-border: #ded8e4;
+  --mona-focus: #510e92;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #19161e;
+  --md-default-fg-color: #f3eef7;
+  --md-default-fg-color--light: #c6bdce;
+  --md-primary-fg-color: #d8b4fe;
+  --md-primary-bg-color: #25132e;
+  --md-accent-fg-color: #e3c6ff;
+  --md-typeset-a-color: #d8b4fe;
+  --md-code-bg-color: #29242f;
+  --md-code-fg-color: #f4eaf8;
+  --mona-border: #554b5f;
+  --mona-focus: #eacfff;
 }
 
 .md-header,
 .md-tabs {
-  background: #fff;
-  color: #1b1720;
-  border-bottom: 1px solid #e6e0eb;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  border-bottom: 1px solid var(--mona-border);
 }
 
 .md-header__source {
@@ -21,6 +38,10 @@
   align-items: center;
   gap: 0.8rem;
   width: auto;
+  max-width: none;
+}
+
+.md-header__source .md-source__repository {
   max-width: none;
 }
 
@@ -39,6 +60,10 @@
   display: none;
 }
 
+.md-footer-meta:not(:has(a, .md-copyright__highlight)) {
+  display: none;
+}
+
 @media (max-width: 59.9844em) {
   .md-header__source .md-source {
     display: none;
@@ -48,7 +73,7 @@
 .md-tabs__link--active,
 .md-tabs__item--active .md-tabs__link,
 .md-tabs__link:hover {
-  color: #510e92;
+  color: var(--md-typeset-a-color);
 }
 
 .md-typeset {
@@ -57,7 +82,7 @@
 
 .md-typeset h1,
 .md-typeset h2 {
-  color: #1b1720;
+  color: var(--md-default-fg-color);
   font-weight: 650;
   letter-spacing: -0.025em;
 }
@@ -68,20 +93,25 @@
 }
 
 .md-typeset .md-button {
-  border-color: #510e92;
+  border-color: var(--md-primary-fg-color);
   border-radius: 0.35rem;
-  color: #510e92;
+  color: var(--md-primary-fg-color);
 }
 
 .md-typeset .md-button--primary,
 .md-typeset .md-button:hover,
 .md-typeset .md-button:focus-visible {
-  background: #510e92;
-  color: #fff;
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
 }
 
-:where(a, button, input, [tabindex]):focus-visible {
-  outline: 3px solid #510e92;
+.md-code__button {
+  color: var(--md-default-fg-color--light);
+}
+
+:where(a, button, input, [tabindex]):focus-visible,
+.md-header__option .md-option:focus-visible + label {
+  outline: 3px solid var(--mona-focus);
   outline-offset: 2px;
 }
 
@@ -107,7 +137,7 @@
 .mona-intro {
   max-width: 56rem;
   padding-block: 0.35rem 0.9rem;
-  border-bottom: 1px solid #e6e0eb;
+  border-bottom: 1px solid var(--mona-border);
 }
 
 .mona-intro > p:first-child {
@@ -132,7 +162,7 @@
 .mona-panel {
   min-width: 0;
   padding: 0.65rem 0.8rem 0.75rem;
-  border: 1px solid #ded8e4;
+  border: 1px solid var(--mona-border);
   border-radius: 0.4rem;
 }
 
