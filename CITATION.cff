@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use mona in your research, please cite the version used in your analysis."
+type: software
+title: mona
+authors:
+  - alias: "K81ta"
+version: "0.4.0"
+date-released: "2026-12-02"
+url: "https://github.com/K81ta/mona/releases/tag/v0.4.0"
+license: MIT

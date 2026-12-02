@@ -4,7 +4,7 @@ site_description = "Pin and restore the reference data, sequencing reads and loc
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
-copyright = '<a href="/mona/project/changelog.html">Changelog</a> · <a href="/mona/project/contributing.html">Contribute</a> · <a href="/mona/THIRD-PARTY-NOTICES.txt">Third-party notices</a>'
+copyright = '<a href="/mona/project/changelog.html">Changelog</a> · <a href="/mona/project/contributing.html">Contribute</a> · <a href="/mona/project/citation.html">Cite mona</a> · <a href="/mona/project/third-party-notices.html">Third-party notices</a>'
 use_directory_urls = false
 extra_css = ["stylesheets/mona.css"]
 
@@ -28,11 +28,17 @@ nav = [
     { "Read a lockfile" = "reference/lockfile.md" },
     { "Find supported data" = "reference/supported-data.md" },
   ] },
-  { "Changelog" = "project/changelog.md" },
+  { "Project" = [
+    { "Changelog" = "project/changelog.md" },
+    { "Contribute" = "project/contributing.md" },
+    { "Cite mona" = "project/citation.md" },
+    { "Third-party notices" = "project/third-party-notices.md" },
+  ] },
 ]
 
 [project.extra]
 homepage = "index.html"
+release_tag = "v0.4.0"
 
 [project.theme]
 language = "en"
