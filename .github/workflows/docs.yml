@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'overrides/**'
       - 'scripts/build-changelog.sh'
       - 'zensical.toml'
       - '.github/workflows/docs.yml'

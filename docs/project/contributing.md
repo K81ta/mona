@@ -1,6 +1,6 @@
-# Contributing
+# Contribute to mona
 
-Clone the [mona repository](https://github.com/K81ta/mona) and create a development environment with Python 3.11 or later. Install aria2 for download tests, then run:
+Clone the repository with Python 3.11 or later and Git installed. Install aria2 for download tests and run the test suite from a virtual environment.
 
 ```sh
 git clone https://github.com/K81ta/mona.git
@@ -11,9 +11,9 @@ python -m pip install -e . pytest
 python -m pytest
 ```
 
-## Preview documentation changes
+## Preview the documentation
 
-Edit the Markdown in `docs/` and the navigation in `zensical.toml`. From the same environment, use the version of Zensical used by the Pages build:
+Edit the English Markdown under `docs/` and the navigation in `zensical.toml`. Generate the release page with GitHub CLI and jq, then build using the same Zensical version as GitHub Pages.
 
 ```sh
 python -m pip install zensical==0.1.4
@@ -22,10 +22,12 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Open the local address printed by the server. Check that the page is reachable from the relevant task or reference and that its examples match the CLI before opening a pull request. For suspected vulnerabilities, follow the [project security policy](https://github.com/K81ta/mona/blob/main/SECURITY.md).
+Follow a task link from Home to a recipe. Compare the rendered command, its output columns, and the destination with the documented release. Check the two comparison panels and scrollable TSV at a narrow viewport.
 
-## Release history
+## Publish release notes
 
-The Pages build generates the [Changelog](changelog.md) from published GitHub Releases, newest first. Previewing the history locally requires the GitHub CLI (authenticated) and jq. To correct a published entry, edit the release on GitHub. When a workflow publishes a release with its own `GITHUB_TOKEN`, dispatch `docs.yml` on `main` after publication to rebuild Pages.
+The build generates the [Changelog](changelog.md) from the published `v0.4.0` GitHub Release. To correct the upstream notes, edit that release. For a later documentation release, update the documented version and the generator's tag together.
 
-To release a version, update `project.version` in `pyproject.toml` and the package version in `conda/recipe.yaml` together. After merging, tag the release commit with `v` followed by that version and push the tag. The tag workflow tests the installed wheel on Linux and macOS, checks both version numbers, publishes GitHub-generated release notes, and refreshes the Changelog.
+To release the package, update the version in `pyproject.toml` and `conda/recipe.yaml` together and tag the merged commit with `v` followed by that version. The release workflow tests the wheel, publishes the release notes, and dispatches the Pages build.
+
+[Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Report a suspected vulnerability privately](https://github.com/K81ta/mona/blob/main/SECURITY.md)

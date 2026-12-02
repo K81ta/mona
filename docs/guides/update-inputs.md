@@ -1,27 +1,48 @@
-# Update project inputs
+# Update a locked input
 
-Use these commands when preparing a new revision of an analysis. To run an existing revision, [restore its project files](../quickstart/restore.md).
+Prepare a new revision of your analysis when you change a file selection or destination. To run a previously committed revision, [restore its checkout](../quickstart/restore.md).
 
-| Change | Command |
-| --- | --- |
-| Register a new dataset using the CLI | `mona add …` writes the manifest and lock together. |
-| Add or remove a declaration by editing `mona.toml` | `mona lock` resolves additions, drops removed entries and reuses unchanged selections. |
-| Edit a previously locked declaration or query its archive again | `mona lock --refresh NAME` re-resolves the named input. Repeat the option for each input you want to refresh. |
+## Change the path of the mitochondrial FASTA { #refresh-an-input }
 
-For example, to adopt new runs in a study named `rnaseq`, refresh that entry and inspect the added run accessions and paths before downloading.
+With [mona v0.4.0](../quickstart/install.md), download the tagged manifest and lock into a fresh directory. Commit a baseline so you can inspect exactly what changes.
 
 ```sh
-mona lock --refresh rnaseq
+mkdir mt-update
+cd mt-update
+example=https://raw.githubusercontent.com/K81ta/mona/v0.4.0/examples/mt
+curl -fsSLO "$example/mona.toml"
+curl -fsSLO "$example/mona.lock"
+git init
+git add mona.toml mona.lock
+git commit -m "Record the original MT input"
+```
+
+In `mona.toml`, change `out = "refs/mt.fa.gz"` to `out = "refs/human-mt.fa.gz"` under `[reference.mt]`. Refresh that one input and compare both files with the committed revision.
+
+```sh
+mona lock --refresh mt
 git diff -- mona.toml mona.lock
 ```
 
-If the summary reports unpinned files, download and pin them. Check the files and review the final lock before committing.
+Read the new destination in `spec.out` and `files[0].path`. The Ensembl member still identifies the same compressed FASTA. Locking updates metadata. Installation places the bytes at the revised path.
 
 ```sh
-mona install --pin --only rnaseq
-mona install --check --only rnaseq
+mona install --pin --only mt
+mona install --check --only mt
 mona lock
-git diff -- mona.toml mona.lock
+git add mona.toml mona.lock
+git commit -m "Use the human mitochondrial FASTA at its new path"
 ```
 
-When all datasets report zero `unpinned_files`, commit the manifest and lock together. Files removed from the selection remain on disk. [Lock updates, default directory changes and named refreshes](../reference/commands.md#resolve-or-refresh-a-lock)
+The check reports `ok` for `refs/human-mt.fa.gz`. In a project that already contains the earlier installation, the old file stays at its original path.
+
+## Choose the command for the edit
+
+| Change to the project | Command |
+| --- | --- |
+| Register a new input through the CLI | `mona add` writes the declaration and lock entry. |
+| Add or remove a declaration by editing the manifest | `mona lock` resolves additions and drops removed entries. |
+| Edit the selection, placement, expected checksum, or local paths of a locked input | `mona lock --refresh NAME` adopts the edit for that name. |
+| Query a study for newly published runs | `mona lock --refresh NAME` retrieves its metadata again. Review the run list before downloading. |
+
+Repeat `--refresh NAME` to refresh several named inputs together. Before sharing a revision, read `unpinned_files` for every dataset in the final `mona lock` summary. Each value should be zero. [Read the lock and refresh rules](../reference/commands.md#resolve-or-refresh-a-lock)

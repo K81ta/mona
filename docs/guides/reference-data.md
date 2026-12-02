@@ -1,50 +1,124 @@
-# Get a reference genome or annotation
+# Get a genome or annotation
 
-Choose the recipe that matches the identifier you already have. Search from any directory. Run `mona add` in a project with `mona.toml` (use `mona init` for a new project).
+[Install mona v0.4.0](../quickstart/install.md), then choose a recipe. Start each example in a new directory. Reference searches print one TSV row per distribution member. The `file` column gives the value to copy into `--file`.
 
-## I have an NCBI assembly accession
+## Get a genome from an NCBI assembly { #ncbi-genome }
 
-Use `ncbi_refseq` for a versioned `GCF_` accession or `ncbi_genbank` for a versioned `GCA_` accession. For example, list genomic FASTA files for the ARS-UCD2.0 cattle assembly and register its genomic sequence.
-
-```sh
-mona search reference --provider ncbi_refseq --assembly GCF_002263795.3 --format fasta
-mona add reference --name genome --provider ncbi_refseq --assembly GCF_002263795.3 \
-  --format fasta --file 'GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz' --out refs/genome.fa.gz
-```
-
-For an annotation, search the same assembly with `--format gtf` or `--format gff3`. Copy the matching `annotation` and `file` values into `--annotation` and `--file` when registering. [NCBI release and assembly filters](../reference/manifest.md#reference-datasets)
-
-## I have an Ensembl species and release
-
-List files for the species and release. Use the `assembly` column to match the build used by your analysis and the `file` column to select the sequence you want.
+Use RefSeq for a versioned `GCF_` accession or GenBank for a versioned `GCA_` accession. Search the cattle assembly ARS-UCD2.0 and display the `assembly` and `file` columns.
 
 ```sh
-mona search reference --provider ensembl --species homo_sapiens --release 116 --format fasta
-mona add reference --name chr22 --provider ensembl --species homo_sapiens \
-  --release 116 --format fasta --file '*.dna.chromosome.22.fa.gz' --out-dir refs/chr22
+mkdir cattle-reference
+cd cattle-reference
+mona init
+mona search reference --provider ncbi_refseq --assembly GCF_002263795.3 \
+  --format fasta | cut -f4,8
 ```
 
-`--out-dir` preserves distribution-relative paths. Here the destination is `refs/chr22/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.22.fa.gz`. Use `--out` for one exact filename. Repeat `--file` for multiple members of a distribution.
+Select the genomic FASTA row.
 
-## I have a GENCODE release and annotation set
+<div class="mona-tsv" role="region" aria-label="Selected NCBI search row, assembly and file columns" tabindex="0" markdown="block">
 
-Search the release for the human basic GTF. Compare the reported assembly (`GRCh38.p14` in this example) with your reference genome before registering the annotation.
+```text
+assembly	file
+GCF_002263795.3	GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz
+```
+
+</div>
+
+Copy that filename into `--file`. Set `--out` to the path your analysis will use.
 
 ```sh
-mona search reference --provider gencode --species human --release 46 --format gtf
-mona add reference --name genes --provider gencode --species human --release 46 \
-  --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
+mona add reference --name genome --provider ncbi_refseq \
+  --assembly GCF_002263795.3 --format fasta \
+  --file 'GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz' --out refs/genome.fa.gz
+mona install --only genome
+mona install --check --only genome
 ```
 
-With the default placement, the annotation installs at `data/genes/gencode.v46.basic.annotation.gtf.gz`. GENCODE publishes its MD5, which mona records during registration.
+The lock records the selected filename as `member`. Installation creates the path below, and the offline check reports `ok` for it.
 
-## Download your selection
+```text
+refs/
+└── genome.fa.gz
+```
 
-For the Ensembl example, install the selected dataset and check its bytes. Substitute `genome` or `genes` if you used one of the other recipes.
+For a GenBank assembly, use `--provider ncbi_genbank` with its versioned `GCA_` accession and copy the filename returned by that search. For NCBI annotations, use `--format gtf` or `--format gff3` and copy both `annotation` and `file` into the registration filters.
+
+## Get a chromosome from an Ensembl release { #ensembl-chromosome }
+
+List the human FASTA members from Ensembl release 116.
 
 ```sh
-mona install --pin --only chr22
-mona install --check --only chr22
+mkdir ensembl-mt
+cd ensembl-mt
+mona init
+mona search reference --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta
 ```
 
-`--pin` records any missing digests on first acquisition and verifies any digests already in the lock. [Supported archives and formats](../reference/supported-data.md)
+Select the GRCh38 mitochondrial row. Its `file` includes the directories within the distribution.
+
+<div class="mona-tsv" role="region" aria-label="Selected Ensembl mitochondrial search row, tab separated" tabindex="0" markdown="block">
+
+```text
+provider	species	taxon	assembly	release	annotation	format	file
+ensembl	homo_sapiens	9606	GRCh38	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz
+```
+
+</div>
+
+```sh
+mona add reference --name mt --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta \
+  --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
+  --out refs/mt.fa.gz
+mona install --pin --only mt
+mona install --check --only mt
+```
+
+The lock records the selected `file` as `member` and the destination as `path`.
+
+```text
+refs/
+└── mt.fa.gz
+```
+
+On first acquisition, mona checks Ensembl's BSD sum and pins the SHA-256 of the compressed FASTA. The check prints `mt`, `refs/mt.fa.gz`, `ok`, and its digest. The glob in the [tagged manifest](https://github.com/K81ta/mona/blob/v0.4.0/examples/mt/mona.toml) selects this same member.
+
+## Get a GENCODE gene annotation { #gencode-gtf }
+
+Search GENCODE's human release 46. Read the `assembly` and `file` columns to choose the basic annotation for GRCh38.p14.
+
+```sh
+mkdir human-annotation
+cd human-annotation
+mona init
+mona search reference --provider gencode --species human --release 46 \
+  --format gtf | cut -f4,8
+```
+
+<div class="mona-tsv" role="region" aria-label="Selected GENCODE search row, assembly and file columns" tabindex="0" markdown="block">
+
+```text
+assembly	file
+GRCh38.p14	gencode.v46.basic.annotation.gtf.gz
+```
+
+</div>
+
+```sh
+mona add reference --name genes --provider gencode --species human \
+  --release 46 --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
+mona install --only genes
+mona install --check --only genes
+```
+
+With default placement, the distribution member keeps its filename under `data/genes/`.
+
+```text
+data/
+└── genes/
+    └── gencode.v46.basic.annotation.gtf.gz
+```
+
+The `ok` row verifies GENCODE's published MD5. [Find supported reference sources](../reference/supported-data.md#reference-formats)
