@@ -39,16 +39,14 @@ With Python 3.11+, Git, and aria2 1.35+ installed, install mona from GitHub in y
 python -m pip install 'git+https://github.com/K81ta/mona.git@main'
 ```
 
-To restore the [ready-to-run example](examples/mt) from a checkout of this repository:
+To restore an existing analysis, run these commands in the project directory containing its `mona.toml` and fully pinned `mona.lock`.
 
 ```sh
-cd examples/mt
 mona install
 mona install --check
-gzip -dc refs/mt.fa.gz | head -n 1
 ```
 
-To create the same selection yourself, start in a new project directory.
+To register the mitochondrial FASTA shown above, start in a new project directory.
 
 ```sh
 mona init

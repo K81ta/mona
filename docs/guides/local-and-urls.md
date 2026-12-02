@@ -2,7 +2,7 @@
 
 ## Share a public FASTA with separately supplied reads
 
-Start with the [mitochondrial example](../quickstart/restore.md#try-the-example) in `examples/mt`, or the project you [set up from scratch](../quickstart/new-project.md). Put your two FASTQ files at `inputs/sample_R1.fastq.gz` and `inputs/sample_R2.fastq.gz` relative to the manifest. Register the pair under one name and check all three files.
+Start with the mitochondrial reference project from [Set up a new project](../quickstart/new-project.md). Put your two FASTQ files at `inputs/sample_R1.fastq.gz` and `inputs/sample_R2.fastq.gz` relative to the manifest. Register the pair under one name and check all three files.
 
 ```sh
 mona add local inputs/sample_R1.fastq.gz inputs/sample_R2.fastq.gz --name sample
