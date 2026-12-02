@@ -47,10 +47,17 @@ favicon = "assets/favicon.ico"
 custom_dir = "overrides"
 features = ["navigation.tabs", "navigation.footer", "content.code.copy", "content.tabs.link"]
 
-[project.theme.palette]
+[[project.theme.palette]]
 scheme = "default"
 primary = "custom"
 accent = "custom"
+toggle = { icon = "material/weather-night", name = "Switch to dark mode" }
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle = { icon = "material/weather-sunny", name = "Switch to light mode" }
 
 [project.theme.font]
 text = "Inter"
