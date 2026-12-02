@@ -60,6 +60,10 @@
   display: none;
 }
 
+.md-footer-meta:not(:has(a, .md-copyright__highlight)) {
+  display: none;
+}
+
 @media (max-width: 59.9844em) {
   .md-header__source .md-source {
     display: none;
