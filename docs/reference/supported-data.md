@@ -1,28 +1,38 @@
-# Supported data
+# Find supported data
 
-## Reference genomes and gene annotations
+Match your input to its source in mona v0.4.0. Use one name for each declaration in a schema 3 manifest.
 
-| Source | Identify the data | Typical selection |
+## Get reference genomes and gene annotations { #reference-formats }
+
+| Source | Identify a distribution | Select a file |
 | --- | --- | --- |
-| NCBI RefSeq | Versioned assembly accession beginning with `GCF_` | [Select a genomic FASTA](../guides/reference-data.md#i-have-an-ncbi-assembly-accession) or an annotation release and its GTF or GFF3. |
-| NCBI GenBank | Versioned assembly accession beginning with `GCA_` | [Select a genomic FASTA](../guides/reference-data.md#i-have-an-ncbi-assembly-accession) or available annotation files. |
-| Ensembl | Species and numbered or calendar release | [Select a reference FASTA](../guides/reference-data.md#i-have-an-ensembl-species-and-release). |
-| GENCODE | Human or mouse and release label | [Select a GTF annotation](../guides/reference-data.md#i-have-a-gencode-release-and-annotation-set). |
+| NCBI RefSeq · `ncbi_refseq` | Versioned `GCF_` assembly, optionally an annotation release | [Get a genomic FASTA](../guides/reference-data.md#ncbi-genome), GTF, or GFF3 when the distribution offers it. |
+| NCBI GenBank · `ncbi_genbank` | Versioned `GCA_` assembly | [Get the assembly FASTA](../guides/reference-data.md#ncbi-genome) or select an available annotation. |
+| Ensembl · `ensembl` | Species and numbered or calendar release | [Get a chromosome FASTA](../guides/reference-data.md#ensembl-chromosome) or search the release for an annotation. |
+| GENCODE · `gencode` | Human or mouse and release label | [Get a gene annotation](../guides/reference-data.md#gencode-gtf). |
 
-Available formats depend on the release and distribution. [Provider identifiers, release filters, and filename patterns](manifest.md#reference-datasets)
+Search one distribution, then copy the `file` value into `--file`. [Write reference selectors](manifest.md#reference-selectors)
 
-## Sequencing reads
+## Choose a sequencing read distribution { #read-formats }
 
-Start with a run, experiment, study, archive sample, BioProject, BioSample, GEO series, or GEO sample accession. For GEO, mona follows the requested samples' relations to public sequencing runs. For each selected run, mona retains every member of the requested distribution.
-
-| Format | Files |
+| Identifier in hand | Accepted prefixes |
 | --- | --- |
-| `ena_fastq` | FASTQs distributed by ENA, including extra unpaired files when present. This is the default. |
-| `submitted` | Original submitted files from ENA or NCBI SRA when the complete set is directly and publicly retrievable. A run requiring delivery to a user-provided cloud bucket is unavailable in this format. |
-| `sra` | Normalized SRA files from ENA or NCBI SRA. mona excludes SRA Lite and requester-paid locations. |
+| Run, experiment, or study | `SRR` / `ERR` / `DRR`, `SRX` / `ERX` / `DRX`, `SRP` / `ERP` / `DRP` |
+| Archive sample | `SRS`, `ERS`, `DRS` |
+| BioProject or BioSample | `PRJNA`, `PRJEB`, `PRJDB`, `SAMN`, `SAMEA`, `SAMD` |
+| GEO series or sample linked to public runs | `GSE`, `GSM` |
 
-[Look up accession prefixes](commands.md#search-public-data) · [Find reads and estimate download size](../guides/sequencing-reads.md)
+| Format | Files restored for each run |
+| --- | --- |
+| `ena_fastq` (default) | FASTQs distributed by ENA, including extra unpaired files when present. |
+| `submitted` | Original submitted files from ENA or NCBI SRA when the complete set can be retrieved directly. A run requiring a user-provided cloud bucket reports `unavailable`. |
+| `sra` | Normalized SRA files from ENA or NCBI SRA. Eligible locations exclude SRA Lite and requester-paid transfers. |
 
-## Project inputs
+[Get FASTQs from a run](../guides/sequencing-reads.md#run-fastq) · [Find public runs linked to GEO](../guides/sequencing-reads.md#geo-reads)
 
-Use `local` for files supplied separately at one or more explicit project-relative paths. Use `url` for direct HTTP, HTTPS, or FTP downloads such as GEO supplementary files, release-specific UCSC files, or files from a specific Zenodo record version. You can declare an expected MD5 or SHA-256 for a direct URL. mona installs the original distribution bytes without changing the file format. [Share public and local inputs](../guides/local-and-urls.md) · [Local and URL declaration examples](manifest.md#local-and-url-datasets)
+## Register a directly hosted or local file
+
+| Start with | Declare | What to expect |
+| --- | --- | --- |
+| A shareable HTTP, HTTPS, or FTP URL, such as a GEO supplementary file or a UCSC table | `[url.NAME]` | Restore the original bytes. Optionally supply a published MD5 or SHA-256. [Download by URL](../guides/local-and-urls.md#direct-url) |
+| One project-relative file or an explicit list, such as an unpublished R1/R2 pair | `[local.NAME]` | Supply the files separately. Verify each SHA-256 in place. [Register local FASTQs](../guides/local-and-urls.md#local-fastq) |

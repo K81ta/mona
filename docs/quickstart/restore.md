@@ -1,19 +1,77 @@
-# Restore an existing project
+# Restore a checkout
 
-[Install mona](install.md) if this is your first run. In your analysis checkout, start in the directory containing `mona.toml` and the matching `mona.lock` from the same Git revision. The lock must contain a checksum for each selected file. Place any [separately supplied local inputs](../guides/local-and-urls.md) at their declared paths.
+Use [mona v0.4.0](install.md) in the directory containing `mona.toml` and its fully pinned `mona.lock` from the same Git revision. Put any separately supplied local files at their declared paths. If you already have your project files, [install the inputs](#install-the-inputs).
 
-## Restore an existing lock
+## Get the mitochondrial example { #get-example }
+
+For a small first run, download the two project files from the v0.4.0 tag into a new directory.
+
+```sh
+mkdir mt-restore
+cd mt-restore
+example=https://raw.githubusercontent.com/K81ta/mona/v0.4.0/examples/mt
+curl -fsSLO "$example/mona.toml"
+curl -fsSLO "$example/mona.lock"
+```
+
+The example pins the compressed human mitochondrial FASTA from Ensembl release 116. [Read the tagged project files](https://github.com/K81ta/mona/tree/v0.4.0/examples/mt)
+
+## Install the inputs
 
 ```sh
 mona install
 ```
 
-mona fetches missing remote inputs, reuses files whose bytes match the lock, and checks local inputs in place. It preserves the lock. If a destination contains different bytes, mona leaves the file in place and reports its path. For a remote input, move the conflicting file aside if you want to restore the locked copy, then rerun the command.
+Compare the analysis files in the example before and after installation.
 
-## Verify the installed bytes
+<div class="mona-pair" markdown="block">
+<div class="mona-panel" markdown="block">
+
+Before installation
+
+```text
+mt-restore/
+├── mona.toml
+└── mona.lock
+```
+
+</div>
+<div class="mona-panel" markdown="block">
+
+After installation
+
+```text
+mt-restore/
+├── mona.toml
+├── mona.lock
+└── refs/
+    └── mt.fa.gz
+```
+
+</div>
+</div>
+
+Plain installation reads the pinned lock, fetches missing remote members, reuses matching files, and verifies local inputs in place. If a destination contains different bytes, mona reports the conflict and preserves the file. Move the conflicting remote file aside and rerun `mona install` to restore the locked copy.
+
+## Verify the checkout offline { #verify-offline }
 
 ```sh
 mona install --check
 ```
 
-Each tab-separated row reports the dataset name, path, status and expected checksum. A status of `ok` means the file matches its lock entry. The check works offline. [Check statuses and exit codes](../reference/commands.md#verify-offline)
+<div class="mona-tsv" role="region" aria-label="Offline verification output, tab separated" tabindex="0" markdown="block">
+
+```text
+name	path	status	checksum
+mt	refs/mt.fa.gz	ok	sha256:f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574
+```
+
+</div>
+
+Read the first FASTA record with `gzip -dc refs/mt.fa.gz | head -n 1`.
+
+```text
+>MT dna:chromosome chromosome:GRCh38:MT:1:16569:1 REF
+```
+
+An `ok` row verifies the compressed bytes. The command exits 0 when every selected file matches. [Read the check statuses and exit codes](../reference/commands.md#verify-offline)

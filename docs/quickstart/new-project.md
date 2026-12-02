@@ -1,42 +1,42 @@
-# Set up a new project
+# Pin inputs for an analysis
 
-Record the human mitochondrial FASTA from Ensembl release 116 so someone else can restore it. [Install mona](install.md) if you are using it for the first time.
+Record a human mitochondrial FASTA at `refs/mt.fa.gz` so another checkout can restore it. [Install mona v0.4.0](install.md) and start in an empty project.
 
-## Register the reference
-
-Start in an empty project directory. The file pattern selects the mitochondrial chromosome and `--out` gives it a project-relative filename.
+## Declare the reference
 
 ```sh
-mkdir mt-project
-cd mt-project
+mkdir mt-analysis
+cd mt-analysis
 mona init
 mona add reference --name mt --provider ensembl --species homo_sapiens \
-  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
+  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' \
+  --out refs/mt.fa.gz
 ```
 
-`mona add` writes the declaration to `mona.toml` and the selected archive member to `mona.lock`. To choose a different reference, [search by accession, species or release](../guides/reference-data.md).
+`mona init` creates `mona.toml`. The `add` command writes your glob and destination to the manifest, resolves metadata, and writes the selected member to the lock. Ensembl supplies a BSD sum for this file. The registration summary reports one unpinned file. To choose an exact member yourself, [copy a file from the search table](../guides/reference-data.md#ensembl-chromosome).
 
-## Download and check the FASTA
-
-Ensembl supplies a BSD sum for this file. On the first download, `--pin` checks that sum and records the SHA-256 of the compressed bytes in the lock.
+## Pin the compressed bytes
 
 ```sh
 mona install --pin
 mona install --check
-gzip -dc refs/mt.fa.gz | head -n 1
+mona lock
 ```
 
-The check reports `ok` for `refs/mt.fa.gz`. The header starts with `>MT`.
+On the first download, mona checks the available size and BSD sum and records the SHA-256. Read the `ok` row from the offline check, then read the final lock summary.
 
-## Share the result
+<div class="mona-tsv" role="region" aria-label="Pinned dataset summary, tab separated" tabindex="0" markdown="block">
 
-| File | What it contains | How the next checkout gets it |
-| --- | --- | --- |
-| `mona.toml` | Release, file selection and destination | Git |
-| `mona.lock` | Selected archive member and its expected checksum | Git |
-| `refs/mt.fa.gz` | The compressed FASTA used by the analysis | `mona install` |
+```text
+name	runs	files	known_bytes	unknown_size_files	unpinned_files	destination
+mt		1	5400	0	0	refs/mt.fa.gz
+```
 
-In this new directory, initialize Git and commit the project files. Ignore the example's downloaded FASTA and mona's local working files.
+</div>
+
+The empty `runs` field belongs to a reference. The zero in `unpinned_files` means the only file has a content digest. In a project with several inputs, check this column for every dataset.
+
+## Commit the files another checkout needs
 
 ```sh
 git init
@@ -45,4 +45,13 @@ git add .gitignore mona.toml mona.lock
 git commit -m "Pin the Ensembl release 116 mitochondrial FASTA"
 ```
 
-For a project with several inputs, run `mona lock` and check that each `unpinned_files` value is zero before sharing. [Restore the committed project](restore.md)
+Keep your analysis code in the same revision. To try the handoff yourself, clone that revision into a second directory.
+
+```sh
+git clone . ../mt-checkout
+cd ../mt-checkout
+mona install
+mona install --check
+```
+
+Both checkouts now have the same compressed bytes at `refs/mt.fa.gz`. [Compare the declaration with the pinned file](../index.md#compare-what-you-declare-with-what-you-pin)
