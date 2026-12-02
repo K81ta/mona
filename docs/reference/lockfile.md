@@ -1,86 +1,72 @@
-# Lockfile and metadata cache
+# Read a lockfile
 
-`mona.lock` is generated UTF-8 JSON. `mona add` and `mona lock` record file selections and available digests. `mona install --pin` fills in missing digests from complete source transfers. Plain `mona install` restores the recorded files without rewriting the lock. This page describes schema version `3`, separate from the mona package version. See the [v1.x compatibility contract](../project/product-specification.md#v1x-schema-compatibility) and the [matching manifest schema](manifest.md).
+Read `mona.lock` as UTF-8 JSON. In mona v0.4.0 the root field `"lock_version": 3` identifies the file schema. Use `mona add` or `mona lock` to record a selection. Use `mona install --pin` when a remote file still needs a content digest.
 
-## Fields in mona.lock
+## Follow one file from the manifest to the lock { #mt-record }
 
-| Field | JSON type | Meaning |
+In the tagged MT example, `datasets.mt.spec.files` retains the requested glob `*.dna.chromosome.MT.fa.gz`. The `resolved` object identifies Ensembl release 116, GRCh38, and human taxon 9606. Read the selected entry in `datasets.mt.files[0]`.
+
+```json
+{
+  "path": "refs/mt.fa.gz",
+  "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz",
+  "url": "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz",
+  "size_bytes": 5400,
+  "checksum": "sha256:f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574",
+  "checksum_source": "first-acquisition",
+  "bsd_sum": [54088, 6]
+}
+```
+
+Select the archive file by `member`. Open it in your analysis at `path`. Verify the compressed bytes against `checksum`. [Full example lock](https://github.com/K81ta/mona/blob/v0.4.0/examples/mt/mona.lock) · [Matching declaration](manifest.md#reference-selectors)
+
+## Read the project and dataset fields
+
+| Field | JSON type | Contents |
 | --- | --- | --- |
-| `lock_version` | Integer | Schema version `3`. |
-| `directory` | String | Effective default dataset directory from the manifest, relative to the project root. |
-| `datasets` | Object | Map from unique dataset names to records. May be empty. |
-| `datasets[NAME].category` | String | `reference`, `reads`, `url`, or `local`, from the manifest. |
-| `datasets[NAME].spec` | Object | Normalized snapshot of the [declaration](manifest.md), with the same field names and value types. Includes selectors, any declared checksum, and any placement override. An omitted reads `format` is recorded as `ena_fastq`. Reference `files` patterns and local `paths` are sorted. |
-| `datasets[NAME].resolved` | Object | Concrete source identity for a reference. Required for `reference` and omitted for other categories. |
-| `datasets[NAME].files` | Nonempty array of objects | Concrete selected files, each with a project-relative `path`. A direct URL has one file. A local input has one record per declared path. |
+| `lock_version` | Integer | `3` |
+| `directory` | String | Effective project-relative default directory |
+| `datasets` | Object | Dataset records keyed by name. An empty project can have an empty object. |
+| `datasets[NAME].category` | String | `reference`, `reads`, `url`, or `local` |
+| `datasets[NAME].spec` | Object | Normalized manifest declaration, including selection and placement. The reads format defaults to `ena_fastq`. Multi-path local inputs and reference patterns are sorted. |
+| `datasets[NAME].resolved` | Object for references | Concrete reference identity. `provider` is required. `assembly`, `release`, `annotation`, `species`, `distribution` (strings) and `taxon` (positive integer) identify the distribution where applicable. |
+| `datasets[NAME].files` | Nonempty array | One record for each selected file with its exact project-relative path |
 
-The table lists required fields unless marked otherwise. All file paths start at the directory containing `mona.toml`, including paths outside the default dataset directory that were set with `out` or `out_dir`. mona serializes datasets by name and files by path. The order of provider results does not change the serialized lock. mona omits timestamps and skips writing the lock if its serialized content is unchanged.
+Datasets serialize by name and files by path. Installation reads the recorded selection, so a later study expansion enters the lock through a named refresh. [Refresh a selection](commands.md#resolve-or-refresh-a-lock)
 
-### Resolved reference records
+## Read a file record { #file-records }
 
-Each reference's `resolved` object has a `provider` string (`ncbi_refseq`, `ncbi_genbank`, `ensembl`, or `gencode`). It includes the following fields where applicable. Consult `spec` for the requested selectors and each file's `member` for its distribution-relative name.
-
-| Field | JSON type | Meaning |
+| Field | JSON type | Presence and meaning |
 | --- | --- | --- |
-| `assembly` | String | Resolved assembly accession or provider assembly name. |
-| `release` | String | Resolved provider release identifier. |
-| `annotation` | String | Resolved provider annotation identifier. |
-| `species` | String | Provider species name. |
-| `taxon` | Positive integer | NCBI taxonomy ID. |
-| `distribution` | String | Identifier of the concrete provider distribution, which may be a stable URL. |
+| `path` | String | Required. Final project-relative path. |
+| `member` | String | Required for references and reads. Distribution-relative archive member. |
+| `url` | String | Stable transfer location for a reference or reads member, when available. Direct URLs are in `spec.url`. |
+| `size_bytes` | Nonnegative integer | Required for local files. Omitted for a remote file of unknown size. |
+| `checksum` | String | Expected `md5:` or `sha256:` digest. An unpinned remote file omits this field. Local inputs require SHA-256. |
+| `checksum_source` | String | Origin of the expected digest. An absent value leaves the digest origin unspecified. |
+| `bsd_sum` | Array of two integers | Published 16-bit BSD sum and count of 1 KiB blocks. These can check a transfer before pinning. |
+| `archive`, `run` | Strings | Required for reads. The actual source (`ena` or `ncbi`) and run accession. |
+| `experiment`, `sample`, `geo_sample` | Strings | Experiment, archive sample, and GEO sample accessions when available for reads. |
 
-### File records
+For a local group, match each `files[].path` to the declared path. For reads, match the accession and format in `spec` to each file's resolved run and member. Archive transfer locations with expiring signatures are retrieved at transfer time. The lock retains the identity of the selected member.
 
-| Field | JSON type | Meaning |
-| --- | --- | --- |
-| `path` | String | Required project-relative path mona installs or verifies in place. |
-| `size_bytes` | Nonnegative integer | Exact byte count, required for local files and omitted for remote files when unknown. |
-| `checksum` | String | Expected content digest in `md5:<32 hex digits>` or `sha256:<64 hex digits>` form. Omitted for an unpinned remote file. Required SHA-256 for local files. |
-| `checksum_source` | String | Origin of `checksum`. See the values below. Omitted for unpinned files and possibly absent in older schema-version-3 records with unknown provenance. |
-| `bsd_sum` | Array of two integers | Published BSD sum and 1 KiB block count `[sum, blocks_1KiB]`, when available for a remote file. The sum is 16-bit. The nonnegative block count does not supply an exact size or pin a file. |
-| `member` | String | Required for `reference` and `reads`. Distribution-relative archive filename or path, independent of its project destination. |
-| `url` | String | Stable transfer URL for a `reference` or `reads` member, when available. Omitted for expiring URLs. |
-| `archive` | String | Required for `reads`. Actual source archive, `ena` or `ncbi`. |
-| `run` | String | Required for `reads`. Sequencing run accession. |
-| `experiment` | String | Sequencing experiment accession for `reads`, when available. |
-| `sample` | String | Archive sample identifier for `reads`, when available. |
-| `geo_sample` | String | GEO sample accession for `reads`, when available. |
+## Interpret the checksum origin
 
-Direct URL records store the source in `spec.url`. For local records, mona normalizes a single file to `spec.path`, including when the manifest uses a one-element `paths` array. It records multiple files in `spec.paths` in sorted path order. Each `files[].path` matches one declared project-relative path. Reads records store the requested accession and format in `spec.accession` and `spec.format`, and the resolved run and distribution member in each file record.
-
-### How mona records digests
-
-| `checksum_source` value | Meaning |
+| `checksum_source` | Source of the expected digest |
 | --- | --- |
-| `provider-published` | mona obtained the digest of the distributed bytes from provider metadata during registration or locking. |
-| `user-declared` | The manifest author supplied the expected MD5 or SHA-256 for a direct URL. This value is required when `spec.checksum` is set, and the file's `checksum` must match it. mona checks the digest on the first transfer, even if it came from a separate provider page or checksum inventory. |
-| `first-acquisition` | `mona install --pin` measured SHA-256 on the first complete source transfer after verifying available size and BSD sum. Subsequent acquisitions verify against that digest. |
-| `local-measurement` | mona measured SHA-256 in place when it first locked the local declaration or explicitly refreshed it. |
+| `provider-published` | Read from archive metadata or a server during resolution. |
+| `user-declared` | Supplied in a direct URL declaration and verified on transfer. |
+| `first-acquisition` | SHA-256 measured on a complete source transfer after checking available size and BSD sum. |
+| `local-measurement` | SHA-256 measured in place for a local input at registration or explicit refresh. |
 
-An older schema-version-3 record can have a digest with no `checksum_source`. Verify it using `checksum` and treat its origin as unknown. Size and BSD sum alone do not pin a file.
-
-Only share a lock once every file has a content digest. To check readiness across the project, run `mona lock` and check that every `unpinned_files` value is zero. [Registration and lock summaries](commands.md#registration-and-lock-summaries)
+A pinned file has a content digest. Use `mona lock` to read the `unpinned_files` count for every dataset before sharing a revision. [Read the summary columns](commands.md#lock-summary)
 
 ## List the recorded paths
 
-List all files planned for `rnaseq` before downloading. The lock preserves single-end and extra unpaired FASTQs alongside other members.
+List the files in the `rnaseq` dataset before downloading. This includes single-end files and any extra unpaired FASTQs.
 
 ```sh
-jq -r '.datasets["rnaseq"].files[].path' mona.lock
+jq -r '.datasets.rnaseq.files[].path' mona.lock
 ```
 
-Verify the installed bytes offline.
-
-```sh
-mona install --check --only rnaseq
-```
-
-The offline check prints TSV with `name`, `path`, `status`, and `checksum`. The statuses are `missing`, `unreadable`, `unpinned`, `ok`, and `mismatch`. The checksum column gives the locked digest or remains empty when none is recorded. [Offline check statuses and exit codes](commands.md#verify-offline)
-
-## Transfer locations and metadata cache
-
-For missing remote files, mona tries the recorded stable URL if present. For an archive member with an expiring URL, it requests the location just before transfer. After normal retries fail for an archive transfer, mona can renew the location once for that exact member. It keeps the locked identity, paths, size, digests, and run list. It does not try another distribution, renew a URL after a verified digest mismatch or local I/O failure, or look up a new run list during installation. Direct URL inputs have no archive fallback.
-
-Renewed and signed archive URLs stay out of the lock. The lock stores file identities, not a copy of the upstream data. An archive can remove a locked member, in which case installation fails if the file is missing. Supply local inputs separately.
-
-Search and resolution cache public archive responses under `~/.cache/mona` by default. Set `MONA_CACHE_DIR` to change the cache location. [Cache behavior and NCBI credentials](commands.md#cache-and-credentials)
+After installation, run `mona install --check --only rnaseq` to verify those paths offline. [Read the check output](commands.md#verify-offline)

@@ -1,31 +1,62 @@
 # Get sequencing reads
 
-Start with a GEO, ENA or SRA accession from the analysis or publication. A GEO series (`GSE`) or sample (`GSM`) can link to public sequencing runs. A run accession such as `SRR1039508` selects one run. [Supported accession types](../reference/commands.md#search-public-data)
+Use [mona v0.4.0](../quickstart/install.md) and `jq` to list the paths in a lock. Choose `ena_fastq` for FASTQs distributed by ENA, `submitted` for original submitted files, or `sra` for normalized SRA files. Start each recipe in a fresh directory. [Find supported accessions and formats](../reference/supported-data.md#read-formats)
 
-## Find files and estimate download size
+## Get FASTQ files from a run { #run-fastq }
 
-[Install mona](../quickstart/install.md), then use the search from any directory. Replace the example accession with yours.
+Search for the files deposited for `SRR1039508`. Search works before you initialize a project.
 
 ```sh
-accession=SRR1039508
-mona search reads "$accession" --format ena_fastq
+mkdir run-fastq
+cd run-fastq
+mona search reads SRR1039508 --format ena_fastq > run.tsv
+cat run.tsv
 ```
 
-Each available row describes one file. To estimate total download size, sum the `size_bytes` column for the selected format. An empty size means the archive did not report one. A row with status `unavailable` identifies a run missing that format.
-
-Use `ena_fastq` (the default) for archive-distributed FASTQs, `submitted` for the original submitted files, or `sra` for normalized SRA files. Search separately for each format you want to compare. For GEO, mona follows links from the requested series or sample to the sequencing runs.
-
-## Register and install the selected format
-
-Run `mona init` in your analysis directory if it is a new project. Use the accession inspected above in the same shell.
+Read `run`, `file`, `size_bytes`, `checksum`, and `status` in each row. Each `ok` row describes one available file. An empty size means the archive supplied no byte count. Sum the known sizes before a large download.
 
 ```sh
-mona add reads "$accession" --format ena_fastq --name rnaseq --out-dir fastq/rnaseq
-jq -r '.datasets["rnaseq"].files[].path' mona.lock
+awk -F '\t' 'NR > 1 && $11 == "ok" {bytes += $9; if ($9 == "") unknown++}
+  END {printf "%.0f known bytes, %d files of unknown size\n", bytes, unknown}' run.tsv
+mona init
+mona add reads SRR1039508 --name rnaseq --format ena_fastq --out-dir fastq/rnaseq
+jq -r '.datasets.rnaseq.files[].path' mona.lock
 mona install --pin --only rnaseq
 mona install --check --only rnaseq
 ```
 
-The `jq` command prints all planned paths before installation, including single-end files and extra unpaired FASTQs. Each run's files install under `fastq/rnaseq/<run>/`. `--pin` acquires digests only for files that still lack one and verifies the existing digests for the others.
+Before downloading, `jq` prints each planned destination. After installation, read the two mates at these paths.
 
-Registration requires the selected format for every run in the accession. If an archive lacks that format for some runs, choose a format all intended runs offer, or register specific run accessions under different dataset names. [Read dataset fields](../reference/manifest.md#sequencing-reads-datasets)
+```text
+fastq/rnaseq/
+└── SRR1039508/
+    ├── SRR1039508_1.fastq.gz
+    └── SRR1039508_2.fastq.gz
+```
+
+Compare `spec.accession` with each locked `run`, then verify one `ok` row per file. Registering a run includes every member in the requested format, including any extra unpaired FASTQ.
+
+## Find sequencing runs from GEO { #geo-reads }
+
+Start with a GEO series or sample linked to public sequencing runs. For example, series `GSE132901` links to SRA study `SRP201778` and includes kidney sample `GSM3895924`. Save the search table for the series, then display the run accession, GEO sample, file and availability columns. [GEO series record](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132901)
+
+```sh
+mkdir geo-reads
+cd geo-reads
+mona search reads GSE132901 --format ena_fastq > series.tsv
+cut -f2,5,8,11 series.tsv
+```
+
+To retrieve one run, use a `run` value from an `ok` row. This example takes the first available run and records every FASTQ for that run. If the table contains only `unavailable` rows, search another distribution listed above.
+
+```sh
+run=$(awk -F '\t' '$11 == "ok" {print $2; exit}' series.tsv)
+mona init
+mona add reads "$run" --name sample --format ena_fastq --out-dir fastq/sample
+jq -r '.datasets.sample.files[].path' mona.lock
+mona install --pin --only sample
+mona install --check --only sample
+find fastq/sample -type f | sort
+```
+
+Read the verified files under `fastq/sample/<run>/`. To record the whole series, register `GSE132901` as the accession in a new dataset. For one GEO sample, pass its `GSM` accession instead. Every run selected by that accession must offer the requested format. A GEO supplementary table with a download link can be [registered by URL](local-and-urls.md#direct-url).

@@ -1,0 +1,172 @@
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: #fff;
+  --md-default-fg-color: #1b1720;
+  --md-default-fg-color--light: #49414e;
+  --md-primary-fg-color: #510e92;
+  --md-accent-fg-color: #510e92;
+  --md-typeset-a-color: #510e92;
+  --md-code-bg-color: #f6f4f8;
+  --md-code-fg-color: #241b2b;
+}
+
+.md-header,
+.md-tabs {
+  background: #fff;
+  color: #1b1720;
+  border-bottom: 1px solid #e6e0eb;
+}
+
+.md-tabs__link--active,
+.md-tabs__item--active .md-tabs__link,
+.md-tabs__link:hover {
+  color: #510e92;
+}
+
+.md-typeset {
+  line-height: 1.65;
+}
+
+.md-typeset h1,
+.md-typeset h2 {
+  color: #1b1720;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.md-typeset a:not(.md-button, .headerlink) {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.md-typeset .md-button {
+  border-color: #510e92;
+  border-radius: 0.35rem;
+  color: #510e92;
+}
+
+.md-typeset .md-button--primary,
+.md-typeset .md-button:hover,
+.md-typeset .md-button:focus-visible {
+  background: #510e92;
+  color: #fff;
+}
+
+:where(a, button, input, [tabindex]):focus-visible {
+  outline: 3px solid #510e92;
+  outline-offset: 2px;
+}
+
+.md-typeset h1:has(+ .mona-intro) {
+  margin-bottom: 0.6rem;
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  line-height: 1.2;
+}
+
+.mona-shortcuts ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.md-typeset .mona-shortcuts li {
+  margin: 0;
+}
+
+.mona-intro {
+  max-width: 56rem;
+  padding-block: 0.35rem 0.9rem;
+  border-bottom: 1px solid #e6e0eb;
+}
+
+.mona-intro > p:first-child {
+  max-width: 74ch;
+  font-size: 1.08em;
+}
+
+.mona-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.9rem;
+}
+
+.mona-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 0.8rem;
+  margin-block: 0.8rem;
+}
+
+.mona-panel {
+  min-width: 0;
+  padding: 0.65rem 0.8rem 0.75rem;
+  border: 1px solid #ded8e4;
+  border-radius: 0.4rem;
+}
+
+.mona-panel > :first-child,
+.mona-panel > :last-child {
+  margin-block: 0;
+}
+
+.mona-panel > p:first-child {
+  margin-bottom: 0.4rem;
+  font-weight: 650;
+}
+
+.mona-panel .highlight {
+  min-width: 0;
+}
+
+.mona-record pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mona-tsv {
+  overflow-x: auto;
+  max-width: 100%;
+  margin-block: 0.7rem;
+  background: var(--md-code-bg-color);
+  border-radius: 0.35rem;
+}
+
+.mona-tsv .highlight,
+.mona-tsv pre {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+
+.mona-tsv pre > code {
+  overflow: visible;
+  white-space: pre;
+  tab-size: 8;
+}
+
+@media (max-width: 36rem) {
+  .mona-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mona-shortcuts ul {
+    flex-direction: column;
+  }
+
+  .mona-actions .md-button {
+    text-align: center;
+  }
+}
+
+@media (max-width: 76.2344em) {
+  .md-header__button.md-logo {
+    display: inline-flex;
+  }
+
+  .md-header__button[for="__drawer"] {
+    order: -1;
+  }
+}
