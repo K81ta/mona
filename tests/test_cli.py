@@ -1,4 +1,5 @@
 import hashlib
+from importlib.metadata import version
 import json
 from pathlib import Path
 import threading
@@ -498,13 +499,30 @@ def test_concurrent_additions_are_retained():
     assert set(read_lock(Path("mona.lock"))["datasets"]) == {"first", "second"}
 
 
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_version_reports_installed_distribution(flag, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([flag])
+    assert exc.value.code == 0
+    assert capsys.readouterr() == (f"mona {version('mona-biodata')}\n", "")
+
+
+@pytest.mark.parametrize("command", [["install", "--jobs"], ["search", "reference", "--taxon"]])
+@pytest.mark.parametrize("value", ["abc", "1.5", "0", "-1"])
+def test_invalid_positive_integer(command, value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*command, value])
+    assert exc.value.code == 2
+    assert f"argument {command[-1]}: expected a positive integer" in capsys.readouterr().err
+
+
 def test_invalid_usage_and_help(capsys):
     for args in (["migrate"], ["search", "url"], ["add", "local", "local"],
                  ["add", "local", "local", "--name", "n", "--out", "elsewhere"],
                  ["add", "reads", "ERR11", "--name", "n", "--replace"],
                  ["add", "reference", "--name", "n", "--files", "a", "b"],
                  ["add", "url", "https://example.com/", "--name", "n", "--out", "a", "--out-dir", "b"],
-                 ["install", "--jobs", "0"], ["install", "--pin", "--check"],
+                 ["install", "--pin", "--check"],
                  ["install", "--check", "--jobs", "4"], ["lock", "--refresh"]):
         with pytest.raises(SystemExit) as exc:
             cli.main(args)
@@ -513,9 +531,8 @@ def test_invalid_usage_and_help(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["install", "--help"])
     assert exc.value.code == 0
-    output = capsys.readouterr().out
-    assert "jq -r '.datasets[\"rnaseq\"].files[].path' mona.lock" in output
-    assert "mona install --check --only rnaseq" in output
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "--jobs N maximum simultaneous transfers (default: 4, incompatible with --check)" in help_text
 
 
 def test_interrupted_search_returns_130(catalog, monkeypatch):

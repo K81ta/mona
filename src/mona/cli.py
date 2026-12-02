@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from importlib.metadata import version
 import os
 from pathlib import Path
 import sqlite3
@@ -24,23 +25,21 @@ READ_COLUMNS = ("accession", "run", "experiment", "sample", "geo_sample", "archi
                 "size_bytes", "checksum", "status")
 SUMMARY_COLUMNS = ("name", "runs", "files", "known_bytes", "unknown_size_files", "unpinned_files", "destination")
 CHECK_COLUMNS = ("name", "path", "status", "checksum")
-INSTALL_EXAMPLES = """\
-List planned file paths without downloading the dataset:
-  jq -r '.datasets["rnaseq"].files[].path' mona.lock
-
-Verify installed bytes for one dataset offline:
-  mona install --check --only rnaseq"""
 
 
 def _positive(value):
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("expected a positive integer")
-    return number
+    try:
+        number = int(value)
+        if number > 0:
+            return number
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected a positive integer")
 
 
 def _parser():
     parser = argparse.ArgumentParser(prog="mona", description=__doc__, allow_abbrev=False)
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {version('mona-biodata')}")
     commands = parser.add_subparsers(dest="command", title="commands", required=True)
     init = commands.add_parser("init", help="create mona.toml in this directory", allow_abbrev=False)
     init.add_argument("--directory", metavar="DIR", help="default dataset directory (default: data)")
@@ -79,13 +78,13 @@ def _parser():
     lock.add_argument("--refresh", action="append", metavar="NAME", default=[],
                       help="resolve this previously locked dataset using its current declaration (repeatable)")
     description = "Restore files from mona.lock, reuse matching bytes and verify local inputs in place."
-    install = commands.add_parser("install", help=description, description=description, allow_abbrev=False,
-                                  epilog=INSTALL_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    install = commands.add_parser("install", help=description, description=description, allow_abbrev=False)
     modes = install.add_mutually_exclusive_group()
     modes.add_argument("--pin", action="store_true", help="record missing source digests before publishing files")
     modes.add_argument("--check", action="store_true", help="verify installed files offline without writing anything")
     install.add_argument("--only", action="append", metavar="NAME", help="select this dataset (repeatable)")
-    install.add_argument("--jobs", type=_positive, metavar="N", help="maximum simultaneous transfers (default: 4)")
+    install.add_argument("--jobs", type=_positive, metavar="N",
+                         help="maximum simultaneous transfers (default: 4, incompatible with --check)")
     return parser, install
 
 
