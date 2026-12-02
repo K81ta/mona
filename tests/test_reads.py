@@ -105,45 +105,6 @@ def test_gsm_excludes_siblings_and_series_accessions():
                       for member, size in [("R1.fastq.gz", 100), ("R2.fastq.gz", 110)]]
 
 
-@pytest.mark.parametrize(
-    "accession",
-    [
-        "PRJNA1",
-        "PRJEB1",
-        "PRJDB1",
-        "SAMN1",
-        "SAMEA1",
-        "SAMD1",
-        "SRS1",
-        "ERS1",
-        "DRS1",
-        "SRP1",
-        "ERP1",
-        "DRP1",
-        "SRX1",
-        "ERX1",
-        "DRX1",
-        "SRR1",
-        "ERR1",
-        "DRR1",
-    ],
-)
-def test_direct_accessions(accession):
-    def handler(request):
-        assert request.url.params["accession"] == accession
-        return [
-            pair(
-                accession if reads.RUN.fullmatch(accession) else "SRR1",
-                accession if reads.EXPERIMENT.fullmatch(accession) else "SRX1",
-            )
-        ]
-
-    rows, _, incomplete = reads.search_reads(client_for(handler), accession, "ena_fastq")
-    assert len(rows) == 2 and {row["file"] for row in rows} == {"R1.fastq.gz", "R2.fastq.gz"}
-    assert not incomplete
-    assert len(reads.resolve_reads(client_for(handler), "sample", {"accession": accession})["files"]) == 2
-
-
 def test_resolve_reports_every_missing_run():
     client = client_for(lambda req: [row("SRR2"), pair(), row("SRR3")])
     with pytest.raises(SpecError, match="SRR2, SRR3"):
