@@ -28,8 +28,8 @@ Follow a task link from Home to a recipe. Compare the rendered command, its outp
 
 The [Changelog](changelog.md) lists pull requests merged into `main`, newest first. Pages takes each title and link directly from GitHub and rebuilds after each merge.
 
-To release the package, update the version in `pyproject.toml` and `conda/recipe.yaml` together and tag the merged commit with `v` followed by that version. The release workflow tests the wheel and publishes the release notes.
+To release the package, update the version in `pyproject.toml` and `conda/recipe.yaml` together. In the same commit, set `version` and `date-released` in `CITATION.cff` to the release version and publication date. Tag the merged commit with `v` followed by that version. The release workflow tests the wheel and publishes the release notes.
 
-When the documentation moves to that release, update the version, publication date, and release URL in `CITATION.cff` and [Cite mona](citation.md). Set `project.extra.release_tag` in `zensical.toml` to the same tag for the header link.
+When the documentation moves to that release, update the version, publication date, and release URL on [Cite mona](citation.md). Set `project.extra.release_tag` in `zensical.toml` to the same tag for the header link.
 
 [Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Report a suspected vulnerability privately](https://github.com/K81ta/mona/blob/main/SECURITY.md)

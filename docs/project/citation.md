@@ -10,4 +10,4 @@ K81ta (2026). mona (Version 0.4.0) [Computer software]. https://github.com/K81ta
 
 </div>
 
-For APA or BibTeX, select **Cite this repository** on [GitHub](https://github.com/K81ta/mona). The [citation metadata](https://github.com/K81ta/mona/blob/main/CITATION.cff) records the author, version, release date, and release URL.
+For APA or BibTeX, select **Cite this repository** on [GitHub](https://github.com/K81ta/mona). The [citation metadata](https://github.com/K81ta/mona/blob/main/CITATION.cff) records the author, version, release date, source repository, and documentation site. For a direct link to v0.4.0, use the release URL in the example above.
