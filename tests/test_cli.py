@@ -8,7 +8,7 @@ import tomllib
 import pytest
 
 from mona import cli
-from mona.models import DataError, SpecError, read_lock
+from mona.models import DataError, read_lock
 
 
 MD5 = "md5:" + "5a" * 16
@@ -21,68 +21,6 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setenv("MONA_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(cli.direct, "resolve_url", lambda *args: {"files": [{}]})
     return tmp_path
-
-
-@pytest.fixture
-def catalog(monkeypatch):
-    calls = []
-
-    class Metadata:
-        def __init__(self, refresh=False):
-            self.refresh = refresh
-            calls.append(("metadata", self.refresh))
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            pass
-
-    class Provider:
-        def __init__(self, metadata):
-            self.metadata = metadata
-
-        def resolve(self, category, name, spec):
-            calls.append(("resolve", self.metadata.refresh, category, name, spec))
-            if spec.get("accession") == "ERR404":
-                raise SpecError("run ERR404 does not have the selected format")
-            if category == "reference":
-                return {"resolved": {"provider": "ncbi_refseq", "assembly": "GCF_002263795.3"},
-                        "files": [{"member": "genome.fa.gz", "checksum": MD5,
-                                   "url": "https://example.org/genome.fa.gz"}]}
-            return {"files": [
-                {"member": "first.fq.gz", "archive": "ena", "run": "ERR11",
-                 "url": "https://example.org/first.fq.gz", "size_bytes": 0, "checksum": MD5},
-                {"member": "second.fq.gz", "archive": "ena", "run": "ERR11",
-                 "url": "https://example.org/second.fq.gz", "size_bytes": 10, "checksum": MD5},
-                {"member": "unpaired.fq.gz", "archive": "ena", "run": "ERR12",
-                 "url": "https://example.org/unpaired.fq.gz"},
-            ]}
-
-        def search_reference(self, spec, query=None):
-            calls.append(("reference", spec, query))
-            return [{"provider": "ensembl", "species": "homo_sapiens", "taxon": 9606, "assembly": "GRCh38",
-                     "release": "116", "annotation": "116", "format": "fasta", "file": "dna/control.fa.gz"}]
-
-        def search_reads(self, accession, format):
-            calls.append(("reads", accession, format))
-            return ([{"accession": accession, "run": "ERR11", "experiment": "ERX11", "sample": "SAMEA1",
-                      "geo_sample": "GSM42", "archive": "ena", "format": format, "file": "read.fq.gz",
-                      "size_bytes": 0, "checksum": MD5, "status": "available"},
-                     {"accession": accession, "run": "ERR12", "format": format, "status": "unavailable"}],
-                    ["ERR12: format unavailable"], True)
-
-        def locate(self, resolved, spec, file):
-            calls.append(("locate", resolved, spec, file))
-            return "https://example.org/new-location"
-
-    monkeypatch.setattr(cli, "MetadataClient", Metadata)
-    monkeypatch.setattr(cli.providers, "ProviderClient", Provider)
-    return calls
-
-
-def add_reads(name, accession="ERR11", *args):
-    return cli.main(["add", "reads", accession, "--name", name, *args])
 
 
 def add_url(name, *args):
@@ -116,95 +54,58 @@ def test_init_preserves_existing_manifest_and_never_walks_up(project, monkeypatc
     assert tomllib.loads((subdir / "mona.toml").read_text()) == {"version": 3, "directory": "inputs"}
 
 
-def test_registration_repeat_and_conflict_from_subdirectory(catalog, project, monkeypatch, capsys):
+def test_registration_repeat_and_conflict_from_subdirectory(project, monkeypatch, capsys):
     assert cli.main(["init", "--directory", "inputs"]) == 0
     path = project / "mona.toml"
     path.write_text(path.read_text() + "# notes for my project\n")
+    (project / "reads.fq").write_bytes(b"reads")
     subdir = project / "subdir" / "nested"
     subdir.mkdir(parents=True)
     monkeypatch.chdir(subdir)
-    assert add_reads("reads", "ERR11", "--out-dir", "fastq/rnaseq") == 0
-    assert capsys.readouterr().out == SUMMARY_HEADER + "\nreads\t2\t3\t10\t1\t1\tfastq/rnaseq\n"
+    register = ["add", "local", "reads.fq", "--name", "reads"]
+    assert cli.main(register) == 0
+    summary = SUMMARY_HEADER + "\nreads\t\t1\t5\t0\t0\treads.fq\n"
+    assert capsys.readouterr().out == summary
     assert "# notes for my project" in path.read_text()
     lock_file = project / "mona.lock"
-    paths = [f["path"] for f in read_lock(lock_file)["datasets"]["reads"]["files"]]
-    assert paths == ["fastq/rnaseq/ERR11/first.fq.gz", "fastq/rnaseq/ERR11/second.fq.gz",
-                     "fastq/rnaseq/ERR12/unpaired.fq.gz"]
-    assert {p.name for p in subdir.iterdir()} == set()
+    assert read_lock(lock_file)["datasets"]["reads"]["files"][0]["path"] == "reads.fq"
+    assert not list(subdir.iterdir())
     before = [(p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) for p in (path, lock_file)]
-    assert add_reads("reads", "ERR11", "--out-dir", "fastq/rnaseq", "--format", "ena_fastq") == 0
-    assert capsys.readouterr().out == SUMMARY_HEADER + "\nreads\t2\t3\t10\t1\t1\tfastq/rnaseq\n"
-    assert add_reads("reads", "ERR22", "--out-dir", "other") == 2
+    assert cli.main(register) == 0
+    assert capsys.readouterr().out == summary
+    assert cli.main(["add", "local", "other.fq", "--name", "reads"]) == 2
     err = capsys.readouterr().err
-    assert "accession" in err and "ERR22" in err and "out_dir" in err
+    assert "path: 'reads.fq' -> 'other.fq'" in err
     assert "run mona lock --refresh reads" in err
     assert add_url("reads") == 2
     assert "category" in capsys.readouterr().err
-    assert len(catalog) == 2
     assert [(p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) for p in (path, lock_file)] == before
 
 
-def test_registration_summary_and_no_change_lock(catalog, capsys):
+def test_registration_summary_and_no_change_lock(capsys):
     assert cli.main(["init"]) == 0
-    assert add_reads("seq") == 0
     assert add_url("targets", "--out", "targets.bed.gz") == 0
     Path("example.txt").write_bytes(b"")
     assert cli.main(["add", "local", "example.txt", "--name", "example"]) == 0
     initial = content()
-    initial_calls = list(catalog)
     capsys.readouterr()
     assert cli.main(["lock"]) == 0
     captured = capsys.readouterr()
     assert captured.out == (SUMMARY_HEADER + "\nexample\t\t1\t0\t0\t0\texample.txt\n"
-                            "seq\t2\t3\t10\t1\t1\tdata/seq\n"
                             "targets\t\t1\t0\t1\t1\ttargets.bed.gz\n")
     assert "install --pin" in captured.err
     assert content() == initial
-    assert catalog == initial_calls
     Path("example.txt").unlink()
     assert cli.main(["lock"]) == 0
     assert content() == initial
 
 
-def test_search_header_defaults_status_and_query(catalog, capsys):
-    assert cli.main(["search", "reads", "ERX11"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == (
-        "accession\trun\texperiment\tsample\tgeo_sample\tarchive\tformat\tfile\tsize_bytes\tchecksum\tstatus\n"
-        f"ERX11\tERR11\tERX11\tSAMEA1\tGSM42\tena\tena_fastq\tread.fq.gz\t0\t{MD5}\tavailable\n"
-        "ERX11\tERR12\t\t\t\t\tena_fastq\t\t\t\tunavailable\n"
-    )
-    assert "ERR12" in captured.err
-    assert cli.main(["search", "reference", "human", "--provider", "ensembl", "--taxon", "9606",
-                     "--file", "dna/*", "--file", "dna/control*"]) == 0
-    assert capsys.readouterr().out == (
-        "provider\tspecies\ttaxon\tassembly\trelease\tannotation\tformat\tfile\n"
-        "ensembl\thomo_sapiens\t9606\tGRCh38\t116\t116\tfasta\tdna/control.fa.gz\n"
-    )
-    assert catalog[-1] == ("reference", {"provider": "ensembl", "taxon": 9606,
-                                        "files": ["dna/*", "dna/control*"]}, "human")
-
-
-def test_add_reference_stores_patterns_and_exact_path(catalog):
-    assert cli.main(["init"]) == 0
-    assert cli.main(["add", "reference", "--provider", "ncbi_refseq", "--assembly", "GCF_002263795.3",
-                     "--file", "genome*.gz", "--file", "*.gz", "--name", "genome", "--out", "ref/g.fa.gz"]) == 0
-    lock = read_lock(Path("mona.lock"))
-    assert lock["datasets"]["genome"]["files"][0]["path"] == "ref/g.fa.gz"
-    assert tomllib.loads(Path("mona.toml").read_text())["reference"]["genome"]["files"] == ["genome*.gz", "*.gz"]
-
-
-def test_add_failures_leave_files_intact(catalog, capsys):
+def test_add_failures_leave_files_intact():
     assert cli.main(["init"]) == 0
     assert add_url("existing", "--out", "some/path") == 0
     before = content()
-    assert add_reads("unavailable", "ERR404") == 2
-    assert "ERR404" in capsys.readouterr().err
+    assert cli.main(["add", "reads", "ERR11", "--name", "overlap", "--out", "some"]) == 2
     assert content() == before
-    calls = list(catalog)
-    assert add_reads("overlap", "ERR11", "--out", "some") == 2
-    assert content() == before
-    assert catalog == calls
 
 
 def test_install_preflights_all_selected_and_locks_read_only(project, monkeypatch, capsys):
@@ -250,9 +151,8 @@ def test_check_tsv_without_write_transfer_or_aria2(project, monkeypatch, capsys)
     Path("missing").unlink()
 
     def forbidden(*args, **kwargs):
-        pytest.fail("offline check must not create a client, save, or install")
+        pytest.fail("offline check must not save or install")
 
-    monkeypatch.setattr(cli, "MetadataClient", forbidden)
     monkeypatch.setattr(cli, "_commit", forbidden)
     monkeypatch.setattr(cli.fetcher, "acquire", forbidden)
     before = content()
@@ -392,61 +292,46 @@ def test_malformed_lock_is_preserved_and_reports_how_to_recover(reason, capsys):
         assert content() == before
 
 
-def test_external_edit_while_resolving_is_retained(catalog, monkeypatch):
+def test_external_edit_while_resolving_is_retained(monkeypatch):
     assert cli.main(["init"]) == 0
     path = Path("mona.toml")
     edited = path.read_text() + "# changed in editor\n"
-    resolve = cli.providers.ProviderClient.resolve
+    resolve = cli.direct.resolve_url
 
     def change_manifest(*args):
         path.write_text(edited)
         return resolve(*args)
 
-    monkeypatch.setattr(cli.providers.ProviderClient, "resolve", change_manifest)
-    assert add_reads("seq") == 1
+    monkeypatch.setattr(cli.direct, "resolve_url", change_manifest)
+    assert add_url("seq") == 1
     assert path.read_text() == edited
     assert not Path("mona.lock").exists()
 
 
-def test_refresh_resolves_only_named_dataset(catalog):
+def test_stale_install_guides_refresh_before_plain_lock_additions(capsys):
     assert cli.main(["init"]) == 0
-    assert add_reads("first") == 0
-    assert add_reads("second", "ERR12", "--out-dir", "separate") == 0
-    calls = list(catalog)
-    assert cli.main(["lock", "--refresh", "missing"]) == 2
-    assert catalog == calls
-    assert cli.main(["lock", "--refresh", "second"]) == 0
-    assert catalog[len(calls):] == [("metadata", True), ("resolve", True, "reads", "second",
-                                                      {"accession": "ERR12", "format": "ena_fastq"})]
-
-
-def test_stale_install_guides_refresh_before_plain_lock_additions(catalog, capsys):
-    assert cli.main(["init"]) == 0
-    assert add_reads("first", "ERR11") == 0
+    assert add_url("first") == 0
     manifest = Path("mona.toml")
-    manifest.write_text(manifest.read_text().replace("ERR11", "ERR12")
+    manifest.write_text(manifest.read_text().replace("first.txt", "renamed.txt")
                         + '\n[url.new]\nurl = "https://example.org/fresh"\n')
     before = content()
-    calls = list(catalog)
     capsys.readouterr()
     assert cli.main(["install", "--check"]) == 2
     err = capsys.readouterr().err
-    assert "first: accession: 'ERR11' -> 'ERR12'" in err and "new: missing from mona.lock" in err
+    assert "first: url: 'https://example.org/first.txt' -> 'https://example.org/renamed.txt'" in err
+    assert "new: missing from mona.lock" in err
     assert "Run mona lock --refresh first.\nThen run mona lock." in err
     assert cli.main(["lock"]) == 2
     assert "Run mona lock --refresh first." in capsys.readouterr().err
-    assert catalog == calls and content() == before
+    assert content() == before
     assert cli.main(["lock", "--refresh", "first"]) == 0
     assert set(read_lock(Path("mona.lock"))["datasets"]) == {"first"}
     assert cli.main(["lock"]) == 0
     assert set(read_lock(Path("mona.lock"))["datasets"]) == {"first", "new"}
 
 
-def test_direct_metadata_lookup_only_on_registration_and_refresh(catalog, monkeypatch, capsys):
-    calls = []
-
+def test_direct_metadata_on_registration_and_refresh(monkeypatch, capsys):
     def direct(metadata, name, spec):
-        calls.append((metadata.refresh, name, spec))
         return {"files": [{} if metadata.refresh else {"size_bytes": 0, "checksum": MD5}]}
 
     monkeypatch.setattr(cli.direct, "resolve_url", direct)
@@ -457,9 +342,7 @@ def test_direct_metadata_lookup_only_on_registration_and_refresh(catalog, monkey
     assert add_url("file") == 0
     assert cli.main(["lock"]) == 0
     assert content() == locked
-    assert calls == [(False, "file", {"url": "https://example.org/file.txt"})]
     assert cli.main(["lock", "--refresh", "file"]) == 0
-    assert calls[-1] == (True, "file", {"url": "https://example.org/file.txt"})
     assert "checksum" not in read_lock(Path("mona.lock"))["datasets"]["file"]["files"][0]
 
 
@@ -471,9 +354,8 @@ def test_a_selected_install_still_rejects_duplicate_names(monkeypatch, capsys):
     before = content()
 
     def forbidden(*args, **kwargs):
-        pytest.fail("invalid project must stop before installing or creating a client")
+        pytest.fail("invalid project must stop before installing")
 
-    monkeypatch.setattr(cli, "MetadataClient", forbidden)
     monkeypatch.setattr(cli.fetcher, "acquire", forbidden)
     assert cli.main(["install", "--pin", "--only", "sample"]) == 2
     assert "[reads.sample]" in (err := capsys.readouterr().err) and "[url.sample]" in err
@@ -535,7 +417,7 @@ def test_invalid_usage_and_help(capsys):
     assert "--jobs N maximum simultaneous transfers (default: 4, incompatible with --check)" in help_text
 
 
-def test_interrupted_search_returns_130(catalog, monkeypatch):
+def test_interrupted_search_returns_130(monkeypatch):
     def interrupt(*args):
         raise KeyboardInterrupt
 

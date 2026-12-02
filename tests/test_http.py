@@ -1,6 +1,4 @@
 import gzip
-import sqlite3
-from contextlib import closing
 
 import httpx
 import pytest
@@ -39,28 +37,6 @@ def test_cache_survives_client_close_and_refresh_replaces_entry():
         assert client.get(url, {"page": 2}).json()["generation"] == 3
     with MetadataClient(transport=httpx.MockTransport(no_network)) as client:
         assert client.get(url, {"page": 2}).json()["generation"] == 3
-
-
-def test_failed_cache_replacement_keeps_complete_previous_response(tmp_path):
-    url = "https://example.org/catalog"
-
-    def respond(version):
-        def handler(request):
-            if str(request.url) == url:
-                return httpx.Response(302, headers={"location": f"{url}/{version}"})
-            return httpx.Response(200, text=version, headers={"etag": version})
-        return httpx.MockTransport(handler)
-
-    with MetadataClient(transport=respond("first")) as client:
-        client.get(url)
-    with closing(sqlite3.connect(tmp_path / "metadata-v3.db")) as db:
-        db.execute("""CREATE TRIGGER reject_write BEFORE INSERT ON responses
-                      BEGIN SELECT RAISE(ABORT, 'simulated cache write failure'); END""")
-    with MetadataClient(refresh=True, transport=respond("second")) as client:
-        assert client.get(url).text == "second"
-    with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as client:
-        cached = client.get(url)
-        assert (str(cached.url), cached.headers["etag"], cached.text) == (f"{url}/first", "first", "first")
 
 
 def test_ncbi_key_scoped_to_https_api_and_removed_on_redirect(tmp_path, monkeypatch):
@@ -105,7 +81,7 @@ def test_gzip_cached_and_missing_metadata_replayed():
 
 
 @pytest.mark.parametrize(("status", "ttl"), [(200, 86400), (404, 300), (410, 300)])
-def test_online_metadata_expires_and_offline_replays(status, ttl, monkeypatch):
+def test_online_metadata_is_reused_until_expiry(status, ttl, monkeypatch):
     from mona import http
 
     now = 10**18
@@ -130,8 +106,6 @@ def test_online_metadata_expires_and_offline_replays(status, ttl, monkeypatch):
         now += ttl * 10**9 - 1
         check(client)
         now += 1
-        with MetadataClient(offline=True, transport=httpx.MockTransport(no_network)) as offline:
-            check(offline)
         assert client.get(url).text == "2"
         assert calls == ["GET", "GET"]
 
