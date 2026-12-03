@@ -352,20 +352,22 @@ def test_real_aria_preserves_gzip_members_and_empty_files(tmp_path):
             self.end_headers()
             self.wfile.write(payload)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        with ThreadPoolExecutor(1) as background:
-            background.submit(server.serve_forever)
-            try:
-                for name, payload in bodies.items():
-                    file = distribution(name, payload, pinned=False)
-                    file["url"] = f"http://127.0.0.1:{server.server_port}/{name}"
-                    archive, _, digest = fetcher._acquire(
-                        "genome", archive_set(file), file, tmp_path, None, threading.Event()
-                    )
-                    assert archive.read_bytes() == payload
-                    assert digest == checksum(payload)
-            finally:
-                server.shutdown()
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+        ThreadPoolExecutor(1) as background,
+    ):
+        background.submit(server.serve_forever)
+        try:
+            for name, payload in bodies.items():
+                file = distribution(name, payload, pinned=False)
+                file["url"] = f"http://127.0.0.1:{server.server_port}/{name}"
+                archive, _, digest = fetcher._acquire(
+                    "genome", archive_set(file), file, tmp_path, None, threading.Event()
+                )
+                assert archive.read_bytes() == payload
+                assert digest == checksum(payload)
+        finally:
+            server.shutdown()
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("aria2c"), reason="requires POSIX signals and aria2c")
@@ -390,36 +392,38 @@ def test_real_interrupt_keeps_lock_unchanged_and_restarts_first_use(tmp_path):
                 except BrokenPipeError:
                     pass
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        with ThreadPoolExecutor(1) as background:
-            background.submit(server.serve_forever)
-            try:
-                uri = f"http://127.0.0.1:{server.server_port}/item"
-                file = {"path": "data/item/item"}
-                lock = locked(item={"category": "url", "spec": {"url": uri}, "files": [file]})
-                snapshot = json.dumps(lock).encode()
-                (tmp_path / "mona.lock").write_bytes(snapshot)
-                (tmp_path / "mona.toml").write_text(f'version=3\n[url.item]\nurl="{uri}"\n')
-                arguments = [sys.executable, "-c", "from mona.cli import main; raise SystemExit(main())", "install", "--pin"]
-                env = {**os.environ, "PYTHONPATH": str(Path(fetcher.__file__).resolve().parents[1])}
-                with subprocess.Popen(arguments, cwd=tmp_path, env=env, stderr=subprocess.PIPE) as process:
-                    if not first_chunk.wait(timeout=5):
-                        process.kill()
-                        _, error = process.communicate(timeout=5)
-                        pytest.fail(f"Transfer never started: {error!r}")
-                    process.send_signal(signal.SIGINT)
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+        ThreadPoolExecutor(1) as background,
+    ):
+        background.submit(server.serve_forever)
+        try:
+            uri = f"http://127.0.0.1:{server.server_port}/item"
+            file = {"path": "data/item/item"}
+            lock = locked(item={"category": "url", "spec": {"url": uri}, "files": [file]})
+            snapshot = json.dumps(lock).encode()
+            (tmp_path / "mona.lock").write_bytes(snapshot)
+            (tmp_path / "mona.toml").write_text(f'version=3\n[url.item]\nurl="{uri}"\n')
+            arguments = [sys.executable, "-c", "from mona.cli import main; raise SystemExit(main())", "install", "--pin"]
+            env = {**os.environ, "PYTHONPATH": str(Path(fetcher.__file__).resolve().parents[1])}
+            with subprocess.Popen(arguments, cwd=tmp_path, env=env, stderr=subprocess.PIPE) as process:
+                if not first_chunk.wait(timeout=5):
+                    process.kill()
                     _, error = process.communicate(timeout=5)
-                assert process.returncode == 130 and b"remaining unpinned files" in error
-                assert (tmp_path / "mona.lock").read_bytes() == snapshot
-                final = tmp_path / file["path"]
-                assert not final.exists()
-                finish_request.set()
-                subprocess.run(arguments, cwd=tmp_path, env=env, check=True, timeout=5)
-                assert ranges == [None, None]
-                assert final.read_bytes() == wire
-            finally:
-                finish_request.set()
-                server.shutdown()
+                    pytest.fail(f"Transfer never started: {error!r}")
+                process.send_signal(signal.SIGINT)
+                _, error = process.communicate(timeout=5)
+            assert process.returncode == 130 and b"remaining unpinned files" in error
+            assert (tmp_path / "mona.lock").read_bytes() == snapshot
+            final = tmp_path / file["path"]
+            assert not final.exists()
+            finish_request.set()
+            subprocess.run(arguments, cwd=tmp_path, env=env, check=True, timeout=5)
+            assert ranges == [None, None]
+            assert final.read_bytes() == wire
+        finally:
+            finish_request.set()
+            server.shutdown()
 
 
 @pytest.mark.skipif(not shutil.which("aria2c"), reason="aria2c executable not installed")
@@ -460,20 +464,22 @@ def test_real_aria_pinned_http_range_resume(tmp_path):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        with ThreadPoolExecutor(1) as background:
-            background.submit(server.serve_forever)
-            try:
-                file = distribution("sequence.fa.gz", wire)
-                file["url"] = f"http://127.0.0.1:{server.server_port}/sequence.fa.gz"
-                selected = fetcher.select_files(locked(file))
-                with pytest.raises(DataError, match="aria2c"):
-                    fetcher.acquire(selected, tmp_path).publish(tmp_path, pin_error=None)
-                assert list((tmp_path / ".mona").glob("*.aria2"))
-                assert not (tmp_path / file["path"]).exists()
-                available = True
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+        ThreadPoolExecutor(1) as background,
+    ):
+        background.submit(server.serve_forever)
+        try:
+            file = distribution("sequence.fa.gz", wire)
+            file["url"] = f"http://127.0.0.1:{server.server_port}/sequence.fa.gz"
+            selected = fetcher.select_files(locked(file))
+            with pytest.raises(DataError, match="aria2c"):
                 fetcher.acquire(selected, tmp_path).publish(tmp_path, pin_error=None)
-                assert any(ok and header and header.startswith(f"bytes={received}-") for ok, header in requests)
-                assert (tmp_path / file["path"]).read_bytes() == wire
-            finally:
-                server.shutdown()
+            assert list((tmp_path / ".mona").glob("*.aria2"))
+            assert not (tmp_path / file["path"]).exists()
+            available = True
+            fetcher.acquire(selected, tmp_path).publish(tmp_path, pin_error=None)
+            assert any(ok and header and header.startswith(f"bytes={received}-") for ok, header in requests)
+            assert (tmp_path / file["path"]).read_bytes() == wire
+        finally:
+            server.shutdown()

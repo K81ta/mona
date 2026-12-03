@@ -60,7 +60,7 @@ def _environment():
 
 def _run(directory, *args, code=0):
     result = subprocess.run(
-        _command(*args), cwd=directory, encoding="utf-8", capture_output=True, timeout=45,
+        _command(*args), cwd=directory, encoding="utf-8", capture_output=True, timeout=45, check=False,
         env=_environment(),
     )
     assert result.returncode == code, (result.args, result.stdout, result.stderr)
@@ -134,10 +134,12 @@ def test_two_processes_pin_distinct_inputs(tmp_path, archive):
         routes[f"/{name}.dat"] = name.encode()
         _run(tmp_path, "add", "url", f"{base}/{name}.dat", "--name", name)
 
-    with _spawn(tmp_path, "install", "--pin", "--only", "first") as first:
-        with _spawn(tmp_path, "install", "--pin", "--only", "second") as second:
-            for process in (first, second):
-                stdout, stderr = process.communicate(timeout=45)
-                assert process.returncode == 0, (process.args, stdout, stderr)
+    with (
+        _spawn(tmp_path, "install", "--pin", "--only", "first") as first,
+        _spawn(tmp_path, "install", "--pin", "--only", "second") as second,
+    ):
+        for process in (first, second):
+            stdout, stderr = process.communicate(timeout=45)
+            assert process.returncode == 0, (process.args, stdout, stderr)
 
     assert set(_lock(tmp_path)) == set(names)

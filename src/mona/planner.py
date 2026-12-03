@@ -1,7 +1,7 @@
 """Reconcile dataset declarations with locked members and their placements."""
 
-from collections.abc import Mapping
 import shlex
+from collections.abc import Mapping
 
 from .models import (
     CATEGORIES,

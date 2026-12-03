@@ -99,9 +99,9 @@ def test_gsm_excludes_siblings_and_series_accessions():
         return [pair("SRR2", "SRX2")]
 
     result, _, _ = reads.search_reads(client_for(handler), "GSM2", "ena_fastq")
-    assert result == [dict(accession="GSM2", run="SRR2", experiment="SRX2", sample="SRS1",
-                           geo_sample="GSM2", archive="ena", format="ena_fastq", file=member,
-                           size_bytes=size, checksum=f"md5:{MD5}", status="ok")
+    assert result == [{"accession": "GSM2", "run": "SRR2", "experiment": "SRX2", "sample": "SRS1",
+                       "geo_sample": "GSM2", "archive": "ena", "format": "ena_fastq", "file": member,
+                       "size_bytes": size, "checksum": f"md5:{MD5}", "status": "ok"}
                       for member, size in [("R1.fastq.gz", 100), ("R2.fastq.gz", 110)]]
 
 

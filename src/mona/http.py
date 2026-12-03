@@ -151,9 +151,8 @@ class MetadataClient:
         key = f"{method} {public_url}"
         if key in self._completed:
             return self._completed[key].raise_for_status()
-        if self.offline or not self.refresh:
-            if (cached := self._cached_response(method, key)) is not None:
-                return cached.raise_for_status()
+        if (self.offline or not self.refresh) and (cached := self._cached_response(method, key)) is not None:
+            return cached.raise_for_status()
         if self.offline:
             raise DataError(f"offline metadata cache miss: {key}")
 

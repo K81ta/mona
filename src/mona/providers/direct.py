@@ -10,7 +10,6 @@ import httpx
 from ..models import DataError, normalize_checksum
 from . import private_head
 
-
 _ALGORITHMS = {"sha-256": ("sha256", 32), "sha256": ("sha256", 32), "md5": ("md5", 16)}
 _HEAD_UNAVAILABLE = {403, 405, 501}
 

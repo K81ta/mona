@@ -12,8 +12,8 @@ from . import checksum_member, checksums, file_format, make_row, private_get
 
 API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 FTP = "https://ftp.ncbi.nlm.nih.gov/genomes/all"
-ACCESSION = re.compile(r"GC[AF]_\d{9}(?:\.\d+)?", re.I)
-MODERN = re.compile(r"(GCF_\d{9}\.\d+)-(RS_\d{4}_\d{2}(?:_\d+)?)", re.I)
+ACCESSION = re.compile(r"GC[AF]_\d{9}(?:\.\d+)?", re.IGNORECASE)
+MODERN = re.compile(r"(GCF_\d{9}\.\d+)-(RS_\d{4}_\d{2}(?:_\d+)?)", re.IGNORECASE)
 NUMERIC = re.compile(r"\d+(?:\.\d+)?")
 SOURCE = {"ncbi_refseq": ("GCF", "refseq"), "ncbi_genbank": ("GCA", "genbank")}
 
@@ -146,7 +146,7 @@ def _catalog(client, spec, query, source):
 def _archive_id(annotation, accession, species):
     if MODERN.fullmatch(annotation):
         return annotation.upper() if annotation.upper().startswith(accession + "-") else ""
-    if re.fullmatch(r"RS_\d{4}_\d{2}(?:_\d+)?", annotation, re.I):
+    if re.fullmatch(r"RS_\d{4}_\d{2}(?:_\d+)?", annotation, re.IGNORECASE):
         return f"{accession}-{annotation.upper()}"
     if NUMERIC.fullmatch(annotation):
         return annotation

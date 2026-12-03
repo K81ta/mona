@@ -1,15 +1,14 @@
 import hashlib
-from importlib.metadata import version
 import json
-from pathlib import Path
 import threading
 import tomllib
+from importlib.metadata import version
+from pathlib import Path
 
 import pytest
 
 from mona import cli
 from mona.models import DataError, read_lock
-
 
 MD5 = "md5:" + "5a" * 16
 SUMMARY_HEADER = "name\truns\tfiles\tknown_bytes\tunknown_size_files\tunpinned_files\tdestination"

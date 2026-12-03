@@ -4,7 +4,6 @@ import pytest
 
 from mona import cli, fetcher, models, planner
 
-
 FTP = "ftp://example.org/download"
 PAYLOAD = b"expected bytes"
 SHA256 = "sha256:" + hashlib.sha256(PAYLOAD).hexdigest()

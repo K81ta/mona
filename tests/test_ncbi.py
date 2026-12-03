@@ -5,7 +5,6 @@ from mona.models import DataError
 from mona.planner import plan
 from mona.providers import ProviderClient, ncbi
 
-
 REF = "GCF_002263795.3"
 OLD = "GCF_002263795.1"
 GEN = "GCA_002263795.4"
