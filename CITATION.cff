@@ -6,5 +6,6 @@ authors:
   - alias: "K81ta"
 version: "0.4.0"
 date-released: "2026-12-02"
-url: "https://github.com/K81ta/mona/releases/tag/v0.4.0"
+repository-code: "https://github.com/K81ta/mona"
+url: "https://k81ta.github.io/mona/"
 license: MIT
