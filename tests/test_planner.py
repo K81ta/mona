@@ -1,12 +1,11 @@
-from copy import deepcopy
 import hashlib
 import tomllib
+from copy import deepcopy
 
 import pytest
 
 from mona.models import SpecError, dump_lock
 from mona.planner import lock_differences, locked_matches, plan, summarize
-
 
 MD5 = "md5:" + "1" * 32
 SHA = "sha256:" + "2" * 64

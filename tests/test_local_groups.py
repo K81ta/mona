@@ -4,8 +4,14 @@ from pathlib import Path
 import pytest
 
 from mona import cli
-from mona.models import SpecError, dump_lock, normalize_manifest, read_lock, read_manifest, validate_lock
-
+from mona.models import (
+    SpecError,
+    dump_lock,
+    normalize_manifest,
+    read_lock,
+    read_manifest,
+    validate_lock,
+)
 
 LEFT = "raw/sample_R1.dat"
 RIGHT = "raw/sample_R2.dat"

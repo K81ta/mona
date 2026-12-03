@@ -3,8 +3,16 @@
 import re
 from html.parser import HTMLParser
 
-from . import catalog_text, checksum_member, checksums, file_format, make_row, metadata_matches, normalized
 from ..models import DataError
+from . import (
+    catalog_text,
+    checksum_member,
+    checksums,
+    file_format,
+    make_row,
+    metadata_matches,
+    normalized,
+)
 
 FTP = "https://ftp.ebi.ac.uk/pub/databases/gencode"
 SPECIES = (("human", "Homo sapiens", 9606), ("mouse", "Mus musculus", 10090))
@@ -45,7 +53,7 @@ def search(client, spec, query=None):
         wanted = str(spec.get("release", "")).upper().removeprefix("V")
         if not wanted:
             for value in (str(spec.get("annotation", "")), (query or "") if query not in ("9606", "10090") else ""):
-                match = re.fullmatch(r"(?:gencode[. ]|v)?v?(M?\d+[A-Z]?)", value, re.I)
+                match = re.fullmatch(r"(?:gencode[. ]|v)?v?(M?\d+[A-Z]?)", value, re.IGNORECASE)
                 if match:
                     wanted = match[1].upper()
                     break
@@ -55,7 +63,7 @@ def search(client, spec, query=None):
             continue
         history = ReleaseHistory()
         history.feed(client.get(f"https://www.gencodegenes.org/{organism}/releases.html").text)
-        releases = [row for row in history.rows if re.fullmatch(r"M?\d+[a-z]?", row[1], re.I)]
+        releases = [row for row in history.rows if re.fullmatch(r"M?\d+[a-z]?", row[1], re.IGNORECASE)]
         if not releases:
             raise DataError(f"No releases in the GENCODE {organism} release history")
         for row in releases if wanted else releases[:1]:
@@ -63,8 +71,8 @@ def search(client, spec, query=None):
             if wanted and wanted != release.upper():
                 continue
             directory = f"{FTP}/Gencode_{organism}/release_{release}"
-            metadata = dict(provider="gencode", unit=_unit(organism, release), species=species, taxon=taxon,
-                            assembly=assembly, release=release, annotation=f"GENCODE {release}")
+            metadata = {"provider": "gencode", "unit": _unit(organism, release), "species": species, "taxon": taxon,
+                        "assembly": assembly, "release": release, "annotation": f"GENCODE {release}"}
             aliases = {"species": [organism], "assembly": [assembly.split(".p")[0]],
                        "annotation": [release, "v" + release, "gencode.v" + release],
                        "release": ["v" + release]}
@@ -91,7 +99,7 @@ def _unit(organism, release):
 
 def locate(client, resolved, member):
     release = resolved.get("release", "")
-    if not re.fullmatch(r"M?\d+[a-z]?", release, re.I):
+    if not re.fullmatch(r"M?\d+[a-z]?", release, re.IGNORECASE):
         return None
     organism = "mouse" if release.upper().startswith("M") else "human"
     if resolved.get("distribution") != _unit(organism, release):

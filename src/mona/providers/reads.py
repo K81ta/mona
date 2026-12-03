@@ -1,7 +1,7 @@
 """Resolve public sequencing runs and their archive-distributed files."""
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
@@ -174,15 +174,15 @@ def _time(value):
             timestamp = float(value)
             if timestamp >= 10**12:
                 timestamp /= 1000
-            return datetime.fromtimestamp(timestamp, timezone.utc)
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            return datetime.fromtimestamp(timestamp, UTC)
+        parsed = datetime.fromisoformat(str(value))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except (ValueError, OverflowError, OSError):
         return None
 
 
 def _expired(url, explicit=None):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if explicit:
         expiry = _time(explicit)
         if expiry is None or expiry <= now:
@@ -194,7 +194,7 @@ def _expired(url, explicit=None):
     for prefix in ("x-amz-", "x-goog-"):
         try:
             date = datetime.strptime(query[prefix + "date"], "%Y%m%dT%H%M%SZ")
-            expires = date.replace(tzinfo=timezone.utc) + timedelta(seconds=int(query[prefix + "expires"]))
+            expires = date.replace(tzinfo=UTC) + timedelta(seconds=int(query[prefix + "expires"]))
             if expires <= now:
                 return True
         except (KeyError, ValueError, OverflowError):
@@ -205,7 +205,7 @@ def _expired(url, explicit=None):
 def _normalized_member(run, name, url):
     return (name in (run, run + ".sra") and not re.search(
         r"sra[-_]?lite|no[-_]?qual|(?:^|[/_.-])lite(?:[/_.-]|$)",
-        unquote(_url_parts(url).netloc + _url_parts(url).path), re.I))
+        unquote(_url_parts(url).netloc + _url_parts(url).path), re.IGNORECASE))
 
 
 def _file(filename, url, size, md5, *, sha256=None, temporary=False):
@@ -288,9 +288,7 @@ def _public_original(client, node, *, fresh=False):
     urls = [direct] if direct else []
     for alternative in node.findall("Alternatives"):
         url = alternative.get("url", "")
-        if url.startswith("s3://"):
-            urls.append(url)
-        elif (
+        if url.startswith("s3://") or (
             alternative.get("access_type", "").lower() in {"anonymous", "public"}
             and url
         ):

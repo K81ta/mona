@@ -4,9 +4,18 @@ import csv
 import re
 from pathlib import PurePosixPath
 
-from . import (catalog_text, checksum_member, checksums, file_format, make_row,
-               metadata_matches, normalized, private_get, safe_relative)
 from ..models import DataError
+from . import (
+    catalog_text,
+    checksum_member,
+    checksums,
+    file_format,
+    make_row,
+    metadata_matches,
+    normalized,
+    private_get,
+    safe_relative,
+)
 
 FTP = "https://ftp.ensembl.org/pub"
 REST = "https://rest.ensembl.org"
@@ -69,8 +78,8 @@ def _legacy(client, spec, release, query):
     for species, taxon, assembly, accession, names in genomes:
         root = f"{FTP}/release-{release}"
         unit = _numbered_unit(release, species, assembly)
-        metadata = dict(provider="ensembl", species=species, taxon=int(taxon), assembly=assembly,
-                        release=release, annotation=release, unit=unit)
+        metadata = {"provider": "ensembl", "species": species, "taxon": int(taxon), "assembly": assembly,
+                    "release": release, "annotation": release, "unit": unit}
         aliases = {"species": names, "assembly": [accession], "annotation": [f"Ensembl {release}"]}
         if not metadata_matches(metadata, {k: v for k, v in spec.items() if k != "format"}, aliases):
             continue
@@ -134,9 +143,9 @@ def _indexed_assembly(client, spec, release, query):
             accession = f"{source}_{first}{second}{third}.{revision}"
             if accession != assembly["accession_id"]:
                 raise DataError(f"Ensembl FTP root does not match assembly {assembly['accession_id']}")
-            metadata = dict(provider="ensembl", release=release, assembly=assembly["name"],
-                            species=hit["scientific_name"], taxon=int(hit["taxonomy_id"]),
-                            annotation=version, unit=_integrated_unit(release, accession, provider, version))
+            metadata = {"provider": "ensembl", "release": release, "assembly": assembly["name"],
+                        "species": hit["scientific_name"], "taxon": int(hit["taxonomy_id"]),
+                        "annotation": version, "unit": _integrated_unit(release, accession, provider, version)}
             aliases = {"species": [hit.get("common_name")], "assembly": alias,
                        "taxon": [hit.get("species_taxonomy_id")],
                        "annotation": [hit.get("annotation_provider"), provider, version.replace("_", "-")]}
@@ -214,10 +223,10 @@ def _calendar(client, spec, release, query):
                 if not versions:
                     continue
                 version = max(versions)
-                metadata = dict(provider="ensembl", release=release,
-                                taxon=int(organism["taxid"]), species=organism["scientific_name"],
-                                assembly=assembly["name"], annotation=version,
-                                unit=_integrated_unit(release, accession, provider, version))
+                metadata = {"provider": "ensembl", "release": release,
+                            "taxon": int(organism["taxid"]), "species": organism["scientific_name"],
+                            "assembly": assembly["name"], "annotation": version,
+                            "unit": _integrated_unit(release, accession, provider, version)}
                 aliases = {"species": [key, organism.get("common_name"), item.get("scientific_name")],
                            "assembly": [accession, assembly["name"].split(".p")[0]],
                            "annotation": [provider, version.replace("_", "-"), f"{provider}/{version}"],

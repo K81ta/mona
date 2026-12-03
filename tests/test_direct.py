@@ -8,7 +8,6 @@ from mona.http import MetadataClient
 from mona.models import DataError
 from mona.providers.direct import resolve_url
 
-
 SPEC = {"url": "https://example.org/data.gz"}
 
 

@@ -1,13 +1,13 @@
 """Manage reference genomes, annotations, sequencing reads and project input files."""
 
 import argparse
-from contextlib import ExitStack
-from importlib.metadata import version
 import os
-from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+from contextlib import ExitStack
+from importlib.metadata import version
+from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
 
@@ -18,7 +18,6 @@ from . import fetcher, models, planner, providers
 from .http import MetadataClient
 from .models import DataError, SpecError
 from .providers import direct
-
 
 REFERENCE_COLUMNS = ("provider", "species", "taxon", "assembly", "release", "annotation", "format", "file")
 READ_COLUMNS = ("accession", "run", "experiment", "sample", "geo_sample", "archive", "format", "file",
