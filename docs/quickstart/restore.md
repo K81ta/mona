@@ -1,6 +1,6 @@
 # Restore a checkout
 
-Use [mona v0.4.0](install.md) in the directory containing `mona.toml` and its fully pinned `mona.lock` from the same Git revision. Put any separately supplied local files at their declared paths. If you already have your project files, [install the inputs](#install-the-inputs).
+Use [mona v0.4.1](install.md) in the directory containing `mona.toml` and its fully pinned `mona.lock` from the same Git revision. Put any separately supplied local files at their declared paths. If you already have your project files, [install the inputs](#install-the-inputs).
 
 ## Get the mitochondrial example { #get-example }
 

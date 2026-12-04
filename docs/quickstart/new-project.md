@@ -1,6 +1,6 @@
 # Pin inputs for an analysis
 
-Record a human mitochondrial FASTA at `refs/mt.fa.gz` so another checkout can restore it. [Install mona v0.4.0](install.md) and start in an empty project.
+Record a human mitochondrial FASTA at `refs/mt.fa.gz` so another checkout can restore it. [Install mona v0.4.1](install.md) and start in an empty project.
 
 ## Declare the reference
 

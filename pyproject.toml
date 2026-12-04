@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mona-biodata"
-version = "0.4.0"
+version = "0.4.1"
 description = "A declarative package manager for biological reference data and sequencing reads"
 readme = "README.md"
 license = "MIT"
