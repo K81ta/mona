@@ -4,7 +4,7 @@ Prepare a new revision of your analysis when you change a file selection or dest
 
 ## Change the path of the mitochondrial FASTA { #refresh-an-input }
 
-With [mona v0.4.0](../quickstart/install.md), download the tagged manifest and lock into a fresh directory. Commit a baseline so you can inspect exactly what changes.
+With [mona v0.4.1](../quickstart/install.md), download the tagged manifest and lock into a fresh directory. Commit a baseline so you can inspect exactly what changes.
 
 ```sh
 mkdir mt-update

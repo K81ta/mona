@@ -1,6 +1,8 @@
 # Look up CLI commands
 
-Use these commands with **mona v0.4.0** and schema 3. Search from any directory. For `add`, `lock`, and `install`, mona walks up to the nearest `mona.toml`. Relative paths start in the directory containing that manifest. Append `--help` to a command or subcommand to list its arguments.
+Use these commands with **mona v0.4.1** and schema 3. Search from any directory. For `add`, `lock`, and `install`, mona walks up to the nearest `mona.toml`. Relative paths start in the directory containing that manifest. Append `--help` to a command or subcommand to list its arguments.
+
+Use `mona --version` (or `mona -V`) to print the installed version.
 
 ## Initialize a project
 

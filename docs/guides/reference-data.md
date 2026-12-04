@@ -1,6 +1,6 @@
 # Get a genome or annotation
 
-[Install mona v0.4.0](../quickstart/install.md), then choose a recipe. Start each example in a new directory. Reference searches print one TSV row per distribution member. The `file` column gives the value to copy into `--file`.
+[Install mona v0.4.1](../quickstart/install.md), then choose a recipe. Start each example in a new directory. Reference searches print one TSV row per distribution member. The `file` column gives the value to copy into `--file`.
 
 ## Get a genome from an NCBI assembly { #ncbi-genome }
 

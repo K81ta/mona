@@ -1,11 +1,11 @@
 # Cite mona
 
-Cite the release you used in your analysis. K81ta released [mona v0.4.0](https://github.com/K81ta/mona/releases/tag/v0.4.0) on December 2, 2026.
+Cite the release you used in your analysis. K81ta released [mona v0.4.1](https://github.com/K81ta/mona/releases/tag/v0.4.1) on December 4, 2026.
 
 <div class="mona-record" markdown="1">
 
 ```text
-K81ta (2026). mona (Version 0.4.0) [Computer software]. https://github.com/K81ta/mona/releases/tag/v0.4.0
+K81ta (2026). mona (Version 0.4.1) [Computer software]. https://github.com/K81ta/mona/releases/tag/v0.4.1
 ```
 
 </div>

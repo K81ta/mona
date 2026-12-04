@@ -36,7 +36,7 @@ nav = [
 
 [project.extra]
 homepage = "index.html"
-release_tag = "v0.4.0"
+release_tag = "v0.4.1"
 generator = false
 
 [project.theme]
