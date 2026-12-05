@@ -1,6 +1,6 @@
 # Read a lockfile
 
-`mona.lock` is a UTF-8 JSON snapshot of the files at the paths in `mona.toml`. Run `mona lock` to create or replace it. Locking reads local files and makes no source requests.
+`mona.lock` is a UTF-8 JSON snapshot of the files at the paths in `mona.toml`. mona v0.5.0 requires the top-level integer `"lock_version": 4` when it reads a lock. Run `mona lock` to create or replace the file. Locking reads local files and makes no source requests.
 
 ## Follow one file from the manifest to the lock { #mt-record }
 
@@ -8,6 +8,7 @@ Every key in `files` equals the corresponding manifest `out`. Here is the record
 
 ```json
 {
+  "lock_version": 4,
   "files": {
     "refs/mt.fa.gz": {
       "source": {
@@ -33,6 +34,7 @@ Every key in `files` equals the corresponding manifest `out`. Here is the record
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |
+| `lock_version` | Integer | Required at the top level. The value must be `4`. |
 | `files` | Object | Required. Records keyed by project-relative output path. An empty project has an empty object. |
 | `source` | Object | Required in each record. The concrete source from the corresponding manifest entry. |
 | `size_bytes` | Nonnegative integer | Required in each record. Measured size in bytes. |

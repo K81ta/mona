@@ -18,6 +18,7 @@ class DataError(RuntimeError):
     """An I/O or remote data operation failed."""
 
 
+SCHEMA_VERSION = 4
 REFERENCE_PROVIDERS = ("ncbi_refseq", "ncbi_genbank", "ensembl", "gencode")
 READ_FORMATS = ("ena_fastq", "submitted", "sra")
 ACCESSION = re.compile(r"(?:GSE|GSM|PRJNA|PRJEB|PRJDB|[SED]R[PXRS]|SAMN|SAMEA|SAMD)[0-9]+")
@@ -66,6 +67,15 @@ def _keys(table, required, field, optional=()):
         errors.append(f"missing required fields: {', '.join(sorted(missing))}")
     if errors:
         raise SpecError(f"{field} has {'; '.join(errors)}")
+
+
+def _versioned_payload(value, field, version_key, payload_key):
+    table = _table(value, field)
+    _keys(table, (version_key, payload_key), field)
+    version = table[version_key]
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise SpecError(f"{field}.{version_key} must be integer {SCHEMA_VERSION}")
+    return table[payload_key]
 
 
 def _string(value, field):
@@ -285,8 +295,7 @@ def loads_manifest(content, *, project=None):
         document = tomllib.loads(content)
     except (ValueError, RecursionError) as exc:
         raise SpecError(f"invalid mona.toml: {exc}") from exc
-    _keys(document, ("input",), "manifest")
-    entries = document["input"]
+    entries = _versioned_payload(document, "manifest", "version", "input")
     if not isinstance(entries, list):
         raise SpecError("input must be an array of tables")
     return validate_entries(entries, project=project)
@@ -342,9 +351,8 @@ def loads_lock(content, *, project=None):
         raise
     except (ValueError, RecursionError) as exc:
         raise SpecError(f"invalid mona.lock JSON: {exc}") from exc
-    lock = _table(lock, "lock")
-    _keys(lock, ("files",), "lock")
-    return _validate_records(lock["files"], project)
+    files = _versioned_payload(lock, "lock", "lock_version", "files")
+    return _validate_records(files, project)
 
 
 def read_lock(path):
@@ -354,4 +362,5 @@ def read_lock(path):
 
 def serialize_lock(records):
     """Serialize records by output path, with fixed record and source field order."""
-    return json.dumps({"files": _validate_records(records)}, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+    lock = {"lock_version": SCHEMA_VERSION, "files": _validate_records(records)}
+    return json.dumps(lock, ensure_ascii=False, allow_nan=False, indent=2) + "\n"

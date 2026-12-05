@@ -180,7 +180,8 @@ def _init():
         if os.path.lexists(path):
             _diagnostic(f"{path} already exists")
             return 0
-        _commit(path, "input = []\n", unchanged=lambda: not os.path.lexists(path))
+        doc = _new_manifest(tomlkit.array())
+        _commit(path, tomlkit.dumps(doc), unchanged=lambda: not os.path.lexists(path))
     _diagnostic(f"created {path}")
     return 0
 
@@ -200,10 +201,13 @@ def _field_changes(old, new):
     )
 
 
+def _new_manifest(inputs):
+    return tomlkit.document().add("version", models.SCHEMA_VERSION).add("input", inputs)
+
+
 def _append_entries(content, entries):
     if content is None:
-        doc = tomlkit.document()
-        doc.add("input", tomlkit.aot())
+        doc = _new_manifest(tomlkit.aot())
     else:
         try:
             doc = tomlkit.parse(content.decode("utf-8"))

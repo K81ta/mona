@@ -25,7 +25,7 @@ Use mona, a bioinformatics data package manager, to declare the references, sequ
 
 ## Install mona
 
-Use Python 3.11 or later and install from the source checkout to follow these examples. The file-based project format documented here is unreleased. [Set up mona with Pixi, uv, or pip](quickstart/install.md)
+These examples document project file format 4 in the unreleased v0.5.0 checkout. Use Python 3.11 or later and install from that checkout. [Set up mona with Pixi, uv, or pip](quickstart/install.md)
 
 ## Compare the declaration with the lock
 
@@ -37,6 +37,8 @@ The manifest names the exact human mitochondrial FASTA from Ensembl release 116.
 `mona.toml` · Declare the input
 
 ```toml
+version = 4
+
 [[input]]
 out = "refs/mt.fa.gz"
 
@@ -58,7 +60,7 @@ url = "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapie
 
 `mona.lock` · Record the bytes
 
-Size and digest from the `files["refs/mt.fa.gz"]` record. The record also includes the declared `source`.
+Excerpt from the `files["refs/mt.fa.gz"]` record. The record also contains the declared `source`. The full lock includes the top-level `"lock_version": 4` field. [Read the complete lock](reference/lockfile.md#mt-record)
 
 ```json
 {

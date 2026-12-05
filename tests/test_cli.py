@@ -21,11 +21,15 @@ def project(tmp_path, monkeypatch):
 
 
 def manifest():
-    return tomllib.loads(MANIFEST.read_text())["input"]
+    document = tomllib.loads(MANIFEST.read_text())
+    assert document["version"] == 4
+    return document["input"]
 
 
 def lock_records():
-    return json.loads(LOCK.read_bytes())["files"]
+    document = json.loads(LOCK.read_bytes())
+    assert document["lock_version"] == 4
+    return document["files"]
 
 
 def digest(data):
@@ -42,18 +46,18 @@ def forbidden(*args, **kwargs):
 
 def test_init_creates_only_empty_manifest_in_current_directory(project, monkeypatch, capsys):
     assert cli.main(["init"]) == 0
-    assert MANIFEST.read_bytes() == b"input = []\n"
+    assert MANIFEST.read_bytes() == b"version = 4\ninput = []\n"
     assert not LOCK.exists()
-    MANIFEST.write_text("input = [] # notes\n")
+    MANIFEST.write_text("version = 4\ninput = [] # notes\n")
     assert cli.main(["init"]) == 0
     assert "already exists" in capsys.readouterr().err
-    assert MANIFEST.read_text() == "input = [] # notes\n"
+    assert MANIFEST.read_text() == "version = 4\ninput = [] # notes\n"
     nested = project / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
     assert cli.main(["init"]) == 0
     assert manifest() == []
-    assert (project / MANIFEST).read_text() == "input = [] # notes\n"
+    assert (project / MANIFEST).read_text() == "version = 4\ninput = [] # notes\n"
 
 
 def test_add_local_bootstraps_project_before_files_exist_then_reuses_input(project, monkeypatch, capsys):
@@ -82,9 +86,10 @@ def test_add_local_bootstraps_project_before_files_exist_then_reuses_input(proje
     '[[input]] # list notes\nout = "sample"\nsource = {kind = "local"}\n',
 ])
 def test_add_preserves_handwritten_manifest_comments(initial):
-    MANIFEST.write_text(initial)
+    MANIFEST.write_text("version = 4 # schema notes\n" + initial)
     assert cli.main(["add", "local", "new"]) == 0
     assert manifest()[-1] == {"out": "new", "source": {"kind": "local"}}
+    assert "version = 4 # schema notes" in MANIFEST.read_text()
     assert "# list notes" in MANIFEST.read_text()
 
 
@@ -104,7 +109,7 @@ def test_add_validates_the_whole_batch_and_does_not_read_lock(monkeypatch, capsy
 
 
 def test_add_manifest_schema_error_stops_before_metadata(monkeypatch, capsys):
-    before = b'[[input]]\nout = "a"\nsource = {kind = "local", checksum = "unknown"}\n'
+    before = b'version = 4\n[[input]]\nout = "a"\nsource = {kind = "local", checksum = "unknown"}\n'
     MANIFEST.write_bytes(before)
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
     assert cli.main(["add", "reads", "SRR1039508"]) == 2
@@ -169,8 +174,8 @@ def test_lock_is_deterministic_offline_and_retains_previous_lock_on_failure(monk
     assert lock_records()["z.txt"] == {"source": source_url(), "size_bytes": 19, "sha256": digest(b"file placed by hand")}
     assert capsys.readouterr().out.endswith(f"out\tsize_bytes\tsha256\na.txt\t0\t{digest(b'')}\nz.txt\t19\t{digest(b'file placed by hand')}\n")
     before = LOCK.read_bytes()
-    blocks = MANIFEST.read_text().split("[[input]]\n")[1:]
-    MANIFEST.write_text("".join("[[input]]\n" + block for block in reversed(blocks)))
+    header, *blocks = MANIFEST.read_text().split("[[input]]\n")
+    MANIFEST.write_text(header + "".join("[[input]]\n" + block for block in reversed(blocks)))
     assert cli.main(["lock"]) == 0
     assert LOCK.read_bytes() == before
     Path("z.txt").unlink()
@@ -207,7 +212,8 @@ def test_stale_install_preflights_globally_and_reports_all_changed_fields(monkey
         Path(out).write_bytes(out.encode())
     assert cli.main(["lock"]) == 0
     old_lock = LOCK.read_bytes()
-    MANIFEST.write_text('''[[input]]
+    MANIFEST.write_text('''version = 4
+[[input]]
 out = "A"
 source = {kind = "url", url = "https://example.org/changed", checksum = "md5:00000000000000000000000000000000"}
 [[input]]
@@ -327,7 +333,10 @@ def test_check_does_not_use_parent_lock_for_nested_project(monkeypatch, capsys):
 
 def test_invalid_lock_fails_before_transfer_or_file_check(monkeypatch, capsys):
     assert cli.main(["add", "local", "file"]) == 0
-    LOCK.write_text('{"files": {"file": {"source": {"kind": "local"}, "size_bytes": 0, "sha256": "bad"}}}')
+    LOCK.write_text(json.dumps({
+        "lock_version": 4,
+        "files": {"file": {"source": {"kind": "local"}, "size_bytes": 0, "sha256": "bad"}},
+    }))
     monkeypatch.setattr(cli.fetcher, "install", forbidden)
     monkeypatch.setattr(cli.fetcher, "check", forbidden)
     for command in (["install"], ["check"]):

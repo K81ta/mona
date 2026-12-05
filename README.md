@@ -9,6 +9,8 @@ mona is a data package manager for bioinformatics projects. Declare public archi
 
 ## How it works
 
+mona v0.5.0 uses project file format 4. The manifest starts with `version = 4`, and the lock contains `"lock_version": 4` at the top level.
+
 - `mona add` writes one recipe per file to `mona.toml`. It expands archive selections to exact members without downloading dataset files. For a private input, declare its path and supply the file separately.
 - `mona install` obtains missing remote files. For files already recorded in `mona.lock`, it verifies the size and SHA-256 before reusing or placing them.
 - `mona lock` measures the files at their declared paths and records each source, byte size, and SHA-256. It hashes the bytes your analysis opens, including the compression wrapper of a `.gz` file.
@@ -16,7 +18,7 @@ mona is a data package manager for bioinformatics projects. Declare public archi
 
 ## Quickstart
 
-These examples use the file-based format in this source checkout. Install from the repository with Python 3.11 or later to follow them. Published packages may still use the earlier format. [Installation guide](docs/quickstart/install.md)
+These examples use the file-based format in the unreleased v0.5.0 checkout. Install from the repository with Python 3.11 or later to follow them. For a published package, use the documentation for that release. [Installation guide](docs/quickstart/install.md)
 
 In a new analysis directory, register the human mitochondrial FASTA from Ensembl release 116, install it, and record the downloaded bytes.
 

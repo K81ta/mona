@@ -15,7 +15,9 @@ One manifest entry describes one file the analysis opens. Each `[[input]]` has a
 | `mona.toml` | One explicit acquisition recipe per file, including separately supplied local files. | Normally `mona add`, or an editor, script, or AI writing the same format |
 | `mona.lock` | One record per `out`, containing the concrete source from the declaration, measured byte size, and measured SHA-256. | `mona lock` |
 
-When reading either file, validate it against its schema, including the fields for each source kind. Report unknown keys and missing required fields as schema errors and exit unsuccessfully before transferring data or writing files.
+mona v0.5.0 uses format 4 for both files. Require the top-level integer `version = 4` in `mona.toml` alongside `input`. Require the top-level integer `"lock_version": 4` in `mona.lock` alongside `files`. An empty manifest contains `version = 4` and `input = []`. An empty lock contains `"lock_version": 4` and `"files": {}`.
+
+When reading either file, validate it against its schema, including the version field and the fields for each source kind. Report missing, non-integer, or incorrect version values, unknown keys, and missing required fields as schema errors and exit unsuccessfully before transferring data or writing files.
 
 Hash the bytes that the analysis opens, including the compression wrapper for a `.gz` file. The source tells a new checkout how to obtain that file. These two project files and the data at the declared paths supply all persistent state. A researcher can lock files placed by hand and verify files copied from another machine.
 
@@ -81,6 +83,8 @@ Report success only if every selected remote file was retrieved and matched. On 
 For example, `mona add local fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz` writes two independent entries.
 
 ```toml
+version = 4
+
 [[input]]
 out = "fastq/sample_R1.fastq.gz"
 source = { kind = "local" }
@@ -93,6 +97,8 @@ source = { kind = "local" }
 To switch to public reads, an editor or tool changes the two source fields. This example uses run `SRR1039508`.
 
 ```toml
+version = 4
+
 [[input]]
 out = "fastq/sample_R1.fastq.gz"
 source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_1.fastq.gz" }

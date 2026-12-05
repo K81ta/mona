@@ -33,13 +33,15 @@ def record(source=LOCAL, size_bytes=77, sha256=SHA256):
 
 
 def lock_json(files):
-    return json.dumps({"files": files}).encode()
+    return json.dumps({"lock_version": 4, "files": files}).encode()
 
 
 def test_manifest_reads_one_file_per_entry(tmp_path):
     path = tmp_path / "mona.toml"
     path.write_text(
         """
+        version = 4
+
         [[input]]
         out = "data/cow genome ★"
         source = { kind = "local" }
@@ -56,20 +58,27 @@ def test_manifest_reads_one_file_per_entry(tmp_path):
         encoding="utf-8",
     )
     assert read_manifest(path) == {"data/cow genome ★": LOCAL, "data/copy": LOCAL, "reads/renamed.fastq.gz": READS}
-    assert loads_manifest(b"input = []") == {}
-    assert loads_manifest(b'input = [{ out = "a", source = { kind = "local" } }]') == {"a": LOCAL}
+    assert loads_manifest(b"version = 4\ninput = []") == {}
+    assert loads_manifest(b'version = 4\ninput = [{ out = "a", source = { kind = "local" } }]') == {"a": LOCAL}
 
 
 @pytest.mark.parametrize(("manifest", "message"), [
-    (b"", "missing required fields: input"),
-    (b"version = 3", "unknown keys: version"),
-    (b'input = []\ndirectory = "inputs"', "unknown keys: directory"),
-    (b"input = {}\n", "array of tables"),
-    (b"input = [1]", "must be an object or table"),
-    (b"input = []\ninput = []", "invalid mona.toml"),
+    (b"", "missing required fields: input, version"),
+    (b"input = []", "missing required fields: version"),
+    (b"version = 4", "missing required fields: input"),
+    (b'version = 3\ndirectory = "inputs"', "unknown keys: directory.*missing required fields: input"),
+    (b"version = 3\ninput = []", r"manifest\.version must be integer 4"),
+    (b"version = 5\ninput = []", r"manifest\.version must be integer 4"),
+    (b"version = true\ninput = []", r"manifest\.version must be integer 4"),
+    (b"version = 4.0\ninput = []", r"manifest\.version must be integer 4"),
+    (b'version = "4"\ninput = []', r"manifest\.version must be integer 4"),
+    (b'version = 4\ninput = []\ndirectory = "inputs"', "unknown keys: directory"),
+    (b"version = 4\ninput = {}\n", "array of tables"),
+    (b"version = 4\ninput = [1]", "must be an object or table"),
+    (b"version = 4\ninput = []\ninput = []", "invalid mona.toml"),
     (b"input = [\xff]", "invalid mona.toml"),
-    (b'[[input]]\nsource = {kind = "local"}', "missing required fields: out"),
-    (b'[[input]]\nout = "a"\npath = "b"', "unknown keys: path.*missing required fields: source"),
+    (b'version = 4\n[[input]]\nsource = {kind = "local"}', "missing required fields: out"),
+    (b'version = 4\n[[input]]\nout = "a"\npath = "b"', "unknown keys: path.*missing required fields: source"),
 ])
 def test_manifest_schema_and_toml_errors(manifest, message):
     with pytest.raises(SpecError, match=message):
@@ -233,7 +242,8 @@ def test_deterministic_json_round_trip(tmp_path):
     serialized = serialize_lock(files)
     assert serialized.endswith("\n")
     parsed = json.loads(serialized)
-    assert list(parsed) == ["files"]
+    assert list(parsed) == ["lock_version", "files"]
+    assert parsed["lock_version"] == 4
     assert list(parsed["files"]) == ["a-url", "data/β.gz", "empty"]
     assert parsed["files"] == files
     reversed_fields = {
@@ -245,21 +255,30 @@ def test_deterministic_json_round_trip(tmp_path):
     path.write_text(serialized, encoding="utf-8")
     assert read_lock(path) == files
     assert serialize_lock(loads_lock(serialized)) == serialized
-    assert loads_lock(b'{"files": {}}') == {}
+    assert loads_lock(b'{"files": {}, "lock_version": 4}') == {}
 
 
 @pytest.mark.parametrize(("lock", "message"), [
     (b"", "invalid mona.lock JSON"),
     (b"[]", "must be an object or table"),
-    (b"{}", "missing required fields: files"),
-    (b'{"files": [], "lock_version": 3}', "unknown keys: lock_version"),
-    (b'{"files": []}', "must be an object or table"),
-    (b'{"files": {"a": {}}}', "missing required fields: sha256, size_bytes, source"),
-    (b'{"files": {}, "files": {}}', "duplicate JSON key"),
-    (b'{"files": {"a": {}, "a": {}}}', "duplicate JSON key"),
-    (b'{"files": {"a": {"source": {"kind": "local", "kind": "url"}}}}', "duplicate JSON key"),
-    (b'{"files": {"a": {"size_bytes": NaN}}}', "invalid JSON constant"),
-    (b'{"files": {"a": {"size_bytes": Infinity}}}', "invalid JSON constant"),
+    (b"{}", "missing required fields: files, lock_version"),
+    (b'{"files": {}}', "missing required fields: lock_version"),
+    (b'{"lock_version": 4}', "missing required fields: files"),
+    (b'{"lock_version": 3, "datasets": {}}', "unknown keys: datasets.*missing required fields: files"),
+    (b'{"lock_version": 3, "files": {}}', r"lock\.lock_version must be integer 4"),
+    (b'{"lock_version": 5, "files": {}}', r"lock\.lock_version must be integer 4"),
+    (b'{"lock_version": true, "files": {}}', r"lock\.lock_version must be integer 4"),
+    (b'{"lock_version": 4.0, "files": {}}', r"lock\.lock_version must be integer 4"),
+    (b'{"lock_version": "4", "files": {}}', r"lock\.lock_version must be integer 4"),
+    (b'{"lock_version": 4, "files": {}, "datasets": {}}', "unknown keys: datasets"),
+    (b'{"lock_version": 4, "files": []}', "must be an object or table"),
+    (b'{"lock_version": 4, "files": {"a": {}}}', "missing required fields: sha256, size_bytes, source"),
+    (b'{"lock_version": 4, "lock_version": 4, "files": {}}', "duplicate JSON key"),
+    (b'{"lock_version": 4, "files": {}, "files": {}}', "duplicate JSON key"),
+    (b'{"lock_version": 4, "files": {"a": {}, "a": {}}}', "duplicate JSON key"),
+    (b'{"lock_version": 4, "files": {"a": {"source": {"kind": "local", "kind": "url"}}}}', "duplicate JSON key"),
+    (b'{"lock_version": 4, "files": {"a": {"size_bytes": NaN}}}', "invalid JSON constant"),
+    (b'{"lock_version": 4, "files": {"a": {"size_bytes": Infinity}}}', "invalid JSON constant"),
 ])
 def test_lock_json_and_schema_errors(lock, message):
     with pytest.raises(SpecError, match=message):

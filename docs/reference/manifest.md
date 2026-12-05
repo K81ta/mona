@@ -1,8 +1,10 @@
 # Write a manifest
 
-Declare inputs in `mona.toml`, a UTF-8 TOML file with one `[[input]]` per file your analysis opens. Each entry requires an `out` and a `source`. Use `input = []` for a project without inputs.
+Declare inputs in `mona.toml`, a UTF-8 TOML file with one `[[input]]` per file your analysis opens. Each entry requires an `out` and a `source`. mona v0.5.0 requires the top-level integer `version = 4`. For a project without inputs, put `input = []` after that version line.
 
 ```toml
+version = 4
+
 [[input]]
 out = "fastq/sample_R1.fastq.gz"
 source = { kind = "local" }
@@ -18,7 +20,7 @@ format = "ena_fastq"
 member = "SRR1039508_2.fastq.gz"
 ```
 
-Write the source inline or in an `[input.source]` table after that entry's `out`. Both forms declare the same fields. mona rejects unknown keys and missing required fields before writing files or transferring data.
+Write the source inline or in an `[input.source]` table after that entry's `out`. Both forms declare the same fields. mona rejects a missing version field, any value other than the integer `4`, unknown keys, and missing required fields before writing files or transferring data.
 
 ## Choose project-relative paths { #placement }
 
@@ -33,6 +35,8 @@ At registration, `mona add` writes complete paths to the manifest. For a single 
 Use one `reference` source per exact distribution member. Search with filters or globs, then pass them to `mona add reference` to generate the concrete recipes. The manifest stores literal member paths.
 
 ```toml
+version = 4
+
 [[input]]
 out = "refs/mt.fa.gz"
 
@@ -66,6 +70,8 @@ If you omit a release during a search or registration, mona can select the provi
 ## Select sequencing reads
 
 ```toml
+version = 4
+
 [[input]]
 out = "fastq/SRR1039508/SRR1039508_1.fastq.gz"
 source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
@@ -85,6 +91,8 @@ source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fa
 ## Declare local files or a URL { #local-and-url }
 
 ```toml
+version = 4
+
 [[input]]
 out = "inputs/sample_R1.fastq.gz"
 source = { kind = "local" }

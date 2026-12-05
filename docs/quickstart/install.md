@@ -1,6 +1,6 @@
 # Install mona
 
-These instructions build `mona` from the source checkout that contains this guide. Use Python 3.11 or later. The file-based project format documented here is unreleased. If you install a published [mona-biodata release from PyPI](https://pypi.org/project/mona-biodata/), use the documentation for that release.
+These instructions build the unreleased mona v0.5.0 from the source checkout that contains this guide. This version uses format 4 for the manifest and lock. Use Python 3.11 or later. If you install a published [mona-biodata release from PyPI](https://pypi.org/project/mona-biodata/), use the documentation for that release.
 
 Clone the repository and switch to the revision containing this guide if you are reading it from a branch or commit other than the default branch.
 

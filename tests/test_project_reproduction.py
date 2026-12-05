@@ -20,6 +20,7 @@ import pytest
 R1 = "fastq/sample_R1.fastq.gz"
 R2 = "fastq/sample_R2.fastq.gz"
 PROJECT_FILES = ("mona.toml", "mona.lock")
+SCHEMA_VERSION = 4
 
 # Invoke the same entry point as the installed script. Block external network and
 # subprocesses. The ENA override redirects the catalog and sends normalized
@@ -170,7 +171,8 @@ def _write_manifest(project, entries):
         fields = ", ".join(f"{key} = {json.dumps(value)}" for key, value in source.items())
         return f"[[input]]\nout = {json.dumps(out)}\nsource = {{ {fields} }}\n"
 
-    (project / "mona.toml").write_text("\n".join(entry(*pair) for pair in entries), encoding="utf-8")
+    content = f"version = {SCHEMA_VERSION}\n\n" + "\n".join(entry(*pair) for pair in entries)
+    (project / "mona.toml").write_text(content, encoding="utf-8")
 
 
 def _snapshot(project, *paths):
@@ -213,15 +215,21 @@ def test_author_verifies_exact_read_members_then_reader_restores(tmp_path, mona,
         _put(author, path, payload)
 
     mona(author, "add", "local", R1, R2, offline=True)
-    assert _manifest(author) == {"input": [
-        {"out": R1, "source": {"kind": "local"}},
-        {"out": R2, "source": {"kind": "local"}},
-    ]}
+    assert _manifest(author) == {
+        "version": SCHEMA_VERSION,
+        "input": [
+            {"out": R1, "source": {"kind": "local"}},
+            {"out": R2, "source": {"kind": "local"}},
+        ],
+    }
     assert not (author / "mona.lock").exists()
 
     _write_manifest(author, sources.items())
     mona(author, "lock", offline=True)
-    assert _lock(author) == {"files": {path: _record(sources[path], payload) for path, payload in original.items()}}
+    assert _lock(author) == {
+        "lock_version": SCHEMA_VERSION,
+        "files": {path: _record(sources[path], payload) for path, payload in original.items()},
+    }
     assert not requests
 
     ena_report = "/ena-report"
@@ -269,6 +277,7 @@ def test_author_verifies_exact_read_members_then_reader_restores(tmp_path, mona,
     for filename in PROJECT_FILES:
         shutil.copy2(author / filename, reader / filename)
     assert {path.name for path in reader.iterdir()} == set(PROJECT_FILES)
+    assert _manifest(reader)["version"] == _lock(reader)["lock_version"] == SCHEMA_VERSION
     reader_before = _snapshot(reader, *PROJECT_FILES)
     assert R2 in mona(reader, "install", ok=False, ena_url=ena_url)
     assert not (reader / R2).exists()
@@ -379,10 +388,13 @@ def test_mixed_install_and_stale_source_override(tmp_path, mona, archive):
 
     _put(project, b, routes[new_path])
     mona(project, "lock", offline=True)
-    assert _lock(project) == {"files": {
-        b: _record(b_source, routes[new_path]),
-        a: _record(changed, routes[updated_path]),
-    }}
+    assert _lock(project) == {
+        "lock_version": SCHEMA_VERSION,
+        "files": {
+            b: _record(b_source, routes[new_path]),
+            a: _record(changed, routes[updated_path]),
+        },
+    }
     _write_manifest(project, [(a, changed)])
     removed_before = _snapshot(project)
     assert b in mona(project, "install", ok=False, offline=True)
@@ -416,9 +428,10 @@ def test_url_recipe_checksum_is_separate_from_measured_lock_digest(tmp_path, mon
     assert (project / out).read_bytes() == payload
     assert not (project / "mona.lock").exists()
     mona(project, "lock", offline=True)
-    assert _lock(project) == {"files": {
-        out: _record({"kind": "url", "url": url, "checksum": checksum}, payload),
-    }}
+    assert _lock(project) == {
+        "lock_version": SCHEMA_VERSION,
+        "files": {out: _record({"kind": "url", "url": url, "checksum": checksum}, payload)},
+    }
 
     # With identical URL and output path, changing only the transfer checksum
     # still changes the recipe. No transfer or file replacement may occur.
@@ -437,8 +450,13 @@ def test_local_relock_is_complete_sorted_and_offline(tmp_path, mona):
     mona(tmp_path, "lock", offline=True)
     locked = _snapshot(tmp_path, "mona.lock")
     lock_bytes = locked["mona.lock"][0]
-    assert list(_lock(tmp_path)["files"]) == [R1, R2]
-    assert _lock(tmp_path)["files"] == {out: _record({"kind": "local"}, payload) for out, payload in paths.items()}
+    lock = _lock(tmp_path)
+    assert lock == {
+        "lock_version": SCHEMA_VERSION,
+        "files": {out: _record({"kind": "local"}, payload) for out, payload in paths.items()},
+    }
+    assert list(lock) == ["lock_version", "files"]
+    assert list(lock["files"]) == [R1, R2]
     local = mona(tmp_path, "install", "--verify-source", "--only", R1, ok=False, offline=True)
     assert R1 in local and "no remote source" in local
 

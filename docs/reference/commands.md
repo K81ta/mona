@@ -12,6 +12,11 @@ mona init
 
 Create an empty `mona.toml` in the current directory. You can skip this step when starting with `mona add`. Manage Git and ignore rules separately.
 
+```toml
+version = 4
+input = []
+```
+
 ## Search public data
 
 ```text
