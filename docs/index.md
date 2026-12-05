@@ -5,70 +5,61 @@ hide:
   - toc
 ---
 
-# Reproduce the inputs to your analysis
+# Restore the exact files your analysis opens
 
 <div class="mona-intro" markdown="block">
 
-Your analysis already knows which paths to open. Commit `mona.toml` and `mona.lock` with the code and its environment definition. In a fresh checkout, mona restores public inputs at those paths and verifies their sizes and SHA-256 digests. For private inputs, supply the files separately and mona checks them in place.
+Keep large inputs outside Git and commit their recipes alongside your code and environment definition. In a fresh checkout, mona restores the files at the same relative paths and verifies their SHA-256 digests.
 
-<p class="mona-actions" markdown="span">[Author an analysis](quickstart/new-project.md){ .md-button .md-button--primary } [Reproduce a checkout](quickstart/restore.md){ .md-button }</p>
+```sh
+python -m pip install 'mona-biodata==0.5.0'
+```
+
+<p class="mona-actions" markdown="span">[Quickstart](quickstart/new-project.md){ .md-button .md-button--primary } [GitHub](https://github.com/K81ta/mona){ .md-button }</p>
 
 </div>
 
-## Author and reproduce a checkout
+## Lock and restore inputs
 
-This demo records a human mitochondrial FASTA and the FASTQs distributed by ENA for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the reads and their sizes](guides/sequencing-reads.md#get-fastq-files-from-a-run)
-
-### Author
-
-With [mona installed](#install-mona), declare the files, install them, and record the bytes at their output paths. Ignore the data directories and commit the contract alongside your analysis.
+From an initialized Git repository, lock the two ENA FASTQs for run `SRR1039508` (about 2.47 GB per checkout) and restore them in a fresh clone.
 
 ```sh
-mkdir author
-cd author
-git init
 mona init
-mona add reference --provider ensembl --species homo_sapiens \
-  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' \
-  --out refs/mt.fa.gz
 mona add reads SRR1039508 --out-dir fastq
 mona install
 mona lock
-printf '%s\n' '/refs/' '/fastq/' > .gitignore
-git add .gitignore mona.toml mona.lock
-git commit -m "Record reference and public reads"
-```
+git add mona.toml mona.lock && git commit -m "Lock sequencing reads"
 
-### Reproduce the checkout
-
-From the author directory, clone into a separate directory and restore the inputs.
-
-```sh
-git clone . ../reader
-cd ../reader
+git clone . ../analysis-copy && cd ../analysis-copy
 mona install
 mona check
 ```
 
-### Verify the input offline
+## Features
 
-`mona check` reports `ok` for a file when its size and SHA-256 match the lock. It needs no network access. [Read the statuses and exit codes](reference/commands.md#check-files-offline)
+<div class="grid cards mona-features" markdown="1">
 
-## Install mona
+- **Keep analysis paths fixed**
 
-Use Python 3.11 or later. Install the PyPI package and invoke the `mona` command.
+    Keep the path your script opens when you switch from a local file to the same bytes on ENA, RefSeq, or a direct URL.
 
-```sh
-python -m pip install 'mona-biodata==0.5.0'
-mona --version
-```
+- **Two files, no hidden state**
 
-[Installation guide](quickstart/install.md)
+    Share `mona.toml` and `mona.lock` with a checkout. The inputs live at their declared paths, with no hidden project directory or shared cache to copy.
 
-## Choose what to do next
+- **Offline byte-level verification**
 
-[Work on an existing project](guides/update-inputs.md) or [find supported archives, accessions, and formats](reference/supported-data.md).
+    Run `mona check` to compare file sizes and SHA-256 digests on disk. For a `.gz` file, it checks the compressed bytes, including the gzip wrapper.
 
-## Compare the declaration with the lock
+- **Fits Git, Pixi, and Conda**
 
-The manifest gives each file an `out` and a `source`. The lock records that source and the measured size and SHA-256 of the bytes at `out`. [Understand the input contract](concepts/input-contract.md) · [Compare the complete project files](reference/manifest.md#follow-one-file-from-the-manifest-to-the-lock)
+    Commit your input contract in the same Git revision as your analysis scripts and your Pixi or Conda environment definition.
+
+</div>
+
+## Next steps
+
+- **Quickstart** · [Start a new project](quickstart/new-project.md) or [reproduce a checkout](quickstart/restore.md).
+- **Core Concepts** · [How the input contract connects a path to its source and bytes](concepts/input-contract.md).
+- **Guides** · [Update a project](guides/update-inputs.md) or register [sequencing reads](guides/sequencing-reads.md), [references](guides/reference-data.md), and [local files or URLs](guides/local-and-urls.md).
+- **Reference** · [CLI commands and exit codes](reference/commands.md) · [Project file schemas](reference/manifest.md).

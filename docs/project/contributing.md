@@ -22,7 +22,7 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Follow both Quickstart paths. Run the author steps in a new analysis directory and the restore steps in a second checkout of the committed revision. Compare the restored paths, byte sizes, and SHA-256 digests with the author's lock. Check the command tables and the input contract diagram at a narrow viewport.
+Follow both Quickstart guides. Start a new project, lock its inputs, and restore the committed revision in a second checkout. Compare the restored paths, byte sizes, and SHA-256 digests with the committed lock. Check the command tables and the input contract diagram at a narrow viewport.
 
 ## Publish a release
 

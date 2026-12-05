@@ -14,7 +14,7 @@ cd analysis
 git switch --detach "$revision"
 ```
 
-This revision should contain `mona.toml` and `mona.lock`. For each entry with `kind = "local"`, obtain the file from the author through the agreed channel and put it at its declared `out`, relative to the project directory. Git and mona do not fetch separately supplied files. [Read the local file handoff guide](../guides/local-and-urls.md#register-local-r1r2-fastqs)
+This revision should contain `mona.toml` and `mona.lock`. For each entry with `kind = "local"`, copy the separately supplied file to its declared `out`, relative to the project directory. [Read the local file handoff guide](../guides/local-and-urls.md#register-local-r1r2-fastqs)
 
 ## Install the inputs
 
