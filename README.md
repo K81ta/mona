@@ -1,61 +1,83 @@
-# mona
-
-mona restores large input files at the paths your analysis already opens. In `mona.toml`, declare where to get each file and where it belongs. Record its source, byte size, and SHA-256 in `mona.lock`. Commit both files alongside your code and environment definition. Another researcher can clone the same Git revision, supply any private files, and run the original analysis with verified inputs.
+# mona: Declarative Data Lockfiles for Bioinformatics
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
-[![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
-[![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/K81ta/mona/blob/main/pyproject.toml)
+[![Latest release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/K81ta/mona/blob/main/pyproject.toml)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/K81ta/mona/blob/main/LICENSE)
 
-## Lock project inputs
+📖 **[Documentation](https://k81ta.github.io/mona/)**
 
-This example records an Ensembl mitochondrial FASTA and the ENA FASTQs for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the files and sizes before installing](docs/guides/sequencing-reads.md#get-fastq-files-from-a-run)
+## Overview
 
-With [mona installed](#install-mona), create an example Git repository and commit its input contract. In your own project, keep the analysis code and environment definition in the same revision.
+`mona` is a command-line tool that pins bioinformatics input datasets to project-relative paths using two Git-tracked files: `mona.toml` declares where each file comes from and where it belongs, and `mona.lock` records its byte size and SHA-256 digest. Large sequence and reference files stay outside Git while Snakemake, Nextflow, and custom scripts read the exact same paths across environments—without hosting a data mirror or synchronizing a global cache.
+
+## Highlights
+
+- 📦 **Unified manifest for public and private data** — Declare ENA/SRA reads, GEO-linked runs, Ensembl/GENCODE/RefSeq references, direct URLs, and unpublished `local` files in a single `mona.toml`.
+- 🔄 **Zero pipeline edits after publication** — Switch a FASTQ’s `source` from `local` to its archive entry while keeping `out` unchanged, and verify byte-for-byte identity against your original files.
+- 🔒 **Offline byte-level verification** — Run `mona check` to verify file sizes and SHA-256 digests on disk without network access, including compressed `.gz` archives.
+- 🧩 **Fits existing workflows** — Pair `mona.toml` and `mona.lock` with Git and Pixi or Conda so code, software, and input data are versioned in the same revision.
+
+## Status
+
+`mona` is in `v0.x` development. Releases may introduce backward-incompatible changes to CLI flags or project file schemas.
+
+## Installation
+
+Requires Python 3.11 or later.
+
+| Environment | Command |
+| --- | --- |
+| Pixi workspace | `pixi add --pypi mona-biodata` |
+| `uv` (user-wide CLI) | `uv tool install mona-biodata` |
+| `pip` (active venv or Conda env) | `pip install mona-biodata` |
+
+To install the latest development build from GitHub, run `uv tool install git+https://github.com/K81ta/mona.git`. See the [installation guide](https://k81ta.github.io/mona/quickstart/install.html) for virtual environment setup.
+
+## Usage
+
+### 1. Declare and lock public and local inputs
+
+Initialize a project, register public archives alongside unpublished local files at the paths your pipeline reads, and lock their sizes and SHA-256 digests:
 
 ```sh
-mkdir analysis
-cd analysis
-git init
 mona init
-mona add reference --provider ensembl --species homo_sapiens \
-  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' \
-  --out refs/mt.fa.gz
-mona add reads SRR1039508 --out-dir fastq
+
+# Register a versioned reference and public sequencing reads
+mona add reference --provider ensembl --species homo_sapiens --release 116 \
+  --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
+mona add reads SRR1039508 --out-dir fastq/public
+
+# Register unpublished local FASTQs already in the project
+mona add local fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
+
+# Fetch public files and record measured sizes + SHA-256 in mona.lock
 mona install
 mona lock
-printf '%s\n' '/refs/' '/fastq/' > .gitignore
-git add .gitignore mona.toml mona.lock
-git commit -m "Record reference and public reads"
+
 ```
 
-## Restore in another checkout
+### 2. Restore and verify in another environment
 
-From the `analysis` directory, clone the committed revision. Run `mona install` to restore the inputs and `mona check` to verify them offline.
+Commit `mona.toml` and `mona.lock` to Git. In a fresh checkout, place any private files at their recorded paths, restore public inputs, and verify everything offline:
 
 ```sh
-git clone . ../analysis-copy
-cd ../analysis-copy
 mona install
 mona check
+
 ```
 
-## Install mona
+### 3. Switch to published archives without changing pipeline paths
 
-Use Python 3.11 or later. The PyPI package is `mona-biodata` and the command is `mona`.
+Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml`, update each `source` from `local` to `reads`, and verify that the archive serves the exact same bytes as your original files:
 
 ```sh
-python -m pip install 'mona-biodata==0.5.0'
-mona --version
+mona lock
+mona install --verify-source --only fastq/sample_R1.fastq.gz --only fastq/sample_R2.fastq.gz
+
 ```
 
-[Installation guide](docs/quickstart/install.md)
+## Repository
 
-## Documentation
-
-- [Start a new project](docs/quickstart/new-project.md)
-- [Reproduce a checkout](docs/quickstart/restore.md)
-- [Understand the input contract](docs/concepts/input-contract.md) or [update a project's inputs](docs/guides/update-inputs.md)
-- [Find supported archives, accessions, and formats](docs/reference/supported-data.md)
-- [Look up commands and exit codes](docs/reference/commands.md) or [read the project file schemas](docs/reference/manifest.md)
-- [Read the product specification](design/product-specification.md) or [browse the changelog](https://k81ta.github.io/mona/project/changelog.html)
+* 📋 **Specifications & Releases:** [Product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
+* 🤝 **Contributing:** [Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Contributing guide](https://github.com/K81ta/mona/blob/main/CONTRIBUTING.md)
