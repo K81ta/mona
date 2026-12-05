@@ -1,6 +1,6 @@
 [project]
 site_name = "mona"
-site_description = "Lock and restore the reference data, sequencing reads and local files used in your analysis."
+site_description = "Restore and verify the exact input files your analysis opens at their project-relative paths."
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
@@ -11,21 +11,26 @@ nav = [
   { "Home" = "index.md" },
   { "Quickstart" = [
     { "Install mona" = "quickstart/install.md" },
-    { "Restore a checkout" = "quickstart/restore.md" },
-    { "Lock inputs for an analysis" = "quickstart/new-project.md" },
+    { "Author an analysis" = "quickstart/new-project.md" },
+    { "Reproduce a checkout" = "quickstart/restore.md" },
+  ] },
+  { "Core Concepts" = [
+    { "Input contract" = "concepts/input-contract.md" },
   ] },
   { "Guides" = [
-    { "Find a recipe" = "guides/recipes.md" },
-    { "Get a genome or annotation" = "guides/reference-data.md" },
-    { "Get sequencing reads" = "guides/sequencing-reads.md" },
-    { "Register local files or download from a URL" = "guides/local-and-urls.md" },
-    { "Update a locked input" = "guides/update-inputs.md" },
+    { "Project workflow" = [
+      { "Working on a project" = "guides/update-inputs.md" },
+    ] },
+    { "Data sources" = [
+      { "Sequencing reads" = "guides/sequencing-reads.md" },
+      { "References and annotations" = "guides/reference-data.md" },
+      { "Local files and direct URLs" = "guides/local-and-urls.md" },
+    ] },
   ] },
   { "Reference" = [
-    { "Look up CLI commands" = "reference/commands.md" },
-    { "Write a manifest" = "reference/manifest.md" },
-    { "Read a lockfile" = "reference/lockfile.md" },
-    { "Find supported data" = "reference/supported-data.md" },
+    { "CLI commands and exit codes" = "reference/commands.md" },
+    { "Project file schemas" = "reference/manifest.md" },
+    { "Supported archives and formats" = "reference/supported-data.md" },
   ] },
   { "Project" = [
     { "Changelog" = "project/changelog.md" },

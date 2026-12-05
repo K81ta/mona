@@ -22,7 +22,7 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Follow a task link from Home to a recipe. Compare the rendered command, its output columns, and the destination with the checkout you are documenting. Check the two comparison panels and scrollable TSV at a narrow viewport.
+Follow both Quickstart paths. Run the author steps in a new analysis directory and the restore steps in a second checkout of the committed revision. Compare the restored paths, byte sizes, and SHA-256 digests with the author's lock. Check the command tables and the input contract diagram at a narrow viewport.
 
 ## Publish a release
 
@@ -34,6 +34,6 @@ After the tag's tests pass and the GitHub release is available, open **Actions â
 
 To test the published release, run `uvx --refresh --from 'mona-biodata==VERSION' mona --version`, replacing `VERSION` with the tag's version without the leading `v`. Compare the output with the release tag.
 
-Set `project.extra.docs_version` in `zensical.toml` to the version the documentation covers. The header links to the published release list. Once the release is available, update the installation instructions and the example on [Cite mona](citation.md).
+Keep `project.extra.docs_version` in `zensical.toml`, the [installation instructions](../quickstart/install.md), and the [software citation](citation.md) in sync with the release.
 
 [Report an issue](https://github.com/K81ta/mona/issues/new/choose) Â· [Report a suspected vulnerability privately](https://github.com/K81ta/mona/blob/main/SECURITY.md)
