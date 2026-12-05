@@ -1,6 +1,6 @@
 # Find supported data
 
-Match your input to its source in mona v0.4.1. Use one name for each declaration in a schema 3 manifest.
+Match your input to its source. Use one name for each declaration in a schema 3 manifest.
 
 ## Get reference genomes and gene annotations { #reference-formats }
 

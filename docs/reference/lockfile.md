@@ -1,6 +1,6 @@
 # Read a lockfile
 
-Read `mona.lock` as UTF-8 JSON. In mona v0.4.1 the root field `"lock_version": 3` identifies the file schema. Use `mona add` or `mona lock` to record a selection. Use `mona install --pin` when a remote file still needs a content digest.
+Read `mona.lock` as UTF-8 JSON. The root field `"lock_version": 3` identifies the file schema. Use `mona add` or `mona lock` to record a selection. Use `mona install --pin` when a remote file still needs a content digest.
 
 ## Follow one file from the manifest to the lock { #mt-record }
 

@@ -1,6 +1,6 @@
 # Write a manifest
 
-Declare the inputs to an analysis in `mona.toml`. Use UTF-8 TOML and `version = 3` with mona v0.4.1. The name under each table, such as `mt` below, identifies the dataset throughout the CLI and lock.
+Declare the inputs to an analysis in `mona.toml`. Use UTF-8 TOML and set `version = 3`. The name under each table, such as `mt` below, identifies the dataset throughout the CLI and lock.
 
 ```toml
 version = 3

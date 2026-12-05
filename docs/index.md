@@ -25,7 +25,7 @@ Use mona, a bioinformatics data package manager, to declare the references, sequ
 
 ## Install mona
 
-Install v0.4.1 on Linux or macOS with Git, Python 3.11 or later, and aria2 1.35.0 or later for remote transfers. [Set up the tools in a fresh environment](quickstart/install.md)
+Install the `mona-biodata` package from PyPI to run `mona` on Linux or macOS. Use Python 3.11 or later and install aria2 1.35.0 or later for remote transfers. [Set up the tools in a fresh environment](quickstart/install.md)
 
 === "Pixi"
 
@@ -33,7 +33,7 @@ Install v0.4.1 on Linux or macOS with Git, Python 3.11 or later, and aria2 1.35.
 
     ```sh
     pixi add 'python>=3.11' 'aria2>=1.35.0'
-    pixi add --pypi 'mona-biodata @ git+https://github.com/K81ta/mona.git@v0.4.1'
+    pixi add --pypi mona-biodata
     pixi shell
     ```
 
@@ -42,7 +42,7 @@ Install v0.4.1 on Linux or macOS with Git, Python 3.11 or later, and aria2 1.35.
     With aria2 on your path, install the command-line tool.
 
     ```sh
-    uv tool install --python 3.11 'git+https://github.com/K81ta/mona.git@v0.4.1'
+    uv tool install mona-biodata
     ```
 
 === "pip"
@@ -50,7 +50,7 @@ Install v0.4.1 on Linux or macOS with Git, Python 3.11 or later, and aria2 1.35.
     In an activated Python environment with aria2 on your path, run this command.
 
     ```sh
-    python -m pip install 'git+https://github.com/K81ta/mona.git@v0.4.1'
+    python -m pip install mona-biodata
     ```
 
 ## Compare what you declare with what you pin

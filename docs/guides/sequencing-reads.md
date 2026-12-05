@@ -1,6 +1,6 @@
 # Get sequencing reads
 
-Use [mona v0.4.1](../quickstart/install.md) and `jq` to list the paths in a lock. Choose `ena_fastq` for FASTQs distributed by ENA, `submitted` for original submitted files, or `sra` for normalized SRA files. Start each recipe in a fresh directory. [Find supported accessions and formats](../reference/supported-data.md#read-formats)
+Use [mona](../quickstart/install.md) and `jq` to list the paths in a lock. Choose `ena_fastq` for FASTQs distributed by ENA, `submitted` for original submitted files, or `sra` for normalized SRA files. Start each recipe in a fresh directory. [Find supported accessions and formats](../reference/supported-data.md#read-formats)
 
 ## Get FASTQ files from a run { #run-fastq }
 

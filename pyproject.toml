@@ -15,6 +15,12 @@ dependencies = [
   "tomlkit>=0.11.1",
 ]
 
+[project.urls]
+Documentation = "https://k81ta.github.io/mona/"
+Source = "https://github.com/K81ta/mona"
+Issues = "https://github.com/K81ta/mona/issues"
+Changelog = "https://k81ta.github.io/mona/project/changelog.html"
+
 [project.scripts]
 mona = "mona.cli:main"
 
