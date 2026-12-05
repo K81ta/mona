@@ -1,48 +1,42 @@
 # Update a locked input
 
-Prepare a new revision of your analysis when you change a file selection or destination. To run a previously committed revision, [restore its checkout](../quickstart/restore.md).
+Prepare a new analysis revision when you change an input source or destination. To run a previously committed revision, [restore its checkout](../quickstart/restore.md).
 
 ## Change the path of the mitochondrial FASTA { #refresh-an-input }
 
-With [mona](../quickstart/install.md), download the tagged manifest and lock into a fresh directory. Commit a baseline so you can inspect exactly what changes.
+Start in the `mt-analysis` project from [Lock inputs for an analysis](../quickstart/new-project.md), with the reference installed and locked. In `mona.toml`, change `out = "refs/mt.fa.gz"` to `out = "refs/human-mt.fa.gz"`. Move the existing data and update the analysis to use the new path.
 
 ```sh
-mkdir mt-update
-cd mt-update
-example=https://raw.githubusercontent.com/K81ta/mona/v0.4.0/examples/mt
-curl -fsSLO "$example/mona.toml"
-curl -fsSLO "$example/mona.lock"
-git init
-git add mona.toml mona.lock
-git commit -m "Record the original MT input"
-```
-
-In `mona.toml`, change `out = "refs/mt.fa.gz"` to `out = "refs/human-mt.fa.gz"` under `[reference.mt]`. Refresh that one input and compare both files with the committed revision.
-
-```sh
-mona lock --refresh mt
+mv refs/mt.fa.gz refs/human-mt.fa.gz
+mona lock
+mona check --only refs/human-mt.fa.gz
 git diff -- mona.toml mona.lock
 ```
 
-Read the new destination in `spec.out` and `files[0].path`. The Ensembl member still identifies the same compressed FASTA. Locking updates metadata. Installation places the bytes at the revised path.
+The lock contains the same source, size, and SHA-256 under the new path. The old path is gone from the lock. If you do not have the file on disk, run `mona install --from-manifest refs/human-mt.fa.gz` before locking.
+
+## Change the source while keeping the analysis paths
+
+For example, you can switch two separately supplied FASTQs to the corresponding files in a public run. Keep both `out` values and replace each entry's `source` in `mona.toml` with its exact archive, run, format, and member. [See the source fields](../reference/manifest.md#select-sequencing-reads)
+
+If the original bytes are already in place, record the edited recipes with `mona lock`, then verify that the new sources serve exactly those bytes.
 
 ```sh
-mona install --pin --only mt
-mona install --check --only mt
 mona lock
-git add mona.toml mona.lock
-git commit -m "Use the human mitochondrial FASTA at its new path"
+mona install --verify-source --only fastq/sample_R1.fastq.gz --only fastq/sample_R2.fastq.gz
 ```
 
-The check reports `ok` for `refs/human-mt.fa.gz`. In a project that already contains the earlier installation, the old file stays at its original path.
+This downloads both files for verification and discards them. If the archive recompressed one mate, the size or SHA-256 differs and mona reports which path failed. The original files stay in place.
+
+If you intend to replace an existing file with bytes from its edited recipe, move the old file aside first. Run `mona install --from-manifest OUT` for the exact path, then run `mona lock` once all declared files are in place.
 
 ## Choose the command for the edit
 
-| Change to the project | Command |
+| Change to the project | Action |
 | --- | --- |
-| Register a new input through the CLI | `mona add` writes the declaration and lock entry. |
-| Add or remove a declaration by editing the manifest | `mona lock` resolves additions and drops removed entries. |
-| Edit the selection, placement, expected checksum, or local paths of a locked input | `mona lock --refresh NAME` adopts the edit for that name. |
-| Query a study for newly published runs | `mona lock --refresh NAME` retrieves its metadata again. Review the run list before downloading. |
+| Declare a new input | Run `mona add` or edit `mona.toml`. Run `mona install` if missing remote files need to be fetched, then run `mona lock`. Matching lock records for existing files still apply during installation. |
+| Remove a declaration | Delete the entry and run `mona lock`. The old data file stays on disk. |
+| Change a source or destination | Edit `mona.toml` and put the intended bytes at the declared path. Use `mona install --from-manifest OUT` if the revised recipe must fetch the file first. Run `mona lock` for the complete revision. |
+| Include newly published runs from a study | Run `mona add reads` for the accession again, using the same placement options. Identical entries are reused and newly selected files get their own entries. Install and lock after reviewing the declared paths. |
 
-Repeat `--refresh NAME` to refresh several named inputs together. Before sharing a revision, read `unpinned_files` for every dataset in the final `mona lock` summary. Each value should be zero. [Read the lock and refresh rules](../reference/commands.md#resolve-or-refresh-a-lock)
+Run `mona check` before committing the revised manifest and lock. [Read how installation compares the project files](../reference/commands.md#restore-locked-files-and-obtain-new-files)

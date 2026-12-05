@@ -1,10 +1,6 @@
 # mona
 
-mona is a data package manager for bioinformatics projects. Declare public archive datasets, direct URL downloads, and unpublished local files in one `mona.toml`. Keep it and the matching `mona.lock` with your analysis code in Git. Another researcher can use a separate checkout to restore the same input bytes at the same project-relative paths. Supply unpublished files separately at their declared paths.
-
-mona resolves remote files from metadata. It records the selected files, their paths, and any available expected digests before installation transfers the data. It verifies local inputs in place.
-
-The [documentation](https://k81ta.github.io/mona/) describes the CLI and schema 3. The [product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) records development plans.
+mona is a data package manager for bioinformatics projects. Declare public archive files, direct downloads, and separately supplied local files in `mona.toml`. Commit it and `mona.lock` with your analysis code. In another checkout, mona restores the same bytes at the same project-relative paths, and `mona check` verifies them offline.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
@@ -13,55 +9,39 @@ The [documentation](https://k81ta.github.io/mona/) describes the CLI and schema 
 
 ## How it works
 
-Search RefSeq, GenBank, Ensembl, and GENCODE for references, or search for public sequencing reads. Use `mona add` to register a selection in both project files. If you edit the manifest by hand, use `mona lock` for added or removed inputs and `mona lock --refresh NAME` for edits to a previously locked input. Use `mona install --pin` to record any missing content digests on the first download.
-
-This declaration selects the human mitochondrial FASTA from Ensembl release 116.
-
-```toml
-version = 3
-
-[reference.mt]
-provider = "ensembl"
-species = "homo_sapiens"
-release = "116"
-format = "fasta"
-files = ["*.dna.chromosome.MT.fa.gz"]
-out = "refs/mt.fa.gz"
-```
-
-Commit `mona.toml` and the fully pinned `mona.lock` to Git. Run `mona install` from a checkout or in CI to restore the same bytes at the same project-relative paths.
+- `mona add` writes one recipe per file to `mona.toml`. It expands archive selections to exact members without downloading dataset files. For a private input, declare its path and supply the file separately.
+- `mona install` obtains missing remote files. For files already recorded in `mona.lock`, it verifies the size and SHA-256 before reusing or placing them.
+- `mona lock` measures the files at their declared paths and records each source, byte size, and SHA-256. It hashes the bytes your analysis opens, including the compression wrapper of a `.gz` file.
+- `mona check` compares files on disk with the lock, offline.
 
 ## Quickstart
 
-Install [mona-biodata from PyPI](https://pypi.org/project/mona-biodata/) in a Python 3.11+ environment to get the `mona` command. Remote downloads also require aria2 1.35.0 or later. [Install with Pixi, uv, or pip](https://k81ta.github.io/mona/quickstart/install.html)
+These examples use the file-based format in this source checkout. Install from the repository with Python 3.11 or later to follow them. Published packages may still use the earlier format. [Installation guide](docs/quickstart/install.md)
+
+In a new analysis directory, register the human mitochondrial FASTA from Ensembl release 116, install it, and record the downloaded bytes.
 
 ```sh
-python -m pip install mona-biodata
-mona --version
+mona add reference --provider ensembl --species homo_sapiens \
+  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' \
+  --out refs/mt.fa.gz
+mona install
+mona lock
+mona check
 ```
 
-To restore an existing analysis, run these commands in the project directory containing its `mona.toml` and fully pinned `mona.lock`.
+Commit `mona.toml` and `mona.lock` with your analysis code. To reproduce an existing analysis, start in a checkout with both files, supply any private inputs at their declared paths, then run these commands.
 
 ```sh
 mona install
-mona install --check
-```
-
-To register the mitochondrial FASTA shown above, start in a new project directory.
-
-```sh
-mona init
-mona add reference --name mt --provider ensembl --species homo_sapiens \
-  --release 116 --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
-mona install --pin
+mona check
 ```
 
 ## Documentation
 
-- [Find a recipe by accession or file type](https://k81ta.github.io/mona/guides/recipes.html)
-- [Set up a new project](https://k81ta.github.io/mona/quickstart/new-project.html)
-- [Restore an existing project](https://k81ta.github.io/mona/quickstart/restore.html)
-- [Find supported archives, accessions, and formats](https://k81ta.github.io/mona/reference/supported-data.html)
-- [Look up commands and exit codes](https://k81ta.github.io/mona/reference/commands.html)
-- [Read the manifest schema](https://k81ta.github.io/mona/reference/manifest.html) and [lockfile schema](https://k81ta.github.io/mona/reference/lockfile.html)
-- [Read the changelog](https://k81ta.github.io/mona/project/changelog.html)
+- [Find a recipe by accession or file type](docs/guides/recipes.md)
+- [Set up a new project](docs/quickstart/new-project.md)
+- [Restore an existing project](docs/quickstart/restore.md)
+- [Find supported archives, accessions, and formats](docs/reference/supported-data.md)
+- [Look up commands and exit codes](docs/reference/commands.md)
+- [Read the manifest schema](docs/reference/manifest.md) and [lockfile schema](docs/reference/lockfile.md)
+- [Read the product specification](design/product-specification.md) and [published changelog](https://k81ta.github.io/mona/project/changelog.html)

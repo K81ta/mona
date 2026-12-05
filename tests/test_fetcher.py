@@ -1,485 +1,426 @@
-import errno
+import ctypes
 import gzip
 import hashlib
-import json
 import os
-import shutil
-import signal
-import subprocess
-import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
 from mona import fetcher
-from mona.models import DataError, SpecError
+from mona.models import DataError
 
 
-def checksum(blob, algorithm="sha256"):
-    return f"{algorithm}:{hashlib.new(algorithm, blob).hexdigest()}"
+def sha256(payload):
+    return hashlib.sha256(payload).hexdigest()
 
 
-def distribution(member, blob, *, path=None, pinned=True):
-    file = {
-        "member": member,
-        "path": path or f"data/genome/{member}",
-        "url": f"https://archive.example/{member}",
-        "size_bytes": len(blob),
-    }
-    if pinned:
-        file["checksum"] = checksum(blob, "md5")
-    return file
+def record(source, payload):
+    return {"source": source, "size_bytes": len(payload), "sha256": sha256(payload)}
 
 
-def archive_set(*files):
-    return {
-        "category": "reference",
-        "spec": {"provider": "ensembl", "species": "human", "release": 113},
-        "resolved": {"provider": "ensembl", "species": "human", "release": 113},
-        "files": list(files),
-    }
+def write(project, out, payload):
+    path = project / out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return path
 
 
-def locked(*files, **datasets):
-    if files:
-        datasets["genome"] = archive_set(*files)
-    return {"lock_version": 3, "directory": "data", "datasets": datasets}
+def files(project):
+    return sorted(path.relative_to(project).as_posix() for path in project.rglob("*"))
+
+
+def unexpected(*args, **kwargs):
+    pytest.fail(f"Unexpected call: {args!r} {kwargs!r}")
 
 
 @pytest.fixture
-def downloader(monkeypatch):
-    dispatch, requests = {}, []
+def server():
+    routes = {}
+    requests = []
 
-    def download(url, archive, file, stop):
-        requests.append((url, archive))
-        response = dispatch[url]
-        if callable(response):
-            response(archive, file, stop)
-        else:
-            archive.write_bytes(response)
-            fetcher._control(archive).unlink(missing_ok=True)
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Accept-Encoding")))
+            status, body, extra = routes.get(self.path, (404, b"Unavailable", {}))
+            self.send_response(status)
+            for key, value in {"Content-Length": str(len(body)), **extra}.items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
 
-    monkeypatch.setattr(fetcher, "_download", download)
-    return dispatch, requests
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
+        worker = threading.Thread(target=http.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{http.server_port}", routes, requests
+        finally:
+            http.shutdown()
+            worker.join()
 
 
-def test_check_status_and_preflight_never_access_unselected_payloads(tmp_path, downloader, monkeypatch):
-    ok = distribution("ok", b"match")
-    mismatch = distribution("mismatch", b"match")
-    unreadable = distribution("unreadable", b"match")
-    missing = distribution("missing", b"match", pinned=False)
-    unpinned = distribution("unpinned", b"match", pinned=False)
-    other = distribution("excluded", b"other", path="data/other/excluded", pinned=False)
-    lock = locked(ok, mismatch, unreadable, missing, unpinned, other=archive_set(other))
-    (tmp_path / ok["path"]).parent.mkdir(parents=True)
-    (tmp_path / ok["path"]).write_bytes(b"match")
-    (tmp_path / mismatch["path"]).write_bytes(b"wrong")
-    (tmp_path / unpinned["path"]).write_bytes(b"match")
-    (tmp_path / unreadable["path"]).mkdir()
-    paths_before = sorted(tmp_path.rglob("*"))
-    measure = fetcher._measure
-    inspected = []
-
-    def watched(path, *args, **kwargs):
-        inspected.append(path)
-        return measure(path, *args, **kwargs)
-
-    monkeypatch.setattr(fetcher, "_measure", watched)
-    selected = fetcher.select_files(lock, ["genome"])
-    with pytest.raises(SpecError, match=r"(?s)genome: data/genome/missing.*genome: data/genome/unpinned.*install --pin"):
-        fetcher.acquire(selected, tmp_path)
-    assert inspected == [] and downloader[1] == []
+def test_measure_and_check_without_writes_or_network(tmp_path, monkeypatch):
+    src = {"kind": "local"}
+    wire = gzip.compress(b"sequence", mtime=0)
+    write(tmp_path, "valid.gz", wire)
+    write(tmp_path, "wrong.txt", b"wrong")
+    write(tmp_path, "wrong-size.gz", wire)
+    write(tmp_path, "empty", b"")
+    (tmp_path / "directory").mkdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(tmp_path / "fifo")
+    expected = {
+        "valid.gz": (record(src, wire), "ok"),
+        "empty": (record(src, b""), "ok"),
+        "absent": (record(src, b""), "missing"),
+        "directory": (record(src, b""), "unreadable"),
+        "wrong.txt": (record(src, b"right"), "mismatch"),
+        "wrong-size.gz": ({**record(src, wire), "size_bytes": len(wire) + 1}, "mismatch"),
+    }
+    if hasattr(os, "mkfifo"):
+        expected["fifo"] = (record(src, b""), "unreadable")
+    before = files(tmp_path)
+    monkeypatch.setattr(fetcher, "_retrieve", unexpected)
+    assert fetcher.measure(tmp_path, "valid.gz") == (len(wire), sha256(wire))
+    assert fetcher.measure(tmp_path, "empty") == (0, sha256(b""))
     with fetcher.project_lock(tmp_path, write=False):
-        rows = fetcher.check(selected, tmp_path)
-    assert rows == [
-        {"name": "genome", "path": file["path"], "status": status, "checksum": file.get("checksum", "")}
-        for file, status in [(mismatch, "mismatch"), (missing, "missing"), (ok, "ok"),
-                             (unpinned, "unpinned"), (unreadable, "unreadable")]
+        assert fetcher.check(tmp_path, {out: item for out, (item, _) in expected.items()}) == [
+            {"out": out, "status": status, "sha256": item["sha256"]}
+            for out, (item, status) in sorted(expected.items())
+        ]
+    assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize("alias", ["alias", "alias/child"])
+def test_check_detects_collisions_only_between_selected_paths(tmp_path, alias):
+    src = {"kind": "local"}
+    wire = b"data"
+    write(tmp_path, "original", wire)
+    try:
+        (tmp_path / "alias").symlink_to("original")
+    except OSError:
+        pytest.skip("creating a symbolic link requires platform permission")
+    locked = {out: record(src, wire) for out in ("original", alias)}
+    assert fetcher.check(tmp_path, locked) == [
+        {"out": out, "status": "unreadable", "sha256": sha256(wire)} for out in sorted(locked)
     ]
-    assert [p.name for p in inspected] == ["mismatch", "missing", "ok", "unpinned", "unreadable"]
-    assert downloader[1] == [] and sorted(tmp_path.rglob("*")) == paths_before
-    with pytest.raises(SpecError, match="unknown dataset"):
-        fetcher.select_files(lock, ["unknown"])
+    assert fetcher.check(tmp_path, {"original": locked["original"]}) == [
+        {"out": "original", "status": "ok", "sha256": sha256(wire)}
+    ]
 
 
-def test_first_use_verifies_bsd_sum_and_returns_sha256(tmp_path):
-    wire = bytes(range(256)) * 4 + b"x"
-    archive = tmp_path / "genome.fa"
-    archive.write_bytes(wire)
-    file = {"path": "data/genome/genome.fa", "bsd_sum": [1144, 2]}  # Unix sum -r, independent of Mona.
-    assert fetcher._verify(archive, file) == checksum(wire)
+def test_check_reports_unusable_symlink_destinations_as_unreadable(tmp_path):
+    src = {"kind": "local"}
+    try:
+        (tmp_path / "escape").symlink_to(tmp_path.parent, target_is_directory=True)
+        (tmp_path / "root").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip("creating a symbolic link requires platform permission")
+    locked = {out: record(src, b"") for out in ("escape", "root")}
+    assert fetcher.check(tmp_path, locked) == [
+        {"out": out, "status": "unreadable", "sha256": sha256(b"")} for out in sorted(locked)
+    ]
 
 
-@pytest.mark.parametrize("failure", ["size", "BSD sum", "incomplete"])
-def test_unverified_first_use_stays_unpublished(tmp_path, downloader, failure):
-    wire = b"source"
-    file = distribution("source", wire, pinned=False)
-    dispatch, requests = downloader
-    dispatch[file["url"]] = wire
-    if failure == "size":
-        file["size_bytes"] += 1
-    if failure == "BSD sum":
-        file["bsd_sum"] = [0, 1]
-    if failure == "incomplete":
-        def incomplete(archive, *_):
-            archive.write_bytes(wire)
-            fetcher._control(archive).write_bytes(b"unfinished")
-        dispatch[file["url"]] = incomplete
-    with pytest.raises(DataError, match=failure.capitalize() if failure == "size" or failure == "incomplete" else failure):
-        fetcher._acquire("genome", archive_set(file), file, tmp_path, None, threading.Event())
-    assert len(requests) == 1
-    assert "checksum" not in file and not (tmp_path / file["path"]).exists()
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory flock")
+def test_project_lock_blocks_an_independent_writer_without_creating_a_guard(tmp_path):
+    import fcntl
+
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with fetcher.project_lock(tmp_path, write=False):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        with fetcher.project_lock(tmp_path), pytest.raises(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)
+    assert files(tmp_path) == []
 
 
-@pytest.mark.parametrize("has_stable_url", [False, True])
-def test_only_failed_locked_member_renews_without_changing_lock(tmp_path, downloader, has_stable_url):
-    good = distribution("a", b"a")
-    moved = distribution("b", b"b")
-    lock = locked(good, moved)
-    stale = moved["url"] if has_stable_url else "https://archive.example/b?signature=temporary-old"
-    fresh = "https://archive.example/b?signature=temporary-new"
-    if not has_stable_url:
-        moved.pop("url")
-    dispatch, requests = downloader
-
-    def inaccessible(archive, file, stop):
-        raise fetcher._TransportError(3, file["path"])
-
-    dispatch.update({good["url"]: b"a", stale: inaccessible, fresh: b"b"})
-    locations = []
-
-    def locate(resolved, spec, file):
-        assert resolved is lock["datasets"]["genome"]["resolved"]
-        assert spec is lock["datasets"]["genome"]["spec"]
-        assert file is moved
-        locations.append(file["member"])
-        return stale if not has_stable_url and len(locations) == 1 else fresh
-
-    before = repr(lock)
-    selected = fetcher.select_files(lock)
-    batch = fetcher.acquire(selected, tmp_path, locate=locate)
-    batch.publish(tmp_path, pin_error=None)
-    assert sorted(url for url, _ in requests) == sorted([good["url"], stale, fresh])
-    assert locations == ["b"] * (1 if has_stable_url else 2)
-    assert repr(lock) == before
-    fetcher.acquire(selected, tmp_path, locate=locate).publish(tmp_path, pin_error=None)
-    assert len(requests) == 3
+def test_windows_mutex_uses_a_named_handle_and_releases_it_on_error(tmp_path, monkeypatch):
+    handle = 87
+    kernel = SimpleNamespace(
+        CreateMutexW=Mock(return_value=handle),
+        WaitForSingleObject=Mock(side_effect=[0x102, 0x80]),
+        ReleaseMutex=Mock(return_value=True),
+        CloseHandle=Mock(return_value=True),
+    )
+    load = Mock(return_value=kernel)
+    monkeypatch.setattr(ctypes, "WinDLL", load, raising=False)
+    with pytest.raises(RuntimeError, match="during project operation"), fetcher._windows_lock(tmp_path):
+        raise RuntimeError("during project operation")
+    load.assert_called_once_with("kernel32", use_last_error=True)
+    identity = sha256(os.fsencode(os.path.normcase(tmp_path.resolve())))
+    kernel.CreateMutexW.assert_called_once_with(None, False, f"Global\\mona-project-{identity}")
+    assert kernel.WaitForSingleObject.call_args_list == [call(handle, 100)] * 2
+    kernel.ReleaseMutex.assert_called_once_with(handle)
+    kernel.CloseHandle.assert_called_once_with(handle)
+    assert files(tmp_path) == []
 
 
-def test_direct_url_uses_spec_and_has_no_fallback(tmp_path, downloader):
-    direct = {"path": "result.bin", "checksum": checksum(b"direct")}
-    url = "https://example.org/direct"
-    dataset = {"category": "url", "spec": {"url": url}, "files": [direct]}
-    dispatch, requests = downloader
+def test_install_restores_locked_and_new_files_and_never_retrieves_matches(tmp_path, server):
+    root, routes, requests = server
+    wire = gzip.compress(b"first", mtime=0) + gzip.compress(b"second", mtime=0)
+    routes["/archive"] = (302, b"", {"Location": "/bytes"})
+    routes["/bytes"] = (200, wire, {"Content-Encoding": "gzip"})
+    routes["/empty"] = (200, b"", {})
+    locked_out = "inputs/reads/data.gz"
+    entries = {
+        locked_out: {"kind": "url", "url": root + "/archive"},
+        "inputs/empty": {"kind": "url", "url": root + "/empty"},
+        "inputs/local": {"kind": "local"},
+        "already-present": {"kind": "url", "url": root + "/unavailable"},
+    }
+    locked = {locked_out: record(entries[locked_out], wire)}
+    write(tmp_path, "inputs/local", b"supplied")
+    write(tmp_path, "already-present", b"present")
+    manifest = write(tmp_path, "mona.toml", b"manifest")
+    lock = write(tmp_path, "mona.lock", b"snapshot")
+    with fetcher.project_lock(tmp_path):
+        fetcher.install(tmp_path, entries, locked, locate=unexpected)
+        fetcher.install(tmp_path, entries, locked, locate=unexpected)
+    assert sorted(requests) == [("/archive", "identity"), ("/bytes", "identity"), ("/empty", "identity")]
+    assert (tmp_path / locked_out).read_bytes() == wire
+    assert (tmp_path / "inputs/empty").read_bytes() == b""
+    assert lock.read_bytes() == b"snapshot" and manifest.read_bytes() == b"manifest"
+    assert files(tmp_path) == ["already-present", "inputs", "inputs/empty", "inputs/local",
+                               "inputs/reads", locked_out, "mona.lock", "mona.toml"]
 
-    def inaccessible(archive, file, stop):
-        raise fetcher._TransportError(3, file["path"])
 
-    dispatch[url] = inaccessible
-    with pytest.raises(DataError, match="aria2c status 3"):
-        fetcher._acquire("target", dataset, direct, tmp_path, lambda *_: pytest.fail("direct URL was renewed"),
-                         threading.Event())
-    assert len(requests) == 1 and requests[0][0] == url
-
-
-def test_mismatch_and_identified_local_io_skip_renewal(tmp_path, downloader):
-    mismatch = distribution("mismatch", b"a")
-    unable = distribution("unable", b"b")
-    filesystem = distribution("disk-full", b"c", pinned=False)
-    dispatch, requests = downloader
-    dispatch[mismatch["url"]] = b"wrong bytes"
-
-    def blocked_read(archive, file, stop):
-        archive.mkdir()
-
-    def disk_full(archive, file, stop):
-        raise fetcher._TransportError(9, file["path"])
-
-    dispatch[unable["url"]] = blocked_read
-    dispatch[filesystem["url"]] = disk_full
-    selected = fetcher.select_files(locked(mismatch, unable, filesystem))
-    batch = fetcher.acquire(selected, tmp_path, pin=True,
-                            locate=lambda *_: pytest.fail("renewed after a content or local I/O failure"))
+@pytest.mark.parametrize("kind", ["local", "url"])
+def test_existing_mismatch_and_missing_local_never_trigger_transfer(tmp_path, monkeypatch, kind):
+    uri = {"url": "https://example.org/item"} if kind == "url" else {}
+    src = {"kind": kind, **uri}
+    missing = "nested/local"
+    original = write(tmp_path, "different", b"bad")
+    lock = record(src, b"good")
+    monkeypatch.setattr(fetcher, "_retrieve", unexpected)
     with pytest.raises(DataError) as error:
-        batch.publish(tmp_path, pin_error=None)
-    assert f"expected {checksum(b'a', 'md5')}, actual {checksum(b'wrong bytes', 'md5')}" in str(error.value)
-    assert "Not a regular staging file" in str(error.value) and "Local aria2c failure" in str(error.value)
-    stages = dict(requests)
-    assert not stages[mismatch["url"]].exists()
-    assert "checksum" not in filesystem
-    dispatch.update({mismatch["url"]: b"a", unable["url"]: b"b", filesystem["url"]: b"c"})
-    stages[unable["url"]].rmdir()
-    fetcher.acquire(selected, tmp_path, pin=True).publish(tmp_path, pin_error=None)
-    assert (tmp_path / mismatch["path"]).read_bytes() == b"a"
+        fetcher.install(tmp_path, {"different": src, missing: {"kind": "local"}}, {"different": lock},
+                        locate=unexpected)
+    message = str(error.value)
+    assert "different: Existing destination conflicts" in message and "expected size 4" in message
+    assert "measured size 3" in message and sha256(b"good") in message and sha256(b"bad") in message
+    assert f"{missing}: Missing local input" in message
+    assert original.read_bytes() == b"bad"
+    assert files(tmp_path) == ["different"]
 
 
-@pytest.mark.parametrize("matches", [False, True])
-def test_atomic_non_overwrite_for_file_appearing_at_publication(tmp_path, downloader, monkeypatch, matches):
-    file = distribution("item", b"archive")
-    wire = b"archive" if matches else b"newly created"
-    dispatch, requests = downloader
-    dispatch[file["url"]] = b"archive"
-    final = tmp_path / file["path"]
-    link = os.link
+@pytest.mark.parametrize("algorithm", ["md5", "sha256"])
+def test_recipe_checksum_applies_to_remote_and_existing_bytes(tmp_path, server, algorithm):
+    root, routes, requests = server
+    wire = b"the distribution"
+    routes["/file"] = (200, wire, {})
+    checksum = hashlib.new(algorithm, wire, usedforsecurity=False).hexdigest().upper()
+    src = {"kind": "url", "url": root + "/file", "checksum": f"{algorithm}:{checksum}"}
+    entries = {"nested/file": src}
+    fetcher.install(tmp_path, entries, {}, locate=unexpected)
+    fetcher.install(tmp_path, entries, {}, locate=unexpected)
+    final = tmp_path / "nested/file"
+    assert final.read_bytes() == wire and len(requests) == 1
 
-    def compete(source, target, **kwargs):
-        final.write_bytes(wire)
-        return link(source, target, **kwargs)
-
-    batch = fetcher.acquire(fetcher.select_files(locked(file)), tmp_path)
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "link", compete)
-        if matches:
-            batch.publish(tmp_path, pin_error=None)
-        else:
-            with pytest.raises(DataError, match=f"expected {file['checksum']}, actual {checksum(wire, 'md5')}"):
-                batch.publish(tmp_path, pin_error=None)
-    assert final.read_bytes() == wire
-    if not matches:
-        final.unlink()
-        batch.publish(tmp_path, pin_error=None)
-        assert final.read_bytes() == b"archive"
-    assert len(requests) == 1
-
-
-def test_cross_filesystem_conflict_retains_verified_source(tmp_path, downloader, monkeypatch):
-    original = b"existing user data"
-    payload = b"distribution bytes"
-    file = distribution("item", payload, pinned=False)
-    dispatch, requests = downloader
-    dispatch[file["url"]] = payload
-    final = tmp_path / file["path"]
-    link = fetcher._link
-    local_attempts = []
-
-    def separate_mount(source, target, parent, *, source_parent=None):
-        if str(source).endswith(".download"):
-            raise OSError(errno.EXDEV, "Cross-device link")
-        temporary = final.parent / os.path.basename(source)
-        assert temporary.read_bytes() == payload
-        if os.name != "nt":
-            assert temporary.stat().st_mode & 0o077 == 0
-        if not local_attempts:
-            final.write_bytes(original)
-        local_attempts.append(temporary)
-        return link(source, target, parent, source_parent=source_parent)
-
-    monkeypatch.setattr(fetcher, "_link", separate_mount)
-    batch = fetcher.acquire(fetcher.select_files(locked(file)), tmp_path, pin=True)
-    with pytest.raises(DataError, match=f"expected {checksum(payload)}, actual {checksum(original)}"):
-        batch.publish(tmp_path, pin_error=None)
-    assert batch.verified[0].digest == checksum(payload)
-    assert final.read_bytes() == original
-    archive = requests[0][1]
-    assert archive.read_bytes() == payload
-    assert not local_attempts[0].exists()
+    final.write_bytes(b"manually supplied wrong data")
+    with pytest.raises(DataError, match=r"nested/file: Existing destination checksum mismatch"):
+        fetcher.install(tmp_path, entries, {}, locate=unexpected)
+    assert final.read_bytes() == b"manually supplied wrong data" and len(requests) == 1
 
     final.unlink()
-    batch.publish(tmp_path, pin_error=None)
-    assert final.read_bytes() == payload and len(requests) == 1
-    assert not archive.exists() and all(not stage.exists() for stage in local_attempts)
+    routes["/file"] = (200, b"different source bytes", {})
+    with pytest.raises(DataError, match=r"nested/file: Transfer checksum mismatch"):
+        fetcher.install(tmp_path, entries, {}, locate=unexpected)
+    assert files(tmp_path) == ["nested"] and len(requests) == 2
 
 
-def test_cross_filesystem_copy_is_verified_before_publication(tmp_path, downloader, monkeypatch):
-    payload = b"source bytes"
-    corrupted = b"not source bytes"
-    file = distribution("item", payload)
-    dispatch, requests = downloader
-    dispatch[file["url"]] = payload
-    final = tmp_path / file["path"]
-    link = fetcher._link
-
-    def separate_mount(source, target, parent, *, source_parent=None):
-        if str(source).endswith(".download"):
-            raise OSError(errno.EXDEV, "Cross-device link")
-        return link(source, target, parent, source_parent=source_parent)
-
-    monkeypatch.setattr(fetcher, "_link", separate_mount)
-    batch = fetcher.acquire(fetcher.select_files(locked(file)), tmp_path)
-    with monkeypatch.context() as patch:
-        patch.setattr(fetcher.shutil, "copyfileobj", lambda source, target, size: target.write(corrupted))
-        with pytest.raises(DataError, match=f"expected {file['checksum']}, actual {checksum(corrupted, 'md5')}"):
-            batch.publish(tmp_path, pin_error=None)
-    assert requests[0][1].read_bytes() == payload
-    assert not final.exists() and list(final.parent.iterdir()) == []
-    batch.publish(tmp_path, pin_error=None)
-    assert final.read_bytes() == payload and len(requests) == 1
+def test_matching_lock_supplies_integrity_expectations_for_every_locked_operation(tmp_path, server):
+    root, routes, requests = server
+    wire = b"locked input"
+    routes["/file"] = (200, wire, {})
+    out = "file"
+    src = {"kind": "url", "url": root + "/file", "checksum": "sha256:" + sha256(b"recipe-only expectation")}
+    entries = {out: src}
+    locked = {out: record(src, wire)}
+    fetcher.install(tmp_path, entries, locked, locate=unexpected)
+    fetcher.install(tmp_path, entries, locked, locate=unexpected)
+    fetcher.install(tmp_path, entries, locked, locate=unexpected, verify_source=True)
+    assert (tmp_path / out).read_bytes() == wire and len(requests) == 2
 
 
-def test_signed_url_reaches_aria_only_through_private_input(tmp_path, monkeypatch):
-    signed = "https://archive.example/payload?signature=private"
-    stage = tmp_path / "item.download"
+def test_verify_source_retrieves_even_for_existing_file_without_writing(tmp_path, server, monkeypatch):
+    root, routes, requests = server
+    out = "reads/R1.fq.gz"
+    src = {"kind": "reads", "archive": "ena", "run": "SRR1039508", "format": "ena_fastq", "member": "R1.fq.gz"}
+    wire = gzip.compress(b"same sequence", mtime=0)
+    url = "/file?token=private"
+    routes[url] = (200, wire, {"Content-Encoding": "gzip"})
+    calls = []
 
-    class Process:
-        returncode = 3
+    def locate(source):
+        assert source == src
+        calls.append(source)
+        return root + url
 
-        def __init__(self, args, **kwargs):
-            assert signed not in " ".join(args)
-            assert "--input-file=-" in args
-            assert kwargs["stdin"] == fetcher.subprocess.PIPE
-            assert kwargs["stdout"] == kwargs["stderr"] == fetcher.subprocess.DEVNULL
+    entries = {out: src}
+    locked = {out: record(src, wire)}
+    fetcher.install(tmp_path, entries, locked, locate=locate)
+    assert (tmp_path / out).read_bytes() == wire
+    write(tmp_path, "mona.toml", b"manifest")
+    write(tmp_path, "mona.lock", b"snapshot")
+    before = files(tmp_path)
+    monkeypatch.setattr(fetcher, "_stage", unexpected)
+    monkeypatch.setattr(fetcher, "_directory", unexpected)
+    fetcher.install(tmp_path, entries, locked, locate=locate, verify_source=True)
+
+    recompressed = gzip.compress(b"same sequence", mtime=1)
+    assert len(wire) == len(recompressed)
+    routes[url] = (200, recompressed, {"Content-Encoding": "gzip"})
+    with pytest.raises(DataError) as error:
+        fetcher.install(tmp_path, entries, locked, locate=locate, verify_source=True)
+    message = str(error.value)
+    assert f"{out}: Source mismatch" in message
+    assert f"expected size {len(wire)} bytes and SHA-256 {sha256(wire)}" in message
+    assert f"measured size {len(wire)} bytes and SHA-256 {sha256(recompressed)}" in message
+
+    del routes[url]
+    with pytest.raises(DataError, match=r"reads/R1.fq.gz: Retrieval failed: HTTP status 404") as error:
+        fetcher.install(tmp_path, entries, locked, locate=locate, verify_source=True)
+    assert "private" not in str(error.value)
+    assert requests == [(url, "identity")] * 4 and len(calls) == 4
+    assert files(tmp_path) == before
+    assert (tmp_path / out).read_bytes() == wire
+    assert (tmp_path / "mona.toml").read_bytes() == b"manifest"
+    assert (tmp_path / "mona.lock").read_bytes() == b"snapshot"
+
+
+def test_verify_source_has_no_destination_create_and_requires_matching_remote_lock(tmp_path, server):
+    root, routes, requests = server
+    routes["/file"] = (200, b"direct", {})
+    src = {"kind": "url", "url": root + "/file"}
+    local = {"kind": "local"}
+    out = "missing/parents/data"
+    entries = {out: src}
+    locked = {out: record(src, b"direct")}
+    fetcher.install(tmp_path, entries, locked, locate=unexpected, verify_source=True)
+    assert files(tmp_path) == []
+    selection = {
+        **entries,
+        "local": local,
+        "new": src,
+        "stale": {**src, "url": root + "/changed"},
+    }
+    with pytest.raises(DataError) as error:
+        fetcher.install(tmp_path, selection, {**locked, "local": record(local, b""), "stale": record(src, b"")},
+                        locate=unexpected, verify_source=True)
+    assert "local: local input has no remote source" in str(error.value)
+    assert "new: source verification requires a matching lock record" in str(error.value)
+    assert "stale: source verification requires a matching lock record" in str(error.value)
+    assert requests == [("/file", "identity")] and files(tmp_path) == []
+
+
+@pytest.mark.parametrize("failure", ["digest", "size", "truncated", "partial", "unavailable"])
+def test_failed_transfer_leaves_neither_stage_nor_destination(tmp_path, server, failure):
+    root, routes, requests = server
+    out = "deeply/nested/missing"
+    src = {"kind": "url", "url": root + "/file"}
+    wire = b"wire"
+    locked = {}
+    if failure == "truncated":
+        routes["/file"] = (200, wire, {"Content-Length": "5"})
+    elif failure == "partial":
+        routes["/file"] = (206, wire, {"Content-Range": "bytes 0-3/5"})
+    elif failure in {"digest", "size"}:
+        routes["/file"] = (200, wire, {})
+        expected = record(src, b"diff" if failure == "digest" else wire)
+        locked[out] = {**expected, "size_bytes": len(wire) + int(failure == "size")}
+    with pytest.raises(DataError) as error:
+        fetcher.install(tmp_path, {out: src}, locked, locate=unexpected)
+    if failure in {"digest", "size"}:
+        assert "Source mismatch" in str(error.value)
+    else:
+        assert "Retrieval failed" in str(error.value)
+    assert len(requests) == 1 and files(tmp_path) == []
+
+
+def test_ftp_uses_the_same_consumers_for_install_and_source_verification(tmp_path, monkeypatch):
+    wire = b"one" + b"two"
+    calls = []
+
+    class FTP:
+        def __init__(self, *, timeout):
+            assert timeout > 0
 
         def __enter__(self):
             return self
 
-        def __exit__(self, *_):
+        def __exit__(self, *args):
             pass
 
-        def communicate(self, input=None, **_):
-            assert input == f"{signed}\n  out={stage.name}\n".encode()
+        def connect(self, hostname, port):
+            calls.append((hostname, port))
 
-    monkeypatch.setattr(fetcher.subprocess, "Popen", Process)
-    with pytest.raises(DataError, match="aria2c status 3") as error:
-        fetcher._download(signed, stage, {"path": "payload"}, threading.Event())
-    assert "signature" not in str(error.value) and list(tmp_path.iterdir()) == []
+        def login(self):
+            calls.append("anonymous")
 
+        def retrbinary(self, command, receive, *, blocksize):
+            calls.append(command)
+            assert blocksize > 0
+            receive(b"one")
+            receive(b"two")
 
-@pytest.mark.skipif(not shutil.which("aria2c"), reason="aria2c executable not installed")
-def test_real_aria_preserves_gzip_members_and_empty_files(tmp_path):
-    bodies = {"archive.gz": gzip.compress(b"first") + gzip.compress(b"second"), "empty": b""}
+    monkeypatch.setattr(fetcher.ftplib, "FTP", FTP)
+    src = {"kind": "url", "url": "ftp://example.org:2121/path/encoded%20filename"}
+    entries = {"file": src}
+    locked = {"file": record(src, wire)}
+    fetcher.install(tmp_path, entries, locked, locate=unexpected)
+    fetcher.install(tmp_path, entries, locked, locate=unexpected, verify_source=True)
+    assert (tmp_path / "file").read_bytes() == wire
+    assert calls == [("example.org", 2121), "anonymous", "RETR /path/encoded filename"] * 2
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            name = self.path.strip("/")
-            payload = bodies[name]
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(payload)))
-            if name.endswith(".gz"):
-                self.send_header("Content-Encoding", "gzip")
-            self.end_headers()
-            self.wfile.write(payload)
-
-    with (
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
-        ThreadPoolExecutor(1) as background,
-    ):
-        background.submit(server.serve_forever)
-        try:
-            for name, payload in bodies.items():
-                file = distribution(name, payload, pinned=False)
-                file["url"] = f"http://127.0.0.1:{server.server_port}/{name}"
-                archive, _, digest = fetcher._acquire(
-                    "genome", archive_set(file), file, tmp_path, None, threading.Event()
-                )
-                assert archive.read_bytes() == payload
-                assert digest == checksum(payload)
-        finally:
-            server.shutdown()
+    src = {"kind": "url", "url": "ftp://example.org/data%0D%0AQUIT"}
+    with pytest.raises(DataError, match="Retrieval failed: invalid FTP file path"):
+        fetcher.install(tmp_path, {"invalid": src}, {}, locate=unexpected)
+    assert len(calls) == 6 and files(tmp_path) == ["file"]
 
 
-@pytest.mark.skipif(os.name == "nt" or not shutil.which("aria2c"), reason="requires POSIX signals and aria2c")
-def test_real_interrupt_keeps_lock_unchanged_and_restarts_first_use(tmp_path):
-    first_chunk = threading.Event()
-    finish_request = threading.Event()
-    ranges = []
-    wire = b"a" * 20_000
+@pytest.mark.parametrize("matches", [True, False])
+def test_publication_does_not_replace_a_file_created_during_transfer(tmp_path, server, monkeypatch, matches):
+    root, routes, requests = server
+    wire = b"source bytes"
+    routes["/file"] = (200, wire, {})
+    src = {"kind": "url", "url": root + "/file"}
+    out = "nested/file"
+    compete = wire if matches else b"user bytes"
+    link = fetcher._link
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            ranges.append(self.headers.get("Range"))
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(wire)))
-            self.end_headers()
-            self.wfile.write(wire[:1000])
-            self.wfile.flush()
-            first_chunk.set()
-            if finish_request.wait(timeout=10):
-                try:
-                    self.wfile.write(wire[1000:])
-                except BrokenPipeError:
-                    pass
+    def concurrent_write(*args):
+        (tmp_path / out).write_bytes(compete)
+        return link(*args)
 
-    with (
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
-        ThreadPoolExecutor(1) as background,
-    ):
-        background.submit(server.serve_forever)
-        try:
-            uri = f"http://127.0.0.1:{server.server_port}/item"
-            file = {"path": "data/item/item"}
-            lock = locked(item={"category": "url", "spec": {"url": uri}, "files": [file]})
-            snapshot = json.dumps(lock).encode()
-            (tmp_path / "mona.lock").write_bytes(snapshot)
-            (tmp_path / "mona.toml").write_text(f'version=3\n[url.item]\nurl="{uri}"\n')
-            arguments = [sys.executable, "-c", "from mona.cli import main; raise SystemExit(main())", "install", "--pin"]
-            env = {**os.environ, "PYTHONPATH": str(Path(fetcher.__file__).resolve().parents[1])}
-            with subprocess.Popen(arguments, cwd=tmp_path, env=env, stderr=subprocess.PIPE) as process:
-                if not first_chunk.wait(timeout=5):
-                    process.kill()
-                    _, error = process.communicate(timeout=5)
-                    pytest.fail(f"Transfer never started: {error!r}")
-                process.send_signal(signal.SIGINT)
-                _, error = process.communicate(timeout=5)
-            assert process.returncode == 130 and b"remaining unpinned files" in error
-            assert (tmp_path / "mona.lock").read_bytes() == snapshot
-            final = tmp_path / file["path"]
-            assert not final.exists()
-            finish_request.set()
-            subprocess.run(arguments, cwd=tmp_path, env=env, check=True, timeout=5)
-            assert ranges == [None, None]
-            assert final.read_bytes() == wire
-        finally:
-            finish_request.set()
-            server.shutdown()
+    monkeypatch.setattr(fetcher, "_link", concurrent_write)
+    if matches:
+        fetcher.install(tmp_path, {out: src}, {}, locate=unexpected)
+    else:
+        with pytest.raises(DataError, match=r"nested/file: Existing destination conflicts"):
+            fetcher.install(tmp_path, {out: src}, {}, locate=unexpected)
+    assert (tmp_path / out).read_bytes() == compete
+    assert len(requests) == 1 and files(tmp_path) == ["nested", "nested/file"]
 
 
-@pytest.mark.skipif(not shutil.which("aria2c"), reason="aria2c executable not installed")
-def test_real_aria_pinned_http_range_resume(tmp_path):
-    wire = b"0123456789abcdef" * (256 * 1024)
-    received = 2 * 1024 * 1024
-    requests = []
-    available = False
+def test_keyboard_interrupt_removes_partial_stage(tmp_path, monkeypatch):
+    def stop(url, receive):
+        receive(b"unfinished")
+        raise KeyboardInterrupt
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            header = self.headers.get("Range")
-            requests.append((available, header))
-            if len(requests) == 1:
-                self.send_response(200)
-                self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Length", str(len(wire)))
-                self.end_headers()
-                self.wfile.write(wire[:received])
-                return
-            if not available:
-                self.send_error(404)
-                return
-            start, end = 0, len(wire) - 1
-            if header:
-                first, last = header.removeprefix("bytes=").split("-")
-                start = int(first)
-                if last:
-                    end = int(last)
-            self.send_response(206 if header else 200)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(end - start + 1))
-            if header:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{len(wire)}")
-            self.end_headers()
-            try:
-                self.wfile.write(wire[start:end + 1])
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-
-    with (
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
-        ThreadPoolExecutor(1) as background,
-    ):
-        background.submit(server.serve_forever)
-        try:
-            file = distribution("sequence.fa.gz", wire)
-            file["url"] = f"http://127.0.0.1:{server.server_port}/sequence.fa.gz"
-            selected = fetcher.select_files(locked(file))
-            with pytest.raises(DataError, match="aria2c"):
-                fetcher.acquire(selected, tmp_path).publish(tmp_path, pin_error=None)
-            assert list((tmp_path / ".mona").glob("*.aria2"))
-            assert not (tmp_path / file["path"]).exists()
-            available = True
-            fetcher.acquire(selected, tmp_path).publish(tmp_path, pin_error=None)
-            assert any(ok and header and header.startswith(f"bytes={received}-") for ok, header in requests)
-            assert (tmp_path / file["path"]).read_bytes() == wire
-        finally:
-            server.shutdown()
+    monkeypatch.setattr(fetcher, "_http", stop)
+    src = {"kind": "url", "url": "https://example.org/file"}
+    with pytest.raises(KeyboardInterrupt):
+        fetcher.install(tmp_path, {"not/created": src}, {}, locate=unexpected)
+    assert files(tmp_path) == []

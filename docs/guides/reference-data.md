@@ -28,14 +28,15 @@ GCF_002263795.3	GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz
 Copy that filename into `--file`. Set `--out` to the path your analysis will use.
 
 ```sh
-mona add reference --name genome --provider ncbi_refseq \
+mona add reference --provider ncbi_refseq \
   --assembly GCF_002263795.3 --format fasta \
   --file 'GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz' --out refs/genome.fa.gz
-mona install --only genome
-mona install --check --only genome
+mona install
+mona lock
+mona check
 ```
 
-The lock records the selected filename as `member`. Installation creates the path below, and the offline check reports `ok` for it.
+The manifest records the selected filename as `source.member`. Installation creates the path below, and the offline check reports `ok` after locking it.
 
 ```text
 refs/
@@ -68,22 +69,23 @@ ensembl	homo_sapiens	9606	GRCh38	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapie
 </div>
 
 ```sh
-mona add reference --name mt --provider ensembl --species homo_sapiens \
+mona add reference --provider ensembl --species homo_sapiens \
   --release 116 --format fasta \
   --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
   --out refs/mt.fa.gz
-mona install --pin --only mt
-mona install --check --only mt
+mona install
+mona lock
+mona check
 ```
 
-The lock records the selected `file` as `member` and the destination as `path`.
+The manifest records the selected `file` as `source.member` and the destination as `out`. The lock uses that destination as its key.
 
 ```text
 refs/
 └── mt.fa.gz
 ```
 
-On first acquisition, mona checks Ensembl's BSD sum and pins the SHA-256 of the compressed FASTA. The check prints `mt`, `refs/mt.fa.gz`, `ok`, and its digest. The glob in the [tagged manifest](https://github.com/K81ta/mona/blob/v0.4.0/examples/mt/mona.toml) selects this same member.
+Locking measures the SHA-256 of the compressed FASTA. The check prints `refs/mt.fa.gz`, `ok`, and that digest.
 
 ## Get a GENCODE gene annotation { #gencode-gtf }
 
@@ -107,18 +109,20 @@ GRCh38.p14	gencode.v46.basic.annotation.gtf.gz
 </div>
 
 ```sh
-mona add reference --name genes --provider gencode --species human \
-  --release 46 --format gtf --file 'gencode.v46.basic.annotation.gtf.gz'
-mona install --only genes
-mona install --check --only genes
+mona add reference --provider gencode --species human \
+  --release 46 --format gtf --file 'gencode.v46.basic.annotation.gtf.gz' \
+  --out-dir refs/genes
+mona install
+mona lock
+mona check
 ```
 
-With default placement, the distribution member keeps its filename under `data/genes/`.
+With `--out-dir refs/genes`, the distribution member keeps its filename under `refs/genes/`.
 
 ```text
-data/
+refs/
 └── genes/
     └── gencode.v46.basic.annotation.gtf.gz
 ```
 
-The `ok` row verifies GENCODE's published MD5. [Find supported reference sources](../reference/supported-data.md#reference-formats)
+The `ok` row verifies the locked size and SHA-256. [Find supported reference sources](../reference/supported-data.md#reference-formats)

@@ -1,6 +1,6 @@
 # Contribute to mona
 
-Clone the repository with Python 3.11 or later and Git installed. Install aria2 for download tests and run the test suite from a virtual environment.
+Clone the repository with Python 3.11 or later and Git installed. Run the test suite from a virtual environment.
 
 ```sh
 git clone https://github.com/K81ta/mona.git
@@ -22,7 +22,7 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Follow a task link from Home to a recipe. Compare the rendered command, its output columns, and the destination with the documented release. Check the two comparison panels and scrollable TSV at a narrow viewport.
+Follow a task link from Home to a recipe. Compare the rendered command, its output columns, and the destination with the checkout you are documenting. Check the two comparison panels and scrollable TSV at a narrow viewport.
 
 ## Publish a release
 

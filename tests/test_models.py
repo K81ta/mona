@@ -1,99 +1,202 @@
 import json
-from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from mona.models import (
     SpecError,
-    dump_lock,
+    destination_collisions,
     loads_lock,
-    normalize_manifest,
+    loads_manifest,
     project_path,
     read_lock,
     read_manifest,
-    validate_lock,
+    serialize_lock,
+    validate_entries,
 )
 
-
-def manifest(category="reference", name="cow", **spec):
-    return {"version": 3, category: {name: spec}}
-
-
-def make_lock():
-    return {
-        "lock_version": 3,
-        "directory": "data",
-        "datasets": {
-            "cow": {
-                "category": "reference",
-                "spec": {"provider": "ncbi_refseq"},
-                "resolved": {"provider": "ncbi_refseq", "assembly": "GCF_000000001.1"},
-                "files": [{
-                    "path": "data/cow/genome/a.gz",
-                    "member": "genome/a.gz",
-                    "url": "https://example.org/a.gz",
-                    "size_bytes": 77,
-                    "checksum": "md5:" + "a" * 32,
-                }],
-            },
-        },
-    }
+LOCAL = {"kind": "local"}
+URL = {"kind": "url", "url": "https://example.org/feed?file=targets", "checksum": "md5:" + "A" * 32}
+READS = {"kind": "reads", "archive": "ena", "run": "SRR1039508", "format": "ena_fastq",
+         "member": "SRR1039508_1.fastq.gz"}
+REFSEQ = {"kind": "reference", "provider": "ncbi_refseq", "distribution": "assembly:GCF_000000001.1",
+          "assembly": "GCF_000000001.1", "member": "genome/a.gz"}
+SHA256 = "a" * 64
 
 
-def test_manifest_defaults_and_global_names(tmp_path):
-    assert normalize_manifest({"version": 3}) == {
-        "version": 3, "directory": "data", "reference": {}, "reads": {}, "url": {}, "local": {},
-    }
+def entry(out="data/file", source=LOCAL):
+    return {"out": out, "source": source}
+
+
+def record(source=LOCAL, size_bytes=77, sha256=SHA256):
+    return {"source": source, "size_bytes": size_bytes, "sha256": sha256}
+
+
+def lock_json(files):
+    return json.dumps({"files": files}).encode()
+
+
+def test_manifest_reads_one_file_per_entry(tmp_path):
     path = tmp_path / "mona.toml"
-    name = "cow genome \N{BLACK STAR}"
-    path.write_text(f"version=3\n[reference.'{name}']\nrelease='116'\n", encoding="utf-8")
-    assert read_manifest(path)["reference"][name] == {"release": "116"}
-    assert normalize_manifest({"version": 3, "directory": "."})["directory"] == "."
-    path.write_text("version=3\nversion=3\n")
-    with pytest.raises(SpecError):
-        read_manifest(path)
-    doc = manifest(invalid=True)
-    doc["reads"] = {"cow": {"accession": "DRR123", "format": "submitted"}}
-    with pytest.raises(SpecError, match=r"duplicate dataset name .*\[reference\.cow\].*\[reads\.cow\]"):
-        normalize_manifest(doc)
+    path.write_text(
+        """
+        [[input]]
+        out = "data/cow genome ★"
+        source = { kind = "local" }
+
+        [[input]]
+        out = "data/copy"
+        [input.source]
+        kind = "local"
+
+        [[input]]
+        out = "reads/renamed.fastq.gz"
+        source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
+        """,
+        encoding="utf-8",
+    )
+    assert read_manifest(path) == {"data/cow genome ★": LOCAL, "data/copy": LOCAL, "reads/renamed.fastq.gz": READS}
+    assert loads_manifest(b"input = []") == {}
+    assert loads_manifest(b'input = [{ out = "a", source = { kind = "local" } }]') == {"a": LOCAL}
 
 
-@pytest.mark.parametrize("prefix", ["GSE", "GSM", "PRJNA", "PRJEB", "PRJDB", "SRP", "ERP", "DRP", "SRX", "ERX", "DRX", "SRR", "ERR", "DRR", "SRS", "ERS", "DRS", "SAMN", "SAMEA", "SAMD"])
-def test_supported_accession_classes(prefix):
-    spec = {"accession": prefix + "001"}
-    assert normalize_manifest(manifest("reads", **spec))["reads"]["cow"] == {**spec, "format": "ena_fastq"}
-
-
-@pytest.mark.parametrize("doc", [
-    {}, {"version": True}, {"version": "3"}, {"version": 3, "root": "x"},
-    {"version": 3, "directory": "/not-in-project"},
-    manifest(provider="refseq"), manifest(taxon=True), manifest(taxon=0), manifest(release=116),
-    manifest(file="a"), manifest(files=[]), manifest(files="x"), manifest(files=["../x"]),
-    manifest(annotation=[]), manifest(unknown="x"), manifest(out="../x"), manifest(out="/x"),
-    manifest(out="a", out_dir="b"), manifest(out_dir=".mona"),
-    manifest("local", path="reads.fq", out="a"), manifest("local", path="reads.fq", out_dir="a"),
-    manifest("local", path="mona.lock"), manifest("local", path="mona.toml/child"),
-    manifest("reads", accession="SRR1", format="fastq"),
-    manifest("reads", accession="SRR1.1", format="sra"), manifest("reads", accession="srr1", format="sra"),
-    manifest("reads", accession="GSM001", format="sra", provider="ncbi"),
-    manifest("url", url="not a URL"), manifest("url", url="https://user:secret@example.org/file"),
-    manifest("url", url="https://example.org/file?X-Amz-Signature=secret"),
+@pytest.mark.parametrize(("manifest", "message"), [
+    (b"", "missing required fields: input"),
+    (b"version = 3", "unknown keys: version"),
+    (b'input = []\ndirectory = "inputs"', "unknown keys: directory"),
+    (b"input = {}\n", "array of tables"),
+    (b"input = [1]", "must be an object or table"),
+    (b"input = []\ninput = []", "invalid mona.toml"),
+    (b"input = [\xff]", "invalid mona.toml"),
+    (b'[[input]]\nsource = {kind = "local"}', "missing required fields: out"),
+    (b'[[input]]\nout = "a"\npath = "b"', "unknown keys: path.*missing required fields: source"),
 ])
-def test_invalid_declarations(doc):
+def test_manifest_schema_and_toml_errors(manifest, message):
+    with pytest.raises(SpecError, match=message):
+        loads_manifest(manifest)
+
+
+@pytest.mark.parametrize("source", [
+    LOCAL,
+    URL,
+    READS,
+    REFSEQ,
+    {**READS, "format": "sra", "member": "SRR1039508.sra"},
+    {**READS, "format": "submitted", "member": "author-reads.fq.gz"},
+    {**READS, "archive": "ncbi", "format": "submitted", "member": "author-reads.fq.gz"},
+    {**READS, "archive": "ncbi", "run": "DRR1", "format": "sra", "member": "DRR1.sra",
+     "url": "ftp://ftp.example.org/DRR1.sra"},
+    {**REFSEQ, "provider": "ncbi_genbank", "distribution": "assembly:GCA_000000001.1",
+     "assembly": "GCA_000000001.1"},
+    {"kind": "reference", "provider": "ensembl", "distribution": "numbered:116:bos_taurus:ARS-UCD2.0",
+     "release": "116", "member": "fasta/bos_taurus/a.gz", "species": "bos_taurus", "taxon": 9913},
+    {"kind": "reference", "provider": "ensembl", "distribution": "integrated:2025-09:GCA_000001405.29:ensembl:2025_09",
+     "release": "2025-09", "member": "genome/a.gz", "annotation": "2025_09"},
+    {"kind": "reference", "provider": "gencode", "distribution": "gencode:mouse:M38",
+     "release": "M38", "member": "a.gtf.gz", "url": "https://example.org/a.gtf.gz"},
+])
+def test_manifest_and_lock_accept_same_source_schema(source):
+    assert validate_entries(iter([entry(source=source)])) == {"data/file": source}
+    assert loads_lock(lock_json({"data/file": record(source)})) == {"data/file": record(source)}
+
+
+@pytest.mark.parametrize(("source", "message"), [
+    ([], "must be an object or table"),
+    ({}, "missing required fields: kind"),
+    ({"kind": "geo"}, r"\.kind must be one of"),
+    ({"kind": "local", "path": "a"}, "unknown keys: path"),
+    ({"kind": "url"}, "missing required fields: url"),
+    ({**URL, "url": "not a URL"}, "shareable"),
+    ({**URL, "url": "file:///etc/passwd"}, "shareable"),
+    ({**URL, "url": "https://example.org:999999/file"}, "shareable"),
+    ({**URL, "url": "https://example.org/file one"}, "shareable"),
+    ({**URL, "url": "https://example.org/\na"}, "shareable"),
+    ({**URL, "url": "https://example.org/file#fragment"}, "shareable"),
+    ({**URL, "url": "https://user:secret@example.org/file"}, "shareable"),
+    ({**URL, "url": "https://example.org/file?X-Amz-Signature=secret"}, "shareable"),
+    ({**URL, "checksum": "md5:garbage"}, "invalid checksum"),
+    ({**READS, "archive": "sdl"}, r"\.archive must be one of"),
+    ({**READS, "run": "GSE123"}, r"invalid .*\.run"),
+    ({**READS, "run": "srr1039508"}, r"invalid .*\.run"),
+    ({**READS, "format": "fastq"}, r"\.format must be one of"),
+    ({**READS, "archive": "ncbi"}, r"\.format must be one of submitted, sra"),
+    ({**READS, "member": "../file.gz"}, r"unsafe .*\.member"),
+    ({**READS, "member": "nested/file.gz"}, r"unsafe .*\.member"),
+    ({**READS, "geo_sample": "GSM123"}, "unknown keys: geo_sample"),
+    ({**READS, "url": "https://example.org/sdlr/run.sra"}, "stable archive URL"),
+    ({**READS, "url": "https://example.org/file?X-Amz-Signature=secret"}, "shareable"),
+    ({**REFSEQ, "provider": "refseq"}, r"\.provider must be one of"),
+    ({**REFSEQ, "provider": "ncbi_genbank"}, r"\.assembly must be a versioned GCA assembly"),
+    ({**REFSEQ, "assembly": "GCF_000000001"}, r"\.assembly must be a versioned GCF assembly"),
+    ({**REFSEQ, "provider": "ensembl", "release": "latest"}, r"\.release must identify a versioned ensembl release"),
+    ({**REFSEQ, "provider": "gencode"}, r"\.release must identify a versioned gencode release"),
+    ({**REFSEQ, "distribution": " "}, r"\.distribution must be a nonempty string"),
+    ({**REFSEQ, "distribution": "https://example.org/file?token=secret"}, "shareable"),
+    ({**REFSEQ, "url": "https://example.org/file?file=targets"}, "stable archive URL"),
+    ({**REFSEQ, "member": "nested//file.gz"}, r"unsafe .*\.member"),
+    ({**REFSEQ, "taxon": True}, r"\.taxon must be a positive integer"),
+    ({**REFSEQ, "taxon": 0}, r"\.taxon must be a positive integer"),
+    ({**REFSEQ, "release": 116}, r"\.release must be a nonempty string"),
+])
+def test_manifest_and_lock_reject_same_invalid_sources(source, message):
+    with pytest.raises(SpecError, match=message):
+        validate_entries([entry(source=source)])
+    with pytest.raises(SpecError, match=message):
+        loads_lock(lock_json({"data/file": record(source)}))
+
+
+@pytest.mark.parametrize("out", [
+    "", ".", "..", "/one", "a/./b", "a/../b", "a//b", "a\\b", "C:foo", "ab\ncd",
+    "a/con.txt", "a/ends.", "a/ends ", "a/*b",
+])
+def test_unsafe_destinations(out):
     with pytest.raises(SpecError):
-        normalize_manifest(doc)
-
-
-@pytest.mark.parametrize("name", ["..", "/one", "a/b", "a\\b", "C:foo", "ab\ncd"])
-def test_unsafe_names(name):
+        validate_entries([entry(out)])
     with pytest.raises(SpecError):
-        normalize_manifest(manifest(name=name))
+        loads_lock(lock_json({out: record()}))
 
 
-@pytest.mark.parametrize("relative", [".mona", ".mona/data/child", ".mona-project.lock", ".mona.lock.stage"])
-def test_working_paths_are_reserved(relative):
+@pytest.mark.parametrize("out", [
+    ".mona.lock.stage", ".mona.toml.stage", "mona.lock", "MONA.TOML/child",
+    ".mona-stage-abc", "data/.mona-stage-abc", "data/.mona-stage-abc/child",
+])
+def test_working_paths_are_reserved(out):
     with pytest.raises(SpecError, match="reserved project path"):
-        normalize_manifest(manifest(out=relative))
+        validate_entries([entry(out)])
+    with pytest.raises(SpecError, match="reserved project path"):
+        loads_lock(lock_json({out: record()}))
+
+
+def test_previous_workspace_metadata_names_are_available_to_inputs():
+    paths = (".mona/file", ".mona-project.lock", "data/mona.toml")
+    assert validate_entries(map(entry, paths)) == dict.fromkeys(paths, LOCAL)
+
+
+def test_duplicate_and_ancestor_destinations():
+    with pytest.raises(SpecError, match="duplicate destination path"):
+        validate_entries([entry("data/a"), entry("data/a")])
+    with pytest.raises(SpecError, match="'data/a' is an ancestor of 'data/a/b'"):
+        validate_entries([entry("data/a/b"), entry("data/a")])
+    with pytest.raises(SpecError, match="'data/a' is an ancestor of 'data/a/b'"):
+        loads_lock(lock_json({"data/a/b": record(), "data/a": record()}))
+
+
+def test_collision_pairs_cover_aliases_and_ancestors():
+    paths = {
+        "ancestor": Path("data"),
+        "also/ancestor": Path("data"),
+        "child": Path("data/member"),
+        "also/child": Path("data/member"),
+        "another/child": Path("data/member"),
+        "separate": Path("other"),
+    }
+    collisions = list(destination_collisions(paths))
+    assert collisions == [
+        ("ancestor", "also/ancestor", "duplicate"),
+        ("child", "also/child", "duplicate"),
+        ("child", "another/child", "duplicate"),
+        ("ancestor", "child", "ancestor"),
+    ]
 
 
 def test_path_confinement_and_symlink_aliases(tmp_path):
@@ -101,138 +204,79 @@ def test_path_confinement_and_symlink_aliases(tmp_path):
     project.mkdir()
     (project / "outside").symlink_to(tmp_path, target_is_directory=True)
     (project / "alias").symlink_to(project / "incoming", target_is_directory=True)
+    (project / "root-alias").symlink_to(project, target_is_directory=True)
     (project / "system").symlink_to(project / "mona.lock")
     (project / "loop").symlink_to(project / "loop")
     assert project_path(project, "alias/data.gz") == project / "incoming/data.gz"
     for relative, message in [
         ("outside/escape.gz", "escapes the project"),
+        ("root-alias", "resolves to the project directory"),
         ("system", "reserved project path"),
         ("loop/input", "symlink loop"),
     ]:
         with pytest.raises(SpecError, match=message):
-            normalize_manifest(manifest(out=relative), project=project)
-    doc = manifest(out="alias/input")
-    doc["local"] = {"input": {"path": "incoming/input"}}
+            validate_entries([entry(relative)], project=project)
+        with pytest.raises(SpecError, match=message):
+            loads_lock(lock_json({relative: record()}), project=project)
     with pytest.raises(SpecError, match="duplicate destination path"):
-        normalize_manifest(doc, project=project)
-    doc["local"]["input"]["path"] = "incoming"
+        validate_entries([entry("alias/input"), entry("incoming/input")], project=project)
+    with pytest.raises(SpecError, match="duplicate destination path"):
+        loads_lock(lock_json({"alias/input": record(), "incoming/input": record()}), project=project)
     with pytest.raises(SpecError, match="ancestor"):
-        normalize_manifest(doc, project=project)
-
-
-def test_known_file_and_dataset_directory_collision():
-    doc = manifest(out_dir="shared/child")
-    doc["local"] = {"input": {"path": "shared"}}
-    with pytest.raises(SpecError, match="file/directory collision"):
-        normalize_manifest(doc)
+        validate_entries([entry("alias/input"), entry("incoming")], project=project)
+    with pytest.raises(SpecError, match="ancestor"):
+        loads_lock(lock_json({"alias/input": record(), "incoming": record()}), project=project)
 
 
 def test_deterministic_json_round_trip(tmp_path):
-    lock = make_lock()
-    ds = lock["datasets"]["cow"]
-    ds["spec"]["files"] = ["genome/*gz"]
-    ds["files"].insert(0, {"member": "genome/z.gz", "path": "data/cow/genome/z.gz"})
-    lock["datasets"]["a-url"] = {
-        "category": "url", "spec": {"url": "https://example.org/feed?file=targets"},
-        "files": [{"path": "data/a-url/feed"}],
-    }
-    serialized = dump_lock(lock)
+    files = {"data/β.gz": record(REFSEQ), "a-url": record(URL), "empty": record(size_bytes=0)}
+    serialized = serialize_lock(files)
     assert serialized.endswith("\n")
     parsed = json.loads(serialized)
-    assert list(parsed) == ["lock_version", "directory", "datasets"]
-    assert list(parsed["datasets"]) == ["a-url", "cow"]
-    assert [file["member"] for file in parsed["datasets"]["cow"]["files"]] == ["genome/a.gz", "genome/z.gz"]
-    assert dump_lock(parsed) == serialized
-    assert dump_lock(dict(reversed(list(lock.items())))) == serialized
+    assert list(parsed) == ["files"]
+    assert list(parsed["files"]) == ["a-url", "data/β.gz", "empty"]
+    assert parsed["files"] == files
+    reversed_fields = {
+        out: dict(reversed(list({**row, "source": dict(reversed(list(row["source"].items())))}.items())))
+        for out, row in reversed(list(files.items()))
+    }
+    assert serialize_lock(reversed_fields) == serialized
     path = tmp_path / "mona.lock"
     path.write_text(serialized, encoding="utf-8")
-    assert read_lock(path) == parsed
-    assert validate_lock({"lock_version": 3, "directory": "data", "datasets": {}})["datasets"] == {}
+    assert read_lock(path) == files
+    assert serialize_lock(loads_lock(serialized)) == serialized
+    assert loads_lock(b'{"files": {}}') == {}
 
 
-def test_duplicate_json_key_is_rejected():
-    with pytest.raises(SpecError, match="duplicate JSON key"):
-        loads_lock('{"lock_version":3,"directory":"data","datasets":{"cow":{},"cow":{}}}')
-
-
-@pytest.mark.parametrize("update", [
-    {"member": "../a.gz"}, {"member": "c.gz"}, {"member": "genome//a.gz"},
-    {"url": "file:///etc/passwd"}, {"url": "https://example.org:999999/a.gz"},
-    {"url": "https://example.org/file one"}, {"url": "foo"}, {"url": "https://example.org/\na"},
-    {"url": "sdl://SRR1"}, {"url": "https://example.org/file?X-Goog-Signature=secret"},
-    {"checksum": "md5:garbage"}, {"checksum": "bsd:123:1"}, {"bsd_sum": [65536, 1]},
-    {"bsd_sum": [123, -1]}, {"bsd_sum": [123, True]}, {"bsd_sum": 123},
-    {"size_bytes": True}, {"size_bytes": -1}, {"path": "data/cow/../a.gz"},
-    {"path": "other/a.gz"}, {"path": "data/cow//a.gz"}, {"path": "/cow/a.gz"},
-    {"path": "data/cow/D:archive/a.gz"}, {"path": "data/cow/./a.gz"},
-    {"path": "data/cow\\a.gz"}, {"path": "a.gz"}, {"unknown": 5},
+@pytest.mark.parametrize(("lock", "message"), [
+    (b"", "invalid mona.lock JSON"),
+    (b"[]", "must be an object or table"),
+    (b"{}", "missing required fields: files"),
+    (b'{"files": [], "lock_version": 3}', "unknown keys: lock_version"),
+    (b'{"files": []}', "must be an object or table"),
+    (b'{"files": {"a": {}}}', "missing required fields: sha256, size_bytes, source"),
+    (b'{"files": {}, "files": {}}', "duplicate JSON key"),
+    (b'{"files": {"a": {}, "a": {}}}', "duplicate JSON key"),
+    (b'{"files": {"a": {"source": {"kind": "local", "kind": "url"}}}}', "duplicate JSON key"),
+    (b'{"files": {"a": {"size_bytes": NaN}}}', "invalid JSON constant"),
+    (b'{"files": {"a": {"size_bytes": Infinity}}}', "invalid JSON constant"),
 ])
-def test_lock_rejects_invalid_files(update):
-    lock = make_lock()
-    lock["datasets"]["cow"]["files"][0].update(update)
-    with pytest.raises(SpecError):
-        validate_lock(lock)
+def test_lock_json_and_schema_errors(lock, message):
+    with pytest.raises(SpecError, match=message):
+        loads_lock(lock)
 
 
-def test_collision_between_resolved_members():
-    lock = make_lock()
-    files = lock["datasets"]["cow"]["files"]
-    files.append(files[0].copy())
-    with pytest.raises(SpecError, match="duplicate destination"):
-        validate_lock(lock)
-    files[1].update(path="data/cow/genome", member="genome")
-    with pytest.raises(SpecError, match="ancestor"):
-        validate_lock(lock)
-
-
-def test_missing_digest_and_zero_size_are_valid_and_separate_from_bsd_sum():
-    lock = make_lock()
-    file = lock["datasets"]["cow"]["files"][0]
-    del file["checksum"]
-    file["size_bytes"] = 0
-    file["bsd_sum"] = [17, 0]
-    assert validate_lock(lock) == lock
-    file.pop("size_bytes")
-    assert validate_lock(lock) == lock
-
-
-def test_reads_layout_archive_identity_and_optional_stable_url():
-    lock = {"lock_version": 3, "directory": "data", "datasets": {
-        "seq": {
-            "category": "reads",
-            "spec": {"accession": "GSE5", "format": "sra", "out_dir": "fastq"},
-            "files": [{
-                "run": "SRR1", "member": "sub/SRR1.sra", "path": "fastq/SRR1/sub/SRR1.sra", "archive": "ncbi",
-                "geo_sample": "GSM2", "experiment": "SRX3", "sample": "SAMN123",
-            }],
-        },
-    }}
-    assert validate_lock(lock) == lock
-    for update in [
-        {"run": "SRR2"}, {"archive": "sdl"}, {"url": "https://example.org/archive?token=secret"},
-        {"experiment": "SRR3"}, {"geo_sample": "GSE5"},
-    ]:
-        changed = deepcopy(lock)
-        changed["datasets"]["seq"]["files"][0].update(update)
-        with pytest.raises(SpecError):
-            validate_lock(changed)
-
-
-def test_resolved_provider_must_match_the_declared_provider():
-    lock = make_lock()
-    lock["datasets"]["cow"]["resolved"]["provider"] = "gencode"
-    with pytest.raises(SpecError, match="provider disagrees"):
-        validate_lock(lock)
-
-
-def test_local_identity_requires_sha256_and_declared_path():
-    lock = {"lock_version": 3, "directory": "data", "datasets": {
-        "in": {"category": "local", "spec": {"path": "raw/a"}, "files": [
-            {"path": "raw/a", "size_bytes": 0, "checksum": "sha256:" + "0" * 64},
-        ]},
-    }}
-    assert validate_lock(lock) == lock
-    file = lock["datasets"]["in"]["files"][0]
-    del file["checksum"]
-    with pytest.raises(SpecError, match="requires its byte count and SHA-256"):
-        validate_lock(lock)
+@pytest.mark.parametrize(("field", "value", "message"), [
+    ("size_bytes", True, "nonnegative integer"),
+    ("size_bytes", -1, "nonnegative integer"),
+    ("size_bytes", 1.5, "nonnegative integer"),
+    ("sha256", "A" * 64, "64 lowercase hex digits"),
+    ("sha256", "a" * 63, "64 lowercase hex digits"),
+    ("sha256", "sha256:" + SHA256, "64 lowercase hex digits"),
+    ("sha256", None, "64 lowercase hex digits"),
+    ("path", "data/file", "unknown keys: path"),
+    ("checksum", "md5:" + "a" * 32, "unknown keys: checksum"),
+])
+def test_lock_rejects_invalid_record(field, value, message):
+    with pytest.raises(SpecError, match=message):
+        loads_lock(lock_json({"data/file": {**record(), field: value}}))

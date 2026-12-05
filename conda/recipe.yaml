@@ -21,7 +21,6 @@ requirements:
     - hatchling >=1.27
   run:
     - python >=3.11
-    - aria2 >=1.35.0
     - httpx >=0.28.1,<1
     - socksio
     - tomlkit >=0.11.1
@@ -29,7 +28,7 @@ requirements:
 tests:
   - script:
       - mona --help
-      - aria2c --version
+      - mona check --help
 
 about:
   license: MIT

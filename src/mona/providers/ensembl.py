@@ -7,9 +7,9 @@ from pathlib import PurePosixPath
 from ..models import DataError
 from . import (
     catalog_text,
-    checksum_member,
     checksums,
     file_format,
+    inventory_member_url,
     make_row,
     metadata_matches,
     normalized,
@@ -292,31 +292,40 @@ class _FreshCatalogue:
         return self.responses[key]
 
 
-def locate(client, resolved, member):
-    release = resolved.get("release", "")
-    species = resolved.get("species", "")
-    assembly = resolved.get("assembly", "")
-    distribution = resolved.get("distribution", "")
-    if release.isdecimal() and distribution == _numbered_unit(release, species, assembly):
+def locate(client, source, member):
+    release = source["release"]
+    distribution = source["distribution"]
+    if release.isdecimal():
+        parts = distribution.split(":", 3)
+        if len(parts) != 4 or parts[:2] != ["numbered", release]:
+            return None
+        species, assembly = parts[2:]
+        if (not re.fullmatch(r"[A-Za-z0-9_]+", species) or not assembly
+                or source.get("species", species) != species or source.get("assembly", assembly) != assembly):
+            return None
         for directory in (entry.format(species=species) for paths in LEGACY_TYPES.values() for entry in paths):
             if member.startswith(directory + "/"):
-                return checksum_member(client, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
-                                       member.removeprefix(directory + "/"), bsd=True)
+                return inventory_member_url(client, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
+                                            member.removeprefix(directory + "/"), bsd=True)
         return None
-    if not re.fullmatch(r"\d{4}-\d{2}", release):
+    parts = distribution.split(":")
+    if (len(parts) != 5 or parts[:2] != ["integrated", release]
+            or not re.fullmatch(r"\d{4}-\d{2}", release)
+            or not re.fullmatch(r"GC[AF]_\d{9}\.\d+", parts[2])
+            or not re.fullmatch(r"\d{4}_\d{2}", parts[4])
+            or source.get("annotation", parts[4]) != parts[4]):
         return None
-    # Use the locked release, assembly, build and member only. Do not query the
-    # current release or repeat the original declaration's discovery filters.
-    spec = {key: resolved[key] for key in ("assembly", "species", "taxon", "annotation") if key in resolved}
-    spec.update(release=release, files=[member])
+    _, _, accession, _, build = parts
+    # The token identifies the exact accession and build even in a manually
+    # written recipe that omits the descriptive metadata.
+    spec = {"assembly": accession, "annotation": build, "release": release, "files": [member]}
     fresh = _FreshCatalogue(client)
     matches = [row for row in search(fresh, spec) if row["unit"] == distribution and row["relative_path"] == member]
     if len(matches) == 1:
         row = matches[0]
         if "checksum_url" in row:
-            published = checksum_member(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]))
-            if published is not None:
-                return published
-            row.pop("checksum_url")
-        return row
+            url = inventory_member_url(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]))
+            if url is not None:
+                return url
+        return row["url"]
     return None

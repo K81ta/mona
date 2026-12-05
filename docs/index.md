@@ -11,7 +11,7 @@ hide:
 
 Use mona, a bioinformatics data package manager, to declare the references, sequencing reads, direct downloads, and private files your analysis uses. Commit `mona.toml` and `mona.lock` with your code. In another checkout, restore the same bytes at the same paths and verify them offline.
 
-<p class="mona-actions" markdown="span">[Pin inputs for an analysis](quickstart/new-project.md){ .md-button .md-button--primary } [Restore a checkout](quickstart/restore.md){ .md-button }</p>
+<p class="mona-actions" markdown="span">[Lock inputs for an analysis](quickstart/new-project.md){ .md-button .md-button--primary } [Restore a checkout](quickstart/restore.md){ .md-button }</p>
 
 <nav class="mona-shortcuts" aria-label="Input recipes" markdown="block">
 
@@ -25,37 +25,11 @@ Use mona, a bioinformatics data package manager, to declare the references, sequ
 
 ## Install mona
 
-Install the `mona-biodata` package from PyPI to run `mona` on Linux or macOS. Use Python 3.11 or later and install aria2 1.35.0 or later for remote transfers. [Set up the tools in a fresh environment](quickstart/install.md)
+Use Python 3.11 or later and install from the source checkout to follow these examples. The file-based project format documented here is unreleased. [Set up mona with Pixi, uv, or pip](quickstart/install.md)
 
-=== "Pixi"
+## Compare the declaration with the lock
 
-    In a Pixi workspace, install the tools and open its shell.
-
-    ```sh
-    pixi add 'python>=3.11' 'aria2>=1.35.0'
-    pixi add --pypi mona-biodata
-    pixi shell
-    ```
-
-=== "uv"
-
-    With aria2 on your path, install the command-line tool.
-
-    ```sh
-    uv tool install mona-biodata
-    ```
-
-=== "pip"
-
-    In an activated Python environment with aria2 on your path, run this command.
-
-    ```sh
-    python -m pip install mona-biodata
-    ```
-
-## Compare what you declare with what you pin
-
-Select the human mitochondrial FASTA from Ensembl release 116. The pattern in `files` matches an archive member. Set `out` to the filename your analysis will open.
+The manifest names the exact human mitochondrial FASTA from Ensembl release 116. The path in `out` is the filename your analysis opens.
 
 <div class="mona-pair" markdown="block">
 <div class="mona-panel" markdown="block">
@@ -63,42 +37,44 @@ Select the human mitochondrial FASTA from Ensembl release 116. The pattern in `f
 `mona.toml` · Declare the input
 
 ```toml
-version = 3
-
-[reference.mt]
-provider = "ensembl"
-species = "homo_sapiens"
-release = "116"
-format = "fasta"
-files = ["*.dna.chromosome.MT.fa.gz"]
+[[input]]
 out = "refs/mt.fa.gz"
+
+[input.source]
+kind = "reference"
+provider = "ensembl"
+distribution = "numbered:116:homo_sapiens:GRCh38"
+assembly = "GRCh38"
+release = "116"
+annotation = "116"
+species = "homo_sapiens"
+taxon = 9606
+member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+url = "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
 ```
 
 </div>
 <div class="mona-panel mona-record" markdown="block">
 
-`mona.lock` · Read the pinned file
+`mona.lock` · Record the bytes
 
-Fields from `datasets.mt.files[0]` after `mona install --pin`
+Size and digest from the `files["refs/mt.fa.gz"]` record. The record also includes the declared `source`.
 
 ```json
 {
-  "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz",
-  "path": "refs/mt.fa.gz",
   "size_bytes": 5400,
-  "checksum": "sha256:f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574",
-  "checksum_source": "first-acquisition"
+  "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
 }
 ```
 
 </div>
 </div>
 
-The reference resolves to GRCh38. Ensembl publishes a BSD sum for this member. On the first download, `mona install --pin` checks the available metadata and records SHA-256 for the compressed bytes. Commit the resulting lock with the manifest. [Open the full manifest and lock from v0.4.0](https://github.com/K81ta/mona/tree/v0.4.0/examples/mt)
+`mona install` downloads the declared member. `mona lock` measures the compressed bytes at the destination. Commit both project files with your analysis. [Follow the mitochondrial FASTA recipe](quickstart/new-project.md)
 
 ## Restore the file at its recorded path
 
-Start in a checkout containing the committed pair, or [get the tagged example files](quickstart/restore.md#get-example). Run `mona install`. Git supplies the project files and mona downloads the FASTA.
+Start in a checkout containing the committed pair, or [create the mitochondrial example](quickstart/restore.md#get-example). Run `mona install`. Git supplies the project files and mona downloads the FASTA.
 
 <div class="mona-pair" markdown="block">
 <div class="mona-panel" markdown="block">
@@ -130,14 +106,14 @@ analysis/
 ## Verify the input offline
 
 ```sh
-mona install --check
+mona check
 ```
 
 <div class="mona-tsv" role="region" aria-label="Offline verification output, tab separated" tabindex="0" markdown="block">
 
 ```text
-name	path	status	checksum
-mt	refs/mt.fa.gz	ok	sha256:f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574
+out	status	sha256
+refs/mt.fa.gz	ok	f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574
 ```
 
 </div>

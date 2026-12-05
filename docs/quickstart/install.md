@@ -1,39 +1,45 @@
 # Install mona
 
-Install [mona-biodata from PyPI](https://pypi.org/project/mona-biodata/) to get the `mona` command on Linux or macOS. Use Python 3.11 or later. Install aria2 1.35.0 or later to download remote files.
+These instructions build `mona` from the source checkout that contains this guide. Use Python 3.11 or later. The file-based project format documented here is unreleased. If you install a published [mona-biodata release from PyPI](https://pypi.org/project/mona-biodata/), use the documentation for that release.
+
+Clone the repository and switch to the revision containing this guide if you are reading it from a branch or commit other than the default branch.
+
+```sh
+git clone https://github.com/K81ta/mona.git
+cd mona
+```
 
 === "Pixi"
 
-    [Install Pixi](https://pixi.sh/latest/installation/) and reopen your terminal. Create a workspace for your tools.
+    [Install Pixi](https://pixi.sh/latest/installation/) and reopen your terminal. In the checkout, create a workspace for the tools.
 
     ```sh
-    pixi init mona-tools
-    cd mona-tools
-    pixi add 'python>=3.11' 'aria2>=1.35.0'
-    pixi add --pypi mona-biodata
+    pixi init
+    pixi add 'python>=3.11' pip
     pixi shell
+    python -m pip install .
     ```
 
-    Run mona from this shell. In a new terminal, run `pixi shell` from the tools workspace again.
+    In a new terminal, open the Pixi shell from the checkout before switching to your analysis directory.
 
 === "uv"
 
-    Install aria2 with `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu. Install mona into a uv tool environment.
+    Install the command-line tool from the checkout.
 
     ```sh
-    uv tool install mona-biodata
+    uv tool install .
     ```
 
     If the command is outside your shell's search path, run `uv tool update-shell` and reopen your terminal.
 
 === "pip"
 
-    Install aria2 with `brew install aria2` on macOS or `sudo apt install aria2` on Debian or Ubuntu. Use Python 3.11 or later to create a virtual environment.
+    Create and activate a virtual environment, then install the package from the checkout.
 
     ```sh
     python3 -m venv ~/.venvs/mona
     . ~/.venvs/mona/bin/activate
-    python -m pip install mona-biodata
+    python -m pip install .
     ```
 
     Activate the environment again when you open a new terminal.
@@ -41,11 +47,10 @@ Install [mona-biodata from PyPI](https://pypi.org/project/mona-biodata/) to get 
 ## Verify the installation
 
 ```sh
-aria2c --version
 mona --version
 mona --help
 ```
 
-Read the aria2 version on the first line. Run `mona --version` to print the installed version. The mona help lists `init`, `search`, `add`, `lock`, and `install`.
+The help for this checkout lists `init`, `search`, `add`, `lock`, `install`, and `check`. mona downloads HTTP and HTTPS files with httpx and FTP files with the Python standard library. No separate downloader executable is required.
 
-[Pin inputs for a new analysis](new-project.md) · [Restore a checkout with a pinned lock](restore.md)
+[Lock inputs for a new analysis](new-project.md) · [Restore a checkout](restore.md)

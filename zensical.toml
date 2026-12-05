@@ -1,6 +1,6 @@
 [project]
 site_name = "mona"
-site_description = "Pin and restore the reference data, sequencing reads and local files used in your analysis."
+site_description = "Lock and restore the reference data, sequencing reads and local files used in your analysis."
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
@@ -12,7 +12,7 @@ nav = [
   { "Quickstart" = [
     { "Install mona" = "quickstart/install.md" },
     { "Restore a checkout" = "quickstart/restore.md" },
-    { "Pin inputs for an analysis" = "quickstart/new-project.md" },
+    { "Lock inputs for an analysis" = "quickstart/new-project.md" },
   ] },
   { "Guides" = [
     { "Find a recipe" = "guides/recipes.md" },
