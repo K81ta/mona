@@ -1,6 +1,6 @@
 # Register local files or download from a URL
 
-Use [mona v0.4.1](../quickstart/install.md) to keep the identities of private and public inputs with your analysis code.
+Use [mona](../quickstart/install.md) to keep the identities of private and public inputs with your analysis code.
 
 ## Register local R1/R2 FASTQs { #local-fastq }
 

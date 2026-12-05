@@ -4,12 +4,12 @@ mona is a data package manager for bioinformatics projects. Declare public archi
 
 mona resolves remote files from metadata. It records the selected files, their paths, and any available expected digests before installation transfers the data. It verifies local inputs in place.
 
-The [documentation](https://k81ta.github.io/mona/) covers mona v0.4.1 and schema 3. The [product specification](design/product-specification.md) records development plans.
+The [documentation](https://k81ta.github.io/mona/) describes the CLI and schema 3. The [product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) records development plans.
 
 [![Tests](https://github.com/K81ta/mona/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/K81ta/mona/actions/workflows/tests.yml?query=branch%3Amain)
 [![Latest GitHub release](https://img.shields.io/github/v/release/K81ta/mona)](https://github.com/K81ta/mona/releases/latest)
-[![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
-[![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/K81ta/mona/blob/main/pyproject.toml)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/K81ta/mona/blob/main/LICENSE)
 
 ## How it works
 
@@ -33,10 +33,11 @@ Commit `mona.toml` and the fully pinned `mona.lock` to Git. Run `mona install` f
 
 ## Quickstart
 
-With Python 3.11+, Git, and aria2 1.35+ installed, install mona from GitHub in your Python environment. [Install with Pixi, uv, or pip](https://k81ta.github.io/mona/quickstart/install.html)
+Install [mona-biodata from PyPI](https://pypi.org/project/mona-biodata/) in a Python 3.11+ environment to get the `mona` command. Remote downloads also require aria2 1.35.0 or later. [Install with Pixi, uv, or pip](https://k81ta.github.io/mona/quickstart/install.html)
 
 ```sh
-python -m pip install 'git+https://github.com/K81ta/mona.git@v0.4.1'
+python -m pip install mona-biodata
+mona --version
 ```
 
 To restore an existing analysis, run these commands in the project directory containing its `mona.toml` and fully pinned `mona.lock`.
@@ -62,5 +63,5 @@ mona install --pin
 - [Restore an existing project](https://k81ta.github.io/mona/quickstart/restore.html)
 - [Find supported archives, accessions, and formats](https://k81ta.github.io/mona/reference/supported-data.html)
 - [Look up commands and exit codes](https://k81ta.github.io/mona/reference/commands.html)
-- [Read the manifest schema](docs/reference/manifest.md) and [lockfile schema](docs/reference/lockfile.md)
+- [Read the manifest schema](https://k81ta.github.io/mona/reference/manifest.html) and [lockfile schema](https://k81ta.github.io/mona/reference/lockfile.html)
 - [Read the changelog](https://k81ta.github.io/mona/project/changelog.html)
