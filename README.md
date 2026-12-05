@@ -5,15 +5,17 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/K81ta/mona/blob/main/pyproject.toml)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/K81ta/mona/blob/main/LICENSE)
 
+📖 **[Documentation](https://k81ta.github.io/mona/)**
+
 ## Overview
 
-`mona` is a command-line tool that pins bioinformatics input datasets to project-relative paths using two Git-tracked files: `mona.toml` declares where each file comes from and where it belongs, and `mona.lock` records its byte size and SHA-256 digest. Large sequence and reference files stay outside Git while Snakemake, Nextflow, and custom scripts read the exact same paths across workstations and HPC clusters—without hosting a data mirror or synchronizing a global cache.
+`mona` is a command-line tool that pins bioinformatics input datasets to project-relative paths using two Git-tracked files: `mona.toml` declares where each file comes from and where it belongs, and `mona.lock` records its byte size and SHA-256 digest. Large sequence and reference files stay outside Git while Snakemake, Nextflow, and custom scripts read the exact same paths across environments—without hosting a data mirror or synchronizing a global cache.
 
 ## Highlights
 
 - 📦 **Unified manifest for public and private data** — Declare ENA/SRA reads, GEO-linked runs, Ensembl/GENCODE/RefSeq references, direct URLs, and unpublished `local` files in a single `mona.toml`.
 - 🔄 **Zero pipeline edits after publication** — Switch a FASTQ’s `source` from `local` to its archive entry while keeping `out` unchanged, and verify byte-for-byte identity against your original files.
-- 🔒 **Offline byte-level verification** — Run `mona check` on any machine to verify file sizes and SHA-256 digests on disk without network access, including compressed `.gz` archives.
+- 🔒 **Offline byte-level verification** — Run `mona check` to verify file sizes and SHA-256 digests on disk without network access, including compressed `.gz` archives.
 - 🧩 **Fits existing workflows** — Pair `mona.toml` and `mona.lock` with Git and Pixi or Conda so code, software, and input data are versioned in the same revision.
 
 ## Status
@@ -55,9 +57,9 @@ mona lock
 
 ```
 
-### 2. Restore and verify on another machine
+### 2. Restore and verify in another environment
 
-Commit `mona.toml` and `mona.lock` to Git. On a workstation or HPC cluster, check out that revision (and stage any private files at their recorded paths) to restore public inputs and verify everything offline:
+Commit `mona.toml` and `mona.lock` to Git. In a fresh checkout, place any private files at their recorded paths, restore public inputs, and verify everything offline:
 
 ```sh
 mona install
