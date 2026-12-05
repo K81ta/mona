@@ -3,11 +3,11 @@
 import fnmatch
 import re
 from pathlib import PurePosixPath
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import httpx
 
-from ..models import DataError, SpecError, source_url_is_shareable
+from ..models import DataError, SpecError, stable_archive_url
 
 
 def catalog_text(client, url):
@@ -119,44 +119,9 @@ def search_reference(client, spec, query=None):
     return sorted(rows, key=lambda row: (row["provider"], row["unit"], row["relative_path"]))
 
 
-def _published(row, client, manifests):
-    checksum = row.get("checksum")
-    if not checksum and "checksum_url" in row:
-        url = row["checksum_url"]
-        if url not in manifests:
-            manifests[url] = checksums(catalog_text(client, url) or "", url)
-        checksum = manifests[url].get(row.get("checksum_member", row["filename"]))
-    if checksum and checksum.startswith("bsd:"):
-        return {"bsd_sum": [int(value) for value in checksum.split(":")[1:]]}
-    return {"checksum": checksum} if checksum else {}
-
-
 def _distribution_label(row):
     fields = [row[key] for key in ("provider", "species", "assembly", "release", "annotation") if row.get(key)]
     return " / ".join(map(str, fields)) + f" [{row['unit']}]"
-
-
-def _size(client, row):
-    if row.get("size_bytes") is not None:
-        return row["size_bytes"]
-    if not _stable_archive_url(row["url"]):
-        return None
-    try:
-        length = private_head(client, row["url"]).headers.get("content-length")
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code not in (405, 501):
-            raise
-        return None
-    if length is None:
-        return None
-    if not re.fullmatch(r"\d+", length):
-        raise DataError(f"Invalid Content-Length for {row['relative_path']}: {length!r}")
-    return int(length)
-
-
-def _stable_archive_url(url):
-    parts = urlsplit(url)
-    return not (parts.query or parts.fragment or parts.path.startswith("/sdlr/")) and source_url_is_shareable(url)
 
 
 def resolve_reference(client, name, spec):
@@ -182,30 +147,16 @@ def resolve_reference(client, name, spec):
     resolved = {key: first[key] for key in ("provider", "release", "taxon", "species", "assembly", "annotation")
                 if first.get(key) not in (None, "") and all(row.get(key) == first[key] for row in rows)}
     resolved["distribution"] = first["unit"]
-    manifests = {}
     files = []
     for member, row in by_member.items():
-        entry = {"member": member, **_published(row, client, manifests)}
-        if _stable_archive_url(row["url"]):
+        entry = {"member": member}
+        if not row.get("transient_url") and stable_archive_url(row["url"]):
             entry["url"] = row["url"]
-        size = _size(client, row)
-        if size is not None:
-            entry["size_bytes"] = size
         files.append(entry)
     return {"resolved": resolved, "files": files}
 
 
-def locked_member_matches(locked, location):
-    for key in ("size_bytes", "bsd_sum"):
-        if key in locked and key in location and locked[key] != location[key]:
-            return False
-    previous = locked.get("checksum", "")
-    current = location.get("checksum", "")
-    return not (previous and current and previous.partition(":")[0] == current.partition(":")[0]
-                and previous != current)
-
-
-def checksum_member(client, checksum_url, inventory_member, *, bsd=False):
+def inventory_member_url(client, checksum_url, inventory_member, *, bsd=False):
     """Look up a released member and follow a redirected inventory to its new directory."""
     try:
         response = private_get(client, checksum_url, fresh=True)
@@ -213,11 +164,10 @@ def checksum_member(client, checksum_url, inventory_member, *, bsd=False):
         if exc.response.status_code in (404, 410):
             return None
         raise
-    digest = checksums(response.text, checksum_url, bsd=bsd).get(inventory_member)
-    if digest is None:
+    if inventory_member not in checksums(response.text, checksum_url, bsd=bsd):
         return None
     directory = str(response.url).split("?", 1)[0].rsplit("/", 1)[0]
-    return {"url": f"{directory}/{quote(inventory_member)}", "checksum": digest}
+    return f"{directory}/{quote(inventory_member)}"
 
 
 class ProviderClient:
@@ -243,14 +193,19 @@ class ProviderClient:
 
         return search_reads(self.metadata, accession, format)
 
-    def locate(self, resolved, spec, file):
+    def locate_source(self, source):
         from .reads import locate_read
 
-        if "run" in file:
-            return locate_read(self.metadata, spec, file)
-        provider = _providers().get(resolved.get("provider"))
-        if provider is not None:
-            row = provider.locate(self.metadata, resolved, file["member"])
-            if row is not None and locked_member_matches(file, dict(row, **_published(row, self.metadata, {}))):
-                return row["url"]
-        raise DataError(f"Reference file {file['member']} no longer matches lock or has no public location")
+        if "url" in source:
+            return source["url"]
+        kind = source["kind"]
+        if kind == "reads":
+            return locate_read(self.metadata, source)
+        if kind == "reference":
+            provider = _providers().get(source["provider"])
+            member = source["member"]
+            url = provider.locate(self.metadata, source, member) if provider is not None else None
+            if url is not None:
+                return url
+            raise DataError(f"Reference file {source['distribution']}/{member} has no public location")
+        raise DataError(f"No remote location for {kind} input")

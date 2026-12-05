@@ -7,8 +7,8 @@ from xml.etree import ElementTree
 
 import httpx
 
-from ..models import ACCESSION, RUN, DataError, SpecError
-from . import locked_member_matches, private_get, private_head
+from ..models import ACCESSION, RUN, DataError, SpecError, stable_archive_url
+from . import private_get, private_head
 
 GEO = "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi"
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
@@ -219,8 +219,7 @@ def _file(filename, url, size, md5, *, sha256=None, temporary=False):
     entry = {"member": filename}
     if url is not None:
         entry["transfer_url"] = url
-        parts = _url_parts(url)
-        if not (temporary or parts.query or parts.fragment or parts.path.startswith("/sdlr/")):
+        if not temporary and stable_archive_url(url):
             entry["url"] = url
     if size not in (None, ""):
         if not re.fullmatch(r"[0-9]+", str(size)):
@@ -459,8 +458,6 @@ def _sdl_selection(client, run):
     if not located:
         return []
     location, = located
-    if not locked_member_matches(file, location):
-        raise DataError(f"SDL returned inconsistent metadata for {run}/{file['member']}")
     return [location | file]
 
 
@@ -542,16 +539,15 @@ def resolve_reads(client, name, spec):
         if (run, member) in seen:
             raise SpecError(f"Conflicting reads members: {name}/{run}/{member}")
         seen.add((run, member))
-        file = {key: value for key, value in entry.items() if key != "transfer_url"}
-        files.append(file | identity)
+        file = {key: entry[key] for key in ("member", "url") if key in entry}
+        files.append(file | {key: identity[key] for key in ("run", "archive")})
     return {"files": files}
 
 
-def locate_read(client, spec, file):
-    run, member, archive = (file[key] for key in ("run", "member", "archive"))
-    format = _format(spec.get("format"))
+def locate_read(client, source):
+    run, member, archive, format = (source[key] for key in ("run", "member", "archive", "format"))
     if not RUN.fullmatch(run):
-        raise DataError("Invalid locked run identity")
+        raise DataError("Invalid run identity")
     if archive == "ena":
         rows = _ena_report(client, run, format, fresh=True)
         if rows and any(row != rows[0] for row in rows[1:]):
@@ -563,7 +559,7 @@ def locate_read(client, spec, file):
         files = _sdl(client, run, member=member, fresh=True)
     else:
         files = []
-    matches = [entry for entry in files if entry["member"] == member]
-    if len(matches) == 1 and locked_member_matches(file, matches[0]):
-        return matches[0]["transfer_url"]
-    raise DataError(f"{archive} {format} file {run}/{member} no longer matches lock or has no public location")
+    urls = {entry["transfer_url"] for entry in files if entry["member"] == member and "transfer_url" in entry}
+    if len(urls) == 1:
+        return urls.pop()
+    raise DataError(f"{archive} {format} file {run}/{member} has no unique public location")

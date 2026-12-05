@@ -2,14 +2,13 @@
 
 import argparse
 import os
-import sqlite3
+import stat
 import sys
 import tempfile
 from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlsplit
 
 import httpx
 import tomlkit
@@ -17,13 +16,11 @@ import tomlkit
 from . import fetcher, models, planner, providers
 from .http import MetadataClient
 from .models import DataError, SpecError
-from .providers import direct
 
 REFERENCE_COLUMNS = ("provider", "species", "taxon", "assembly", "release", "annotation", "format", "file")
 READ_COLUMNS = ("accession", "run", "experiment", "sample", "geo_sample", "archive", "format", "file",
                 "size_bytes", "checksum", "status")
-SUMMARY_COLUMNS = ("name", "runs", "files", "known_bytes", "unknown_size_files", "unpinned_files", "destination")
-CHECK_COLUMNS = ("name", "path", "status", "checksum")
+CHECK_COLUMNS = ("out", "status", "sha256")
 
 
 def _positive(value):
@@ -40,10 +37,9 @@ def _parser():
     parser = argparse.ArgumentParser(prog="mona", description=__doc__, allow_abbrev=False)
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {version('mona-biodata')}")
     commands = parser.add_subparsers(dest="command", title="commands", required=True)
-    init = commands.add_parser("init", help="create mona.toml in this directory", allow_abbrev=False)
-    init.add_argument("--directory", metavar="DIR", help="default dataset directory (default: data)")
+    commands.add_parser("init", help="create an empty mona.toml in this directory", allow_abbrev=False)
     for action, description in (("search", "search published catalogs"),
-                                ("add", "register a dataset without downloading files")):
+                                ("add", "declare concrete input files without downloading them")):
         command = commands.add_parser(action, help=description, description=description, allow_abbrev=False)
         categories = command.add_subparsers(dest="category", required=True)
         ref = categories.add_parser("reference", help="reference distributions", allow_abbrev=False)
@@ -54,14 +50,13 @@ def _parser():
             url = categories.add_parser("url", help="register one directly retrievable remote file", allow_abbrev=False)
             url.add_argument("url", help="shareable source URL")
             url.add_argument("--checksum", metavar="ALGORITHM:HEX", help="expected MD5 or SHA-256 of the downloaded bytes")
-            local = categories.add_parser("local", help="register existing project files", allow_abbrev=False)
+            local = categories.add_parser("local", help="declare independently supplied project files", allow_abbrev=False)
             local.add_argument("paths", nargs="+", metavar="PATH", help="path relative to the project directory")
-            for sub in (ref, seq, url, local):
-                sub.add_argument("--name", required=True, metavar="NAME", help="unique dataset name")
-                if sub is not local:
-                    placement = sub.add_mutually_exclusive_group()
-                    placement.add_argument("--out", metavar="PATH", help="exact output path for a one-file selection")
-                    placement.add_argument("--out-dir", metavar="DIR", help="dataset directory retaining member paths")
+            for sub in (ref, seq, url):
+                sub.add_argument("--name", metavar="NAME", help="name to use in the generated destination directory")
+                placement = sub.add_mutually_exclusive_group()
+                placement.add_argument("--out", metavar="PATH", help="exact output path for a one-file selection")
+                placement.add_argument("--out-dir", metavar="DIR", help="directory retaining member paths")
         ref.add_argument("--provider", choices=models.REFERENCE_PROVIDERS)
         for key in ("assembly", "species", "release", "annotation", "format"):
             ref.add_argument("--" + key)
@@ -72,30 +67,31 @@ def _parser():
         seq.add_argument("--format", choices=models.READ_FORMATS, default="ena_fastq",
                          help="archive distribution (default: ena_fastq)")
 
-    description = "Register additions and removals in mona.lock, or refresh named locked datasets."
-    lock = commands.add_parser("lock", help=description, description=description, allow_abbrev=False)
-    lock.add_argument("--refresh", action="append", metavar="NAME", default=[],
-                      help="resolve this previously locked dataset using its current declaration (repeatable)")
-    description = "Restore files from mona.lock, reuse matching bytes and verify local inputs in place."
+    description = "Measure the declared files in place and write mona.lock."
+    commands.add_parser("lock", help=description, description=description, allow_abbrev=False)
+    description = "Restore locked files and obtain newly declared files."
     install = commands.add_parser("install", help=description, description=description, allow_abbrev=False)
     modes = install.add_mutually_exclusive_group()
-    modes.add_argument("--pin", action="store_true", help="record missing source digests before publishing files")
-    modes.add_argument("--check", action="store_true", help="verify installed files offline without writing anything")
-    install.add_argument("--only", action="append", metavar="NAME", help="select this dataset (repeatable)")
-    install.add_argument("--jobs", type=_positive, metavar="N",
-                         help="maximum simultaneous transfers (default: 4, incompatible with --check)")
+    modes.add_argument("--from-manifest", action="append", metavar="OUT",
+                       help="use the declaration at this output path regardless of its lock record")
+    modes.add_argument("--verify-source", action="store_true", help="retrieve and verify locked remote files without saving them")
+    install.add_argument("--only", action="append", metavar="OUT", help="select an output path (repeatable)")
+    install.add_argument("--jobs", type=_positive, default=4, metavar="N", help="maximum simultaneous transfers (default: 4)")
+    description = "Verify the files in mona.lock offline."
+    check = commands.add_parser("check", help=description, description=description, allow_abbrev=False)
+    check.add_argument("--only", action="append", metavar="OUT", help="select a locked output path (repeatable)")
     return parser, install
 
 
 def _spec(args):
     if args.category == "local":
-        return {"path": args.paths[0]} if len(args.paths) == 1 else {"paths": args.paths}
+        return {"paths": args.paths}
     fields = {
         "reference": ("provider", "assembly", "species", "taxon", "release", "annotation", "format", "files"),
         "reads": ("accession", "format"),
         "url": ("url", "checksum"),
     }[args.category]
-    return {key: value for key in (*fields, "out", "out_dir") if (value := getattr(args, key, None)) is not None}
+    return {key: value for key in fields if (value := getattr(args, key, None)) is not None}
 
 
 def _diagnostic(message):
@@ -134,213 +130,258 @@ def _search(args):
     return 0
 
 
-def _find_project():
+def _find_project(filename, *, create=False, also=()):
     cwd = Path.cwd()
     for candidate in (cwd, *cwd.parents):
-        if (candidate / "mona.toml").is_file():
+        if any(os.path.lexists(candidate / marker) for marker in (filename, *also)):
             return candidate
-    raise SpecError("no mona.toml in this directory or its parents; run mona init")
+    if create:
+        return cwd
+    command = "mona lock" if filename == "mona.lock" else "mona init"
+    raise SpecError(f"no {filename} in this directory or its parents; run {command}")
 
 
 def _snapshot(path):
     try:
         return path.read_bytes()
     except FileNotFoundError:
+        if os.path.lexists(path):
+            raise
         return None
 
 
-def _stage(path, content, stack):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
-        staged = Path(temp.name)
-        stack.callback(staged.unlink, missing_ok=True)
-        temp.write(content)
-        temp.flush()
-        os.fsync(temp.fileno())
-    if path.exists():
-        staged.chmod(path.stat().st_mode & 0o777)
-    return staged
+def _fingerprint(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _commit(before, new):
-    # Stage every replacement before touching the project files. When both
-    # change, publish the editable declaration first, then its generated lock.
+def _commit(path, content, *, unchanged):
     with ExitStack() as stack:
-        pending = []
-        for path, content in new.items():
-            data = content.encode("utf-8")
-            if data != before[path]:
-                pending.append((path, _stage(path, data, stack)))
-        if any(_snapshot(path) != previous for path, previous in before.items()):
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
+            staged = Path(temp.name)
+            stack.callback(staged.unlink, missing_ok=True)
+            temp.write(content.encode("utf-8"))
+            temp.flush()
+            os.fsync(temp.fileno())
+        if (info := _fingerprint(path)) is not None and stat.S_ISREG(info[2]):
+            staged.chmod(stat.S_IMODE(info[2]))
+        if not unchanged():
             raise DataError("project files changed during the command; retry")
-        saved_manifest = False
-        for path, staged in pending:
-            try:
-                os.replace(staged, path)
-            except OSError as exc:
-                if saved_manifest:
-                    raise DataError(f"mona.toml saved, lock update failed: {exc}. Run mona lock.") from exc
-                raise
-            saved_manifest = path.name == "mona.toml"
+        os.replace(staged, path)
 
 
-def _init(args):
+def _init():
     project = Path.cwd()
-    manifest_file = project / "mona.toml"
-    with fetcher.project_lock(project):
-        if os.path.lexists(manifest_file):
-            _diagnostic(f"{manifest_file} already exists")
+    path = project / "mona.toml"
+    with fetcher.project_lock(project, write=True):
+        if os.path.lexists(path):
+            _diagnostic(f"{path} already exists")
             return 0
-        doc = tomlkit.document().add("version", models.VERSION)
-        if args.directory is not None:
-            doc.add("directory", args.directory)
-        models.normalize_manifest(doc.unwrap(), project=project)
-        _commit({manifest_file: None}, {manifest_file: tomlkit.dumps(doc)})
-    _diagnostic(f"created {manifest_file}")
+        doc = _new_manifest(tomlkit.array())
+        _commit(path, tomlkit.dumps(doc), unchanged=lambda: not os.path.lexists(path))
+    _diagnostic(f"created {path}")
     return 0
 
 
-def _read_lock(before, project):
-    if before is None:
-        return None
-    try:
-        return models.loads_lock(before, project=project)
-    except SpecError as exc:
-        raise SpecError(f"Cannot read mona.lock: {exc}\nRestore a valid v3 copy of mona.lock.") from exc
+def _rows(entries):
+    return ({"out": out, "source": source} for out, source in entries.items())
 
 
-def _require_consistent(changes, *, allow_first=False):
-    if allow_first and changes.old_directory is None and not changes.current:
-        return
-    differences, hints = changes.reconciliation()
-    if differences:
-        raise SpecError("mona.lock differs from mona.toml:\n  " + "\n  ".join(differences) + "\n"
-                        + "\n".join(hints))
+def _field_changes(old, new):
+    def display(source, key):
+        return repr(source[key]) if key in source else "(not declared)"
+
+    return ", ".join(
+        f"{key}: {display(old, key)} -> {display(new, key)}"
+        for key in sorted(old.keys() | new.keys())
+        if old.get(key) != new.get(key)
+    )
 
 
-def _resolve(changes, project, *, refresh=(), report=None):
+def _new_manifest(inputs):
+    return tomlkit.document().add("version", models.SCHEMA_VERSION).add("input", inputs)
+
+
+def _append_entries(content, entries):
+    if content is None:
+        doc = _new_manifest(tomlkit.aot())
+    else:
+        try:
+            doc = tomlkit.parse(content.decode("utf-8"))
+        except tomlkit.exceptions.TOMLKitError as exc:
+            raise SpecError(f"cannot edit mona.toml: {exc}") from exc
+
+    inputs = doc["input"]
+    inline = isinstance(inputs, tomlkit.items.Array)
+    if inline and not inputs and not inputs.trivia.comment and "#" not in inputs.as_string():
+        doc["input"] = inputs = tomlkit.aot()
+        inline = False
+    for out, source in entries.items():
+        entry = tomlkit.inline_table() if inline else tomlkit.table()
+        source_table = tomlkit.inline_table()
+        source_table.update(source)
+        entry.add("out", out)
+        entry.add("source", source_table)
+        inputs.append(entry)
+    return tomlkit.dumps(doc)
+
+
+def _add(args, project, path, before, existing):
     with ExitStack() as stack:
-        metadata_clients = {}
-        catalog_clients = {}
+        client = None
 
         def resolve(category, name, spec):
-            if category == "local":
-                return {"files": [fetcher.local_identity(project, path) for path in models.local_paths(spec)]}
-            if category == "url" and urlsplit(spec["url"]).scheme == "ftp":
-                return direct.resolve_url(None, name, spec)
-            renew = name in refresh
-            if renew not in metadata_clients:
-                metadata_clients[renew] = stack.enter_context(MetadataClient(refresh=renew))
-            metadata = metadata_clients[renew]
-            if category == "url":
-                return direct.resolve_url(metadata, name, spec)
-            if renew not in catalog_clients:
-                catalog_clients[renew] = providers.ProviderClient(metadata)
-            return catalog_clients[renew].resolve(category, name, spec)
+            nonlocal client
+            if client is None:
+                client = providers.ProviderClient(stack.enter_context(MetadataClient()))
+            return client.resolve(category, name, spec)
 
-        return planner.plan_changes(changes, resolve, refresh, project=project, report=report)
+        expanded = planner.expand(
+            args.category, _spec(args), resolve=resolve,
+            out=getattr(args, "out", None), out_dir=getattr(args, "out_dir", None), name=getattr(args, "name", None),
+        )
+    requested = models.validate_entries(expanded, project=project)
+    additions = {}
+    for out, source in requested.items():
+        if out in existing:
+            if existing[out] != source:
+                changes = _field_changes(existing[out], source)
+                raise SpecError(f"{out}: an input already declares a different source ({changes}); edit mona.toml to change it")
+        else:
+            additions[out] = source
+    def unchanged():
+        return _snapshot(path) == before
+
+    if additions:
+        models.validate_entries(_rows(existing | additions), project=project)
+        content = _append_entries(before, additions)
+        models.loads_manifest(content)
+        _commit(path, content, unchanged=unchanged)
+    elif not unchanged():
+        raise DataError("project files changed during the command; retry")
+    _write_tsv(("out",), _rows(requested))
+    return 0
 
 
-def _report_lock(lock, only=None):
-    rows = planner.summarize(lock, only=only)
-    _write_tsv(SUMMARY_COLUMNS, rows)
-    if any(row["unpinned_files"] for row in rows):
-        _diagnostic("Run mona install --pin to record pending content digests.")
+def _lock(project, manifest_path, manifest_bytes, entries):
+    path = project / "mona.lock"
+    before = _fingerprint(path)
+    records = {}
+    for out in sorted(entries):
+        try:
+            size, digest = fetcher.measure(project, out)
+        except FileNotFoundError as exc:
+            raise DataError(f"{out}: missing input file") from exc
+        except OSError as exc:
+            raise DataError(f"{out}: cannot read input file: {exc}") from exc
+        records[out] = {"source": entries[out], "size_bytes": size, "sha256": digest}
+    _commit(path, models.serialize_lock(records),
+            unchanged=lambda: _snapshot(manifest_path) == manifest_bytes and _fingerprint(path) == before)
+    _write_tsv(("out", "size_bytes", "sha256"), (dict(out=out, **record) for out, record in records.items()))
+    return 0
 
 
-def _add(args, project, manifest_file, lock_file, before, changes, old):
-    _require_consistent(changes, allow_first=True)
-    spec = _spec(args)
-    declaration = args.category, models.normalize_spec(args.category, args.name, spec)
-    existing = changes.current.get(args.name)
-    if existing is not None:
-        differences = planner.declaration_differences(*existing, *declaration)
-        if differences:
-            raise SpecError(f"dataset {args.name!r} has a different declaration:\n  " + "\n  ".join(differences)
-                            + f"\nEdit mona.toml and run {planner.refresh_command([args.name])} to change it.")
-        _report_lock(old, [args.name])
-        return 0
+def _selected(entries, only, filename):
+    if only is None:
+        return entries
+    unknown = sorted(set(only) - entries.keys())
+    if unknown:
+        raise SpecError(f"not declared in {filename}: {', '.join(map(repr, unknown))}")
+    return {out: entries[out] for out in sorted(set(only))}
 
+
+def _read_lock(project, *, required=False):
+    if (content := _snapshot(project / "mona.lock")) is None:
+        if required:
+            raise SpecError("missing mona.lock; run mona lock")
+        return {}
     try:
-        doc = tomlkit.parse(before[manifest_file].decode("utf-8"))
-    except tomlkit.exceptions.ParseError as exc:
-        raise SpecError(f"cannot edit mona.toml: {exc}") from exc
-    if args.category not in doc:
-        doc.add(args.category, tomlkit.table())
-    doc[args.category][args.name] = spec
-    proposed = models.normalize_manifest(doc.unwrap(), check_placements=False)
-    lock = _resolve(planner.DeclarationChanges(proposed, old), project)
-    _commit(before, {manifest_file: tomlkit.dumps(doc), lock_file: models.serialize_lock(lock)})
-    _report_lock(lock, [args.name])
-    return 0
+        # Only validate the recorded paths lexically. In particular, an offline
+        # check must not inspect files excluded by --only.
+        return models.loads_lock(content)
+    except SpecError as exc:
+        raise SpecError(f"cannot read mona.lock: {exc}") from exc
 
 
-def _lock(args, project, lock_file, before, changes):
-    messages = []
-    lock = _resolve(changes, project, refresh=args.refresh, report=messages.append)
-    _commit(before, {lock_file: models.serialize_lock(lock)})
-    _report_lock(lock)
-    for message in messages:
-        _diagnostic(message)
-    return 0
-
-
-def _unpinned(lock):
-    return [f"{name}: {file['path']}" for name, dataset in lock["datasets"].items()
-            for file in dataset["files"] if "checksum" not in file]
-
-
-def _install(args, project, lock_file, before, changes, lock):
-    _require_consistent(changes)
-    selected = fetcher.select_files(lock, args.only)
-    if args.check:
-        rows = fetcher.check(selected, project)
-        _write_tsv(CHECK_COLUMNS, rows)
-        return int(any(row["status"] != "ok" for row in rows))
-
+def _install(args, project, entries):
+    if args.from_manifest:
+        selected = _selected(entries, args.from_manifest, "mona.toml")
+        locked = {}
+        _diagnostic(f"{args.from_manifest[0]}: using mona.toml without consulting mona.lock")
+    else:
+        selected = _selected(entries, args.only, "mona.toml")
+        locked = _read_lock(project)
+        if args.verify_source:
+            errors = []
+            for out, source in sorted(selected.items()):
+                record = locked.get(out)
+                if source["kind"] == "local":
+                    errors.append(f"{out}: local input has no remote source to verify")
+                elif record is None:
+                    errors.append(f"{out}: no locked digest; run mona lock before verifying the source")
+                elif record["source"] != source:
+                    errors.append(f"{out}: locked source differs ({_field_changes(record['source'], source)})")
+            if errors:
+                raise DataError("cannot verify selected sources:\n  " + "\n  ".join(errors))
+        else:
+            stale = []
+            for out, record in sorted(locked.items()):
+                if out not in entries:
+                    stale.append(f"{out}: removed from mona.toml")
+                elif record["source"] != entries[out]:
+                    stale.append(f"{out}: locked source differs ({_field_changes(record['source'], entries[out])})")
+            if stale:
+                raise DataError("mona.lock differs from mona.toml:\n  " + "\n  ".join(stale)
+                                + "\nRun mona lock with the desired files in place. If a changed file is missing, "
+                                "use mona install --from-manifest OUT first.")
+            for out in sorted(selected.keys() - locked.keys()):
+                _diagnostic(f"{out}: no locked digest; using mona.toml")
     with ExitStack() as stack:
-        provider = None
+        client = None
         location_lock = Lock()
 
-        def locate(resolved, spec, file):
-            nonlocal provider
+        def locate(source):
+            nonlocal client
+            if "url" in source:
+                return source["url"]
             with location_lock:
-                if provider is None:
-                    provider = providers.ProviderClient(stack.enter_context(MetadataClient(refresh=True)))
-            return provider.locate(resolved, spec, file)
+                if client is None:
+                    client = providers.ProviderClient(stack.enter_context(MetadataClient()))
+            return client.locate_source(source)
 
-        try:
-            batch = fetcher.acquire(selected, project, jobs=args.jobs or 4, pin=args.pin, locate=locate)
-            updated = batch.pinned_lock(lock)
-            pin_error = None
-            if updated is not lock:
-                try:
-                    _commit(before, {lock_file: models.serialize_lock(updated)})
-                except (DataError, OSError, SpecError) as exc:
-                    pin_error = exc
-                else:
-                    lock = updated
-            batch.publish(project, pin_error=pin_error)
-        finally:
-            if args.pin and (pending := _unpinned(lock)):
-                _diagnostic("remaining unpinned files:\n  " + "\n  ".join(pending))
+        fetcher.install(project, selected, {out: locked[out] for out in selected if out in locked},
+                        locate=locate, verify_source=args.verify_source, jobs=args.jobs)
     return 0
+
+
+def _check(args):
+    project = _find_project("mona.lock", also=("mona.toml",))
+    selected = _selected(_read_lock(project, required=True), args.only, "mona.lock")
+    rows = list(fetcher.check(project, selected))
+    _write_tsv(CHECK_COLUMNS, rows)
+    return int(any(row["status"] != "ok" for row in rows))
 
 
 def _project(args):
-    project = _find_project()
-    manifest_file, lock_file = project / "mona.toml", project / "mona.lock"
-    with fetcher.project_lock(project, write=not getattr(args, "check", False)):
-        before = {path: _snapshot(path) for path in (manifest_file, lock_file)}
-        if before[manifest_file] is None:
-            raise SpecError(f"missing {manifest_file}; run mona init")
-        manifest = models.loads_manifest(before[manifest_file], project=project, check_placements=args.command != "lock")
-        lock = _read_lock(before[lock_file], None if args.command == "lock" else project)
-        changes = planner.DeclarationChanges(manifest, lock)
+    project = _find_project("mona.toml", create=args.command == "add")
+    path = project / "mona.toml"
+    verify_source = getattr(args, "verify_source", False)
+    with fetcher.project_lock(project, write=not verify_source):
+        before = _snapshot(path)
+        if before is None:
+            if args.command != "add":
+                raise SpecError(f"missing {path}; run mona init")
+            entries = {}
+        else:
+            entries = models.loads_manifest(before, project=None if verify_source else project)
         if args.command == "add":
-            return _add(args, project, manifest_file, lock_file, before, changes, lock)
+            return _add(args, project, path, before, entries)
         if args.command == "lock":
-            return _lock(args, project, lock_file, before, changes)
-        return _install(args, project, lock_file, before, changes, lock)
+            return _lock(project, path, before, entries)
+        return _install(args, project, entries)
 
 
 def main(argv=None):
@@ -350,9 +391,14 @@ def main(argv=None):
         if args.command == "search":
             return _search(args)
         if args.command == "init":
-            return _init(args)
-        if args.command == "install" and args.check and args.jobs is not None:
-            install.error("--check cannot be used with --jobs")
+            return _init()
+        if args.command == "check":
+            return _check(args)
+        if args.command == "install" and args.from_manifest:
+            if len(args.from_manifest) != 1:
+                install.error("--from-manifest requires exactly one output path")
+            if args.only is not None:
+                install.error("--from-manifest cannot be used with --only")
         return _project(args)
     except KeyboardInterrupt as exc:
         if exc.args:
@@ -361,6 +407,6 @@ def main(argv=None):
     except SpecError as exc:
         _diagnostic(exc)
         return 2
-    except (DataError, OSError, sqlite3.Error, httpx.HTTPError) as exc:
+    except (DataError, OSError, httpx.HTTPError) as exc:
         _diagnostic(exc)
         return 1

@@ -6,9 +6,9 @@ from html.parser import HTMLParser
 from ..models import DataError
 from . import (
     catalog_text,
-    checksum_member,
     checksums,
     file_format,
+    inventory_member_url,
     make_row,
     metadata_matches,
     normalized,
@@ -104,4 +104,4 @@ def locate(client, resolved, member):
     organism = "mouse" if release.upper().startswith("M") else "human"
     if resolved.get("distribution") != _unit(organism, release):
         return None
-    return checksum_member(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)
+    return inventory_member_url(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)

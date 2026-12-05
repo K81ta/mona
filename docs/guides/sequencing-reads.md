@@ -1,6 +1,6 @@
 # Get sequencing reads
 
-Use [mona](../quickstart/install.md) and `jq` to list the paths in a lock. Choose `ena_fastq` for FASTQs distributed by ENA, `submitted` for original submitted files, or `sra` for normalized SRA files. Start each recipe in a fresh directory. [Find supported accessions and formats](../reference/supported-data.md#read-formats)
+Use [mona](../quickstart/install.md) to register and restore exact files from public archives. Choose `ena_fastq` for FASTQs distributed by ENA, `submitted` for original submitted files, or `sra` for normalized SRA files. Start each recipe in a fresh directory. [Find supported accessions and formats](../reference/supported-data.md#read-formats)
 
 ## Get FASTQ files from a run { #run-fastq }
 
@@ -19,13 +19,13 @@ Read `run`, `file`, `size_bytes`, `checksum`, and `status` in each row. Each `ok
 awk -F '\t' 'NR > 1 && $11 == "ok" {bytes += $9; if ($9 == "") unknown++}
   END {printf "%.0f known bytes, %d files of unknown size\n", bytes, unknown}' run.tsv
 mona init
-mona add reads SRR1039508 --name rnaseq --format ena_fastq --out-dir fastq/rnaseq
-jq -r '.datasets.rnaseq.files[].path' mona.lock
-mona install --pin --only rnaseq
-mona install --check --only rnaseq
+mona add reads SRR1039508 --format ena_fastq --out-dir fastq/rnaseq
+mona install
+mona lock
+mona check
 ```
 
-Before downloading, `jq` prints each planned destination. After installation, read the two mates at these paths.
+Before downloading, `mona add` prints each planned destination and writes it into `mona.toml`. After installation, read the two mates at these paths.
 
 ```text
 fastq/rnaseq/
@@ -34,7 +34,7 @@ fastq/rnaseq/
     └── SRR1039508_2.fastq.gz
 ```
 
-Compare `spec.accession` with each locked `run`, then verify one `ok` row per file. Registering a run includes every member in the requested format, including any extra unpaired FASTQ.
+Read the run and exact member in each `source` in `mona.toml`. The offline check reports one `ok` row per file. Registering a run includes every member in the requested format, including any extra unpaired FASTQ.
 
 ## Find sequencing runs from GEO { #geo-reads }
 
@@ -52,11 +52,11 @@ To retrieve one run, use a `run` value from an `ok` row. This example takes the 
 ```sh
 run=$(awk -F '\t' '$11 == "ok" {print $2; exit}' series.tsv)
 mona init
-mona add reads "$run" --name sample --format ena_fastq --out-dir fastq/sample
-jq -r '.datasets.sample.files[].path' mona.lock
-mona install --pin --only sample
-mona install --check --only sample
+mona add reads "$run" --format ena_fastq --out-dir fastq/sample
+mona install
+mona lock
+mona check
 find fastq/sample -type f | sort
 ```
 
-Read the verified files under `fastq/sample/<run>/`. To record the whole series, register `GSE132901` as the accession in a new dataset. For one GEO sample, pass its `GSM` accession instead. Every run selected by that accession must offer the requested format. A GEO supplementary table with a download link can be [registered by URL](local-and-urls.md#direct-url).
+Read the verified files under `fastq/sample/<run>/`. To record the whole series, pass `GSE132901` directly to `mona add reads` in a new project. For one GEO sample, pass its `GSM` accession instead. Every run selected by that accession must offer the requested format. A GEO supplementary table with a download link can be [registered by URL](local-and-urls.md#direct-url).

@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from mona.models import DataError, SpecError
+from mona.planner import expand
 from mona.providers import ProviderClient, reads
 
 MD5 = "ab" * 16
@@ -77,11 +78,6 @@ def test_geo_superseries_nested_deduplicated():
         "member": "R1.fastq.gz",
         "archive": "ena",
         "url": "https://host/R1.fastq.gz",
-        "checksum": f"md5:{MD5}",
-        "size_bytes": 100,
-        "geo_sample": "GSM1",
-        "experiment": "SRX1",
-        "sample": "SRS1",
         "run": "SRR1",
     }
 
@@ -175,7 +171,7 @@ def test_original_submitted_file_and_public_access(run):
     assert file["member"] == "reads.fq.gz"
     assert file["archive"] == "ncbi"
     assert file["url"].endswith("/reads.fq.gz.1")
-    assert file["checksum"] == f"md5:{MD5}"
+    assert "checksum" not in file and "size_bytes" not in file
 
 
 @pytest.mark.parametrize("http_status,other_missing", [(403, False), (200, True)])
@@ -219,7 +215,7 @@ def sdl(links, size=123):
     }
 
 
-def test_signed_normalized_sdl_refreshed_and_checked():
+def test_signed_normalized_sdl_is_located_fresh_by_exact_identity():
     requests = []
 
     def handler(request):
@@ -237,11 +233,10 @@ def test_signed_normalized_sdl_refreshed_and_checked():
         requests.append("location")
         return sdl([{"link": "https://host/source?token=old"}])
 
-    file = reads.resolve_reads(
-        client_for(handler), "p", {"accession": "SRR1", "format": "sra"}
-    )["files"][0]
-    assert "url" not in file and "transfer_url" not in file
-    assert file["archive"] == "ncbi" and file["member"] == "SRR1"
+    provider = ProviderClient(client_for(handler))
+    entry, = expand("reads", {"accession": "SRR1", "format": "sra"}, resolve=provider.resolve)
+    source = entry["source"]
+    assert source == {"kind": "reads", "archive": "ncbi", "run": "SRR1", "format": "sra", "member": "SRR1"}
     assert requests == ["metadata", "location"]
     for size in (123, 999):
         uncached = client_for(
@@ -250,11 +245,9 @@ def test_signed_normalized_sdl_refreshed_and_checked():
             )
         )
         provider = ProviderClient(uncached)
-        if size == 123:
-            assert provider.locate({}, {"format": "sra"}, file) == "https://host/source?token=new"
-        else:
-            with pytest.raises(DataError, match="no longer matches"):
-                provider.locate({}, {"format": "sra"}, file)
+        assert provider.locate_source(source) == "https://host/source?token=new"
+        with pytest.raises(DataError, match="no unique public location"):
+            provider.locate_source(source | {"member": "SRR1.sra"})
 
 
 def test_sdl_picks_stable_anonymous_url():
@@ -290,9 +283,9 @@ def test_shared_experiment_and_unresolved_geo_relationships():
         return [pair()]
 
     spec = {"accession": "GSE1", "format": "ena_fastq"}
-    package = reads.resolve_reads(client_for(handler), "p", spec)
-    assert len(package["files"]) == 2
-    assert all("geo_sample" not in file for file in package["files"])
+    rows, _, _ = reads.search_reads(client_for(handler), spec["accession"], spec["format"])
+    assert len(rows) == 2
+    assert all("geo_sample" not in file for file in rows)
 
     def partial(request):
         if request.url.params.get("targ") == "gsm":
@@ -432,12 +425,32 @@ def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
 
     provider = ProviderClient(client_for(handler))
     spec = {"accession": "SRP1", "format": "ena_fastq"}
-    package = provider.resolve("reads", "seq", spec)
-    assert [file["member"] for file in package["files"]] == ["R1.fq.gz", "R2.fq.gz", "unpaired.fq.gz"]
-    assert [file["size_bytes"] for file in package["files"]] == [0, 11, 22]
-    assert provider.locate({}, spec, package["files"][0]) == "https://host/moved/R1.fq.gz"
+    entries = expand("reads", spec, resolve=provider.resolve)
+    sources = [entry["source"] for entry in entries]
+    assert [s["member"] for s in sources] == ["R1.fq.gz", "R2.fq.gz", "unpaired.fq.gz"]
+    source = sources[0].copy()
+    assert source.pop("url") == "https://host/old/R1.fq.gz"
+    assert provider.locate_source(sources[0]) == "https://host/old/R1.fq.gz"
+    assert provider.locate_source(source) == "https://host/moved/R1.fq.gz"
     assert requests == ["SRP1", "SRR1"]
-    assert package["files"][0]["url"] == "https://host/old/R1.fq.gz"
+
+
+def test_ena_transient_url_is_omitted_and_renewed_without_reresolving_study():
+    requests = []
+
+    def handler(request):
+        accession = request.url.params["accession"]
+        requests.append(accession)
+        if accession == "SRP1":
+            return [row(fastq_ftp="http://host/R1.fq.gz?token=old")]
+        assert accession == "SRR1"
+        return [row(fastq_ftp="http://host/unrelated.fq.gz;http://host/R1.fq.gz?token=new")]
+
+    provider = ProviderClient(client_for(handler))
+    entry, = expand("reads", {"accession": "SRP1"}, resolve=provider.resolve)
+    assert "url" not in entry["source"]
+    assert provider.locate_source(entry["source"]) == "https://host/R1.fq.gz?token=new"
+    assert requests == ["SRP1", "SRR1"]
 
 
 def test_normalized_sra_rejects_ena_lite_and_filters_expired_sdl_locations():
@@ -456,9 +469,10 @@ def test_normalized_sra_rejects_ena_lite_and_filters_expired_sdl_locations():
 
     provider = ProviderClient(client_for(handler))
     spec = {"accession": "SRR1", "format": "sra"}
-    file, = provider.resolve("reads", "seq", spec)["files"]
-    assert file["archive"] == "ncbi" and file["size_bytes"] == 123 and "url" not in file
-    assert provider.locate({}, spec, file) == "https://host/valid?token=new"
+    file, = expand("reads", spec, resolve=provider.resolve)
+    source = file["source"]
+    assert source["archive"] == "ncbi" and "url" not in source
+    assert provider.locate_source(source) == "https://host/valid?token=new"
 
 
 def test_metadata_only_sdl_skips_location_lookup_when_run_is_not_public_normalized():
@@ -528,6 +542,6 @@ def test_gse_resolves_only_explicitly_linked_samples_and_retrieves_missing_gsm()
         assert accession == "SRR2"
         return [pair("SRR2", "SRX2")]
 
-    files = reads.resolve_reads(client_for(handler), "sample", {"accession": "GSE1"})["files"]
+    files, _, _ = reads.search_reads(client_for(handler), "GSE1")
     assert set(accessions) == {"SRX1", "SRR2"}
     assert {(file["run"], file["geo_sample"]) for file in files} == {("SRR1", "GSM1"), ("SRR2", "GSM2")}

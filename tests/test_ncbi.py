@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from mona.models import DataError
-from mona.planner import plan
+from mona.planner import expand
 from mona.providers import ProviderClient, ncbi
 
 REF = "GCF_002263795.3"
@@ -141,7 +141,7 @@ def test_repeated_page_token_and_invalid_checksums_raise():
         list(ncbi._files(client, "http://test/"))
 
 
-def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
+def test_genbank_distribution_declares_versioned_assembly_without_annotation():
     parent = f"{ncbi.FTP}/GCA/002/263/795/"
     directory = f"{GEN}_ARS-UCD2.0/"
     filename = f"{GEN}_ARS-UCD2.0_genomic.fna.gz"
@@ -153,19 +153,13 @@ def test_genbank_distribution_resolves_to_valid_lock_without_annotation():
               url: index(filename, "md5checksums.txt"),
               url + "md5checksums.txt": f"{digest}  ./{filename}\n"}
 
-    class SizeClient(Client):
-        def head(self, path, params=None):
-            assert path == url + filename
-            return httpx.Response(200, headers={"content-length": "982643210"})
-
-    client = SizeClient(routes)
+    provider = ProviderClient(Client(routes))
     spec = {"provider": "ncbi_genbank", "assembly": GEN, "files": [filename]}
-    lock = plan({"version": 3, "reference": {"cow": spec}}, None, ProviderClient(client).resolve)
-    package = lock["datasets"]["cow"]
-    entry, = package["files"]
-    assert "annotation" not in package["resolved"]
-    assert entry == {"path": "data/cow/" + filename, "member": filename, "url": url + filename,
-                     "size_bytes": 982643210, "checksum": "md5:" + digest, "checksum_source": "provider-published"}
+    entry, = expand("reference", spec, resolve=provider.resolve, name="cow")
+    assert entry == {"out": "data/cow/" + filename,
+                     "source": {"kind": "reference", "provider": "ncbi_genbank",
+                                "distribution": f"assembly:{GEN}", "member": filename, "assembly": GEN,
+                                "release": "2023-07-01", "taxon": 9913, "species": "Bos taurus", "url": url + filename}}
 
 
 def test_implicit_refseq_annotation_selects_official_archived_distribution():
@@ -176,18 +170,36 @@ def test_implicit_refseq_annotation_selects_official_archived_distribution():
     routes = {api("accession", REF): {"reports": [report(REF)]}, parent: index(assembly),
               **catalog(parent + assembly, member), **catalog(archive, member)}
 
-    class Archive(Client):
-        def head(self, url):
-            assert url == archive + member
-            return httpx.Response(200, headers={"Content-Length": "0"})
-
-    provider = ProviderClient(Archive(routes))
+    provider = ProviderClient(Client(routes))
     spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
-    dataset = provider.resolve("reference", "annotation", spec)
-    assert dataset["resolved"]["annotation"] == ANN
-    file, = dataset["files"]
-    assert file == {"member": member, "url": archive + member, "size_bytes": 0, "checksum": "md5:" + SUM}
-    assert provider.locate(dataset["resolved"], spec, file) == archive + member
+    entry, = expand("reference", spec, resolve=provider.resolve)
+    source = entry["source"]
+    assert entry["out"] == "data/ncbi_refseq/" + member
+    assert source["annotation"] == ANN
+    assert source["member"] == member and "checksum" not in source
+    assert source.pop("url") == archive + member
+    assert provider.locate_source(source) == archive + member
+    minimal = {key: source[key] for key in ("kind", "provider", "distribution", "assembly", "member")}
+    assert provider.locate_source(minimal) == archive + member
+
+
+def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutable_path():
+    parent = f"{ncbi.FTP}/GCF/002/263/795/"
+    assembly = f"{REF}_ARS-UCD2.0/"
+    member = f"{REF}_ARS-UCD2.0_genomic.gff.gz"
+    archive = f"{ncbi.FTP}/annotation_releases/9913/{ANN}/"
+    reports = {"reports": [report(REF)]}
+    routes = {api("accession", REF): reports, parent: index(assembly),
+              **catalog(parent + assembly, member), archive: 404}
+    provider = ProviderClient(Client(routes))
+    spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
+    entry, = expand("reference", spec, resolve=provider.resolve)
+    source = entry["source"]
+    assert "url" not in source
+    assert provider.locate_source(source) == parent + assembly + member
+    reports["reports"][0]["annotation_info"]["name"] = REF + "-RS_2026_11"
+    with pytest.raises(DataError, match="has no public location"):
+        provider.locate_source(source)
 
 
 def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory():
@@ -196,11 +208,11 @@ def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory()
     member = "segments/chr1.fna.gz"
     routes = {parent: index(moved, f"{GEN[:-1]}5_OTHER/"), **catalog(parent + moved, member)}
     provider = ProviderClient(Client(routes))
-    resolved = {"provider": "ncbi_genbank", "assembly": GEN, "distribution": f"assembly:{GEN}"}
-    file = {"member": member, "url": parent + GEN + "_ORIGINAL/" + member, "checksum": "md5:" + SUM}
-    assert provider.locate(resolved, {"taxon": 9913}, file) == parent + moved + member
-    with pytest.raises(DataError, match="no longer matches"):
-        provider.locate(resolved, {"taxon": 9913}, file | {"member": "elsewhere/chr1.fna.gz"})
+    source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN,
+              "distribution": f"assembly:{GEN}", "member": member}
+    assert provider.locate_source(source) == parent + moved + member
+    with pytest.raises(DataError, match="has no public location"):
+        provider.locate_source(source | {"member": "elsewhere/chr1.fna.gz"})
 
 
 @pytest.mark.parametrize("body", ["broken", "[]", {"reports": 1}, {"reports": [{}]},

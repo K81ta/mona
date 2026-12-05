@@ -1,6 +1,6 @@
 # Find supported data
 
-Match your input to its source. Use one name for each declaration in a schema 3 manifest.
+Match your input to its source. Declare one project-relative output path and concrete source for each file.
 
 ## Get reference genomes and gene annotations { #reference-formats }
 
@@ -34,5 +34,5 @@ Search one distribution, then copy the `file` value into `--file`. [Write refere
 
 | Start with | Declare | What to expect |
 | --- | --- | --- |
-| A shareable HTTP, HTTPS, or FTP URL, such as a GEO supplementary file or a UCSC table | `[url.NAME]` | Restore the original bytes. Optionally supply a published MD5 or SHA-256. [Download by URL](../guides/local-and-urls.md#direct-url) |
-| One project-relative file or an explicit list, such as an unpublished R1/R2 pair | `[local.NAME]` | Supply the files separately. Verify each SHA-256 in place. [Register local FASTQs](../guides/local-and-urls.md#local-fastq) |
+| A shareable HTTP, HTTPS, or FTP URL, such as a GEO supplementary file or a UCSC table | `kind = "url"` | Restore the original bytes. Optionally supply a published MD5 or SHA-256. [Download by URL](../guides/local-and-urls.md#direct-url) |
+| One project-relative file or an explicit list, such as an unpublished R1/R2 pair | `kind = "local"` | Supply the files separately. Verify each SHA-256 in place. [Register local FASTQs](../guides/local-and-urls.md#local-fastq) |

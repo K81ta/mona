@@ -1,22 +1,16 @@
-"""Verify and publish distribution bytes without replacing an existing file."""
+"""Measure, check, and restore the bytes at declared input paths."""
 
 import errno
+import ftplib
 import hashlib
-import json
 import os
 import secrets
-import shutil
-import signal
 import stat
-import subprocess
-import time
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -24,37 +18,124 @@ from . import models
 from .models import DataError, SpecError
 
 _CHUNK = 1024 * 1024
-_WORK = ".mona"
-# aria2 reports local disk, path, and control-file failures with these codes.
-_LOCAL_FAILURES = frozenset(range(9, 19)) | {28}
-
-
-class _Mismatch(DataError):
-    pass
+_TIMEOUT = 30
 
 
 class _Cancelled(Exception):
     pass
 
 
-class _TransportError(DataError):
-    def __init__(self, code, path):
-        self.code = code
-        self.renewable = code > 0 and code not in _LOCAL_FAILURES
-        kind = "Local aria2c failure" if code in _LOCAL_FAILURES else "Transfer failed"
-        super().__init__(f"{kind} for {path} (aria2c status {code})")
+@contextmanager
+def _windows_lock(project):
+    import ctypes
+    from ctypes import wintypes
 
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    create.restype = wintypes.HANDLE
+    wait = kernel.WaitForSingleObject
+    wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    wait.restype = wintypes.DWORD
+    release = kernel.ReleaseMutex
+    release.argtypes = [wintypes.HANDLE]
+    release.restype = wintypes.BOOL
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
 
-def _key(value):
-    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    identity = hashlib.sha256(os.fsencode(os.path.normcase(Path(project).resolve()))).hexdigest()
+    handle = create(None, False, f"Global\\mona-project-{identity}")
+    if not handle:
+        raise ctypes.WinError()
+    try:
+        # A timed wait allows Python to respond to an interrupt while waiting.
+        while (status := wait(handle, 100)) == 0x102:  # WAIT_TIMEOUT
+            pass
+        if status not in {0, 0x80}:  # WAIT_OBJECT_0 or WAIT_ABANDONED
+            raise ctypes.WinError()
+        try:
+            yield
+        finally:
+            if not release(handle):
+                raise ctypes.WinError()
+    finally:
+        close(handle)
 
 
 @contextmanager
-def _open_regular(path, *, dir_fd=None):
+def project_lock(project, *, write=True):
+    """Take a shared or exclusive directory lock without creating a guard file."""
+    if os.name == "nt":
+        # Windows mutexes exclusively lock readers and writers.
+        with _windows_lock(project):
+            yield
+        return
+    import fcntl
+
+    fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _directory(project, directory, *, create=False, nearest=False):
+    """Open a directory below the project without following replacement symlinks."""
+    parts = directory.relative_to(project).parts
+    if os.name == "nt":
+        current = project
+        for part in parts:
+            child = current / part
+            if create:
+                child.mkdir(exist_ok=True)
+            try:
+                mode = child.lstat().st_mode
+            except FileNotFoundError:
+                if nearest:
+                    break
+                raise
+            if not stat.S_ISDIR(mode):
+                raise OSError(errno.ENOTDIR, "Not a directory", child)
+            current = child
+        yield current
+        return
+
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(project, flags)
+    try:
+        for part in parts:
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if nearest:
+                    break
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _at(directory, name):
+    return (name, directory) if isinstance(directory, int) else (directory / name, None)
+
+
+@contextmanager
+def _open_regular(directory, name):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags) if dir_fd is None else os.open(path, flags, dir_fd=dir_fd)
+    path, dir_fd = _at(directory, name)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(errno.EINVAL, "Not a regular file", path)
@@ -66,498 +147,283 @@ def _open_regular(path, *, dir_fd=None):
         yield stream
 
 
-def _measure(path, checksum=None, *, bsd_sum=False, dir_fd=None, stop=None):
-    """Read a regular file once and calculate the requested digest and size."""
-    digest = hashlib.md5(usedforsecurity=False) if (checksum or "").startswith("md5:") else hashlib.sha256()
-    bsd, size = 0, 0
-    with _open_regular(path, dir_fd=dir_fd) as stream:
-        while True:
-            if stop is not None and stop.is_set():
-                raise _Cancelled
-            chunk = stream.read(_CHUNK)
-            if not chunk:
-                break
-            size += len(chunk)
-            digest.update(chunk)
-            if bsd_sum:
-                for byte in chunk:
-                    bsd = (((bsd >> 1) | ((bsd & 1) << 15)) + byte) & 0xFFFF
-    return f"{digest.name}:{digest.hexdigest()}", size, (bsd, (size + 1023) // 1024)
+class _Digests:
+    def __init__(self, checksum=None):
+        self.size = 0
+        self.sha256 = hashlib.sha256()
+        self.md5 = hashlib.md5(usedforsecurity=False) if (checksum or "").lower().startswith("md5:") else None
+
+    def update(self, chunk):
+        self.size += len(chunk)
+        self.sha256.update(chunk)
+        if self.md5 is not None:
+            self.md5.update(chunk)
+
+    @property
+    def identity(self):
+        return self.size, self.sha256.hexdigest()
+
+    def transfer_checksum(self):
+        digest = self.md5 if self.md5 is not None else self.sha256
+        return f"{digest.name}:{digest.hexdigest()}"
 
 
-def local_identity(project, path):
-    checksum, size, _ = _measure(models.project_path(project, path))
-    return {"path": path, "size_bytes": size, "checksum": checksum}
+def _read(directory, name, *, checksum=None, stop=None, hash_bytes=True):
+    result = _Digests(checksum)
+    with _open_regular(directory, name) as stream:
+        if hash_bytes:
+            while chunk := stream.read(_CHUNK):
+                _ensure_running(stop)
+                result.update(chunk)
+    return result
 
 
-def _verify(path, file, *, stop=None):
-    expected = file.get("checksum")
-    upstream_bsd = file.get("bsd_sum") if expected is None else None
-    digest, size, bsd = _measure(path, expected, bsd_sum=upstream_bsd is not None, stop=stop)
-    relative = file["path"]
-    if expected is not None:
-        if digest != expected:
-            raise _Mismatch(f"Checksum mismatch for {relative}: expected {expected}, actual {digest}")
-    else:
-        if "size_bytes" in file and size != file["size_bytes"]:
-            raise _Mismatch(f"Size mismatch for {relative}: expected {file['size_bytes']}, actual {size}")
-        if upstream_bsd is not None and bsd != tuple(upstream_bsd):
-            raise _Mismatch(f"BSD sum mismatch for {relative}: expected {tuple(upstream_bsd)}, actual {bsd}")
-    return digest
+def measure(project, out):
+    """Return the byte count and SHA-256 of a regular project input."""
+    project = Path(project).resolve()
+    return _measure_final(project, models.project_path(project, out))
 
 
-def _control(archive):
-    return archive.with_name(archive.name + ".aria2")
+def _measure_final(project, final):
+    with _directory(project, final.parent) as parent:
+        return _read(parent, final.name).identity
 
 
-def _present(path):
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return False
-    if not stat.S_ISREG(info.st_mode):
-        raise OSError(errno.EINVAL, "Not a regular staging file", path)
-    return True
+def _expected(record):
+    return record["size_bytes"], record["sha256"]
 
 
-def _discard(archive):
-    _control(archive).unlink(missing_ok=True)
-    archive.unlink(missing_ok=True)
-
-
-def _workdir(project):
-    work = project / _WORK
-    work.mkdir(mode=0o700, exist_ok=True)
-    if not stat.S_ISDIR(work.lstat().st_mode):
-        raise OSError(errno.ENOTDIR, "Unsafe staging directory", work)
-    return work
-
-
-def _archive(work, name, dataset, file, checksum=None):
-    # Transfer locations never enter the key for archive records. Pinning changes
-    # only the checksum, so an ordinary retry can find a completed first use.
-    if dataset["category"] == "url":
-        source = dataset["spec"]["url"]
-    else:
-        source = (dataset.get("resolved"), file.get("archive"), file.get("run"), file["member"])
-    key = _key((name, dataset["category"], source, file["path"], checksum))
-    return work / (key + ".download")
-
-
-def _cached(archive, file, stop):
-    present = _present(archive)
-    checkpoint = _present(_control(archive))
-    if checkpoint and not present:
-        _control(archive).unlink()
-    if not present or checkpoint:
-        return False
-    try:
-        _verify(archive, file, stop=stop)
-    except _Mismatch:
-        _discard(archive)
-        return False
-    return True
-
-
-def _valid_url(url, relative):
-    try:
-        if isinstance(url, str):
-            parsed = urlsplit(url)
-            if (parsed.scheme in {"http", "https", "ftp"} and parsed.hostname
-                    and parsed.username is None and parsed.password is None
-                    and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
-                return url
-    except ValueError:
-        pass
-    raise DataError(f"Invalid transfer URL for {relative}")
-
-
-def _download(url, archive, file, stop):
-    """Use one aria2 process per member to distinguish completion from errors."""
-    relative = file["path"]
-    url = _valid_url(url, relative)
-    if stop.is_set():
-        raise _Cancelled
-    resume = "true" if file.get("checksum") else "false"
-    args = [
-        "aria2c",
-        "--no-conf=true",
-        "--input-file=-",
-        f"--dir={archive.parent}",
-        "--max-concurrent-downloads=1",
-        "--max-connection-per-server=2",
-        "--split=2",
-        f"--continue={resume}",
-        "--always-resume=false",
-        "--file-allocation=none",
-        "--auto-file-renaming=false",
-        "--follow-torrent=false",
-        "--follow-metalink=false",
-        "--http-accept-gzip=false",
-        "--max-tries=5",
-        "--retry-wait=1",
-        f"--stop-with-process={os.getpid()}",
-    ]
-    try:
-        process = subprocess.Popen(
-            args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=os.name != "nt",
-        )
-    except FileNotFoundError as exc:
-        raise DataError("aria2c executable was not found") from exc
-    # Send signed URLs through a private pipe, not through argv, logs, or a file.
-    payload = f"{url}\n  out={archive.name}\n".encode()
-    with process:
-        while True:
-            try:
-                process.communicate(input=payload, timeout=0.2)
-                break
-            except subprocess.TimeoutExpired:
-                payload = None
-                if stop.is_set():
-                    process.terminate()
-                    try:
-                        process.communicate(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.communicate()
-                    raise _Cancelled
-    if process.returncode in {-signal.SIGINT, 130}:
-        raise KeyboardInterrupt
-    if process.returncode:
-        raise _TransportError(process.returncode, relative)
-
-
-def _locate(locate, resolved, spec, file):
-    if locate is None:
-        raise DataError(f"No transfer locator for {file['path']}")
-    try:
-        return _valid_url(locate(resolved, spec, file), file["path"])
-    except (DataError, httpx.HTTPError) as exc:
-        # Provider failures can contain an expiring URL. No URL is necessary
-        # to diagnose inability to locate this locked member.
-        raise DataError(f"Cannot locate locked archive member for {file['path']}") from exc
-
-
-def _acquire(name, dataset, file, project, locate, stop):
-    if stop.is_set():
-        raise _Cancelled
-    relative = file["path"]
-    expected = file.get("checksum")
-    category = dataset["category"]
-    final = models.project_path(project, relative)
-    if expected is not None:
+def check(project, locked):
+    """Return offline verification statuses in output path order."""
+    project = Path(project).resolve()
+    paths, statuses = {}, {}
+    items = sorted(locked.items())
+    for out, _ in items:
         try:
-            digest, _, _ = _measure(final, expected, stop=stop)
-        except FileNotFoundError:
-            if category == "local":
-                raise DataError(f"Missing local input: {relative}") from None
-        else:
-            if digest != expected:
-                if category == "local":
-                    raise _Mismatch(f"Checksum mismatch for {relative}: expected {expected}, actual {digest}")
-                raise _conflict(relative, expected, digest)
-            return None
-
-    work = _workdir(project)
-    archive = _archive(work, name, dataset, file, expected)
-    if expected is None:
-        # A partial or formerly verified first-use download cannot supply a
-        # new pin, even if the apparent byte count matches the source metadata.
-        _discard(archive)
-    else:
-        first_use = _archive(work, name, dataset, file)
-        if _cached(first_use, file, stop):
-            return first_use, final, expected
-        if _cached(archive, file, stop):
-            return archive, final, expected
-
-    spec, resolved = dataset["spec"], dataset.get("resolved", {})
-    locator = category in {"reference", "reads"} and file.get("member") and (
-        file.get("run") or resolved.get("provider")
-    )
-    if category == "url":
-        url = spec["url"]
-    else:
-        url = file.get("url") or _locate(locate, resolved, spec, file)
-    try:
-        _download(url, archive, file, stop)
-    except _TransportError as first:
-        if first.code == 10:  # Discard incompatible aria2 control data.
-            _discard(archive)
-        if not first.renewable or not locator or locate is None:
-            raise
-        if stop.is_set():
-            raise _Cancelled
-        if expected is not None and _cached(archive, file, stop):
-            return archive, final, expected
-        try:
-            url = _locate(locate, resolved, spec, file)
-            if expected is None:
-                _discard(archive)
-            _download(url, archive, file, stop)
-        except _TransportError as second:
-            if second.code == 10:
-                _discard(archive)
-            raise DataError(f"{second} after renewing the locked transfer URL") from second
-        except DataError as exc:
-            raise DataError(f"{first}; {exc}") from exc
-
-    if not _present(archive) or _present(_control(archive)):
-        raise DataError(f"Incomplete transfer for {relative}")
-    try:
-        digest = _verify(archive, file, stop=stop)
-    except _Mismatch:
-        _discard(archive)
-        raise
-    return archive, final, digest
-
-
-def _conflict(relative, expected, actual):
-    return DataError(f"Existing destination conflicts with {relative}: expected {expected}, actual {actual}")
-
-
-@contextmanager
-def _publication_parent(project, final):
-    """Create the destination's parents without following replacement symlinks."""
-    if os.link not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
-        final.parent.mkdir(parents=True, exist_ok=True)
-        yield None
-        return
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    parent = os.open(project, flags)
-    try:
-        for component in final.relative_to(project).parts[:-1]:
-            try:
-                os.mkdir(component, dir_fd=parent)
-            except FileExistsError:
-                pass
-            child = os.open(component, flags, dir_fd=parent)
-            os.close(parent)
-            parent = child
-        yield parent
-    finally:
-        os.close(parent)
-
-
-def _link(source, target, parent, *, source_parent=None):
-    if parent is None:
-        os.link(source, target)
-    else:
-        os.link(source, target, src_dir_fd=source_parent, dst_dir_fd=parent, follow_symlinks=False)
-
-
-def _compare_destination(target, parent, relative, expected):
-    digest, _, _ = _measure(target, expected, dir_fd=parent)
-    if digest != expected:
-        raise _conflict(relative, expected, digest) from None
-
-
-def _publish_across_filesystems(archive, target, parent, relative, expected):
-    """Verify a private copy on the destination filesystem before linking it."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    while True:
-        basename = ".mona-stage-" + secrets.token_hex(16)
-        temporary = target.with_name(basename) if parent is None else basename
-        try:
-            fd = os.open(temporary, flags, 0o600, dir_fd=parent)
-            break
-        except FileExistsError:
+            paths[out] = models.project_path(project, out)
+        except (FileNotFoundError, NotADirectoryError):
+            statuses[out] = "missing"
+        except (OSError, SpecError):
+            statuses[out] = "unreadable"
+    for first, second, _ in models.destination_collisions(paths):
+        statuses[first] = statuses[second] = "unreadable"
+    for out, path in paths.items():
+        if out in statuses:
             continue
-    try:
-        with os.fdopen(fd, "wb") as destination, _open_regular(archive) as source:
-            shutil.copyfileobj(source, destination, _CHUNK)
-        digest, _, _ = _measure(temporary, expected, dir_fd=parent)
-        if digest != expected:
-            raise _Mismatch(f"Checksum mismatch after staging {relative}: expected {expected}, actual {digest}")
-        _link(temporary, target, parent, source_parent=parent)
-    finally:
-        os.unlink(temporary, dir_fd=parent)
-
-
-def _publish(archive, project, relative, final, expected):
-    if models.project_path(project, relative) != final:
-        raise DataError(f"Destination path changed during installation: {relative}")
-    with _publication_parent(project, final) as parent:
-        target = final if parent is None else final.name
         try:
-            try:
-                _link(archive, target, parent)
-            except OSError as exc:
-                if exc.errno != errno.EXDEV:
-                    raise
-                # A link across devices can fail before checking the target.
-                # Avoid copying a large file if an existing target settles it.
-                try:
-                    _compare_destination(target, parent, relative, expected)
-                except FileNotFoundError:
-                    _publish_across_filesystems(archive, target, parent, relative, expected)
-        except FileExistsError:
-            _compare_destination(target, parent, relative, expected)
-    archive.unlink()
-
-
-@contextmanager
-def project_lock(project, *, write=True):
-    """Serialize project mutations using a guard never atomically replaced."""
-    if os.name != "nt":
-        import fcntl
-
-        fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
-            yield
-        finally:
-            os.close(fd)
-        return
-    if not write:
-        # Offline inspection must not create a guard file on Windows.
-        yield
-        return
-    import msvcrt
-
-    guard_path = Path(project) / ".mona-project.lock"
-    if guard_path.is_symlink():
-        raise DataError(f"Unsafe project lock path: {guard_path}")
-    with guard_path.open("a+b") as guard:
-        guard.seek(0)
-        while True:
-            try:
-                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError as exc:
-                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                    raise
-                time.sleep(0.1)
-        yield
-
-
-def select_files(lock, only=None):
-    datasets = lock["datasets"]
-    selected = set(datasets) if only is None else set(only)
-    unknown = selected - datasets.keys()
-    if unknown:
-        raise SpecError("unknown dataset: " + ", ".join(sorted(unknown)))
-    return [
-        (name, datasets[name], file)
-        for name in sorted(selected)
-        for file in sorted(datasets[name]["files"], key=lambda item: item["path"])
-    ]
-
-
-def check(selected, project):
-    """Inspect the selected paths and return offline status rows without writes."""
-    rows = []
-    for name, _, file in selected:
-        relative = file["path"]
-        expected = file.get("checksum", "")
-        try:
-            digest, _, _ = _measure(models.project_path(project, relative), expected)
+            identity = _measure_final(project, path)
         except (FileNotFoundError, NotADirectoryError):
             status = "missing"
         except OSError:
             status = "unreadable"
         else:
-            status = ("ok" if digest == expected else "mismatch") if expected else "unpinned"
-        rows.append({"name": name, "path": relative, "status": status, "checksum": expected})
-    return rows
+            status = "ok" if identity == _expected(locked[out]) else "mismatch"
+        statuses[out] = status
+    return [{"out": out, "status": statuses[out], "sha256": record["sha256"]} for out, record in items]
 
 
-@dataclass(frozen=True)
-class _VerifiedDownload:
-    name: str
-    path: str
-    archive: Path
-    final: Path
-    digest: str
-    needs_pin: bool
+def _ensure_running(stop):
+    if stop is not None and stop.is_set():
+        raise _Cancelled
 
 
-@dataclass
-class Acquisition:
-    verified: list[_VerifiedDownload]
-    failures: list[str]
-    interrupted: bool
+def _validate_url(url):
+    try:
+        parts = urlsplit(url)
+        if (isinstance(url, str) and parts.scheme in {"http", "https", "ftp"} and parts.hostname
+                and parts.port != 0 and parts.username is None and parts.password is None
+                and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+            return parts
+    except (TypeError, ValueError):
+        pass
+    raise DataError("Retrieval failed: invalid transfer URL")
 
-    def pinned_lock(self, lock):
-        """Return the original lock if there are no new pins, or a lock ready to save."""
-        pins = defaultdict(dict)
-        for download in self.verified:
-            if download.needs_pin:
-                pins[download.name][download.path] = download.digest
-        if not pins:
-            return lock
 
-        datasets = dict(lock["datasets"])
-        for name, digests in pins.items():
-            dataset = datasets[name]
-            files = [
-                models.with_checksum(file, digests[file["path"]], models.FIRST_ACQUISITION)
-                if file["path"] in digests else file
-                for file in dataset["files"]
-            ]
-            datasets[name] = {**dataset, "files": files}
-        return {**lock, "datasets": datasets}
+def _transfer_url(source, locate):
+    if source["kind"] == "url":
+        return source["url"]
+    if locate is None:
+        raise DataError("Retrieval failed: no locator for archive member")
+    try:
+        return locate(source)
+    except (DataError, SpecError, OSError, httpx.HTTPError, httpx.InvalidURL):
+        # Locator errors can contain temporary URLs.
+        raise DataError("Retrieval failed: cannot locate the declared archive member") from None
 
-    def publish(self, project, *, pin_error):
-        """Publish verified downloads whose pins are on disk, then report failures."""
-        failures = self.failures.copy()
-        if pin_error is not None:
-            failures.append(f"Cannot save verified digests in mona.lock: {pin_error}")
-        for download in self.verified:
-            if download.needs_pin and pin_error is not None:
-                continue
+
+def _http(url, receive):
+    try:
+        with httpx.stream("GET", url, headers={"Accept-Encoding": "identity"},
+                          follow_redirects=True, timeout=_TIMEOUT) as response:
+            if response.status_code != 200:
+                raise DataError(f"Retrieval failed: HTTP status {response.status_code}")
+            for chunk in response.iter_raw():
+                receive(chunk)
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise DataError(f"Retrieval failed: HTTP {type(exc).__name__}") from None
+
+
+def _ftp(parts, receive):
+    path = unquote(parts.path, errors="strict")
+    if not path or path.endswith("/") or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        raise DataError("Retrieval failed: invalid FTP file path")
+    try:
+        with ftplib.FTP(timeout=_TIMEOUT) as connection:
+            connection.connect(parts.hostname, parts.port or 21)
+            connection.login()
+            connection.retrbinary(f"RETR {path}", receive, blocksize=_CHUNK)
+    except ftplib.all_errors as exc:
+        raise DataError(f"Retrieval failed: FTP {type(exc).__name__}") from None
+
+
+def _retrieve(source, locate, stop, *, checksum=None, write=None):
+    _ensure_running(stop)
+    url = _transfer_url(source, locate)
+    parts = _validate_url(url)
+    measured = _Digests(checksum)
+
+    def receive(chunk):
+        _ensure_running(stop)
+        if write is not None:
             try:
-                _publish(download.archive, project, download.path, download.final, download.digest)
-            except (DataError, OSError, SpecError) as exc:
-                failures.append(f"{download.path}: {exc}")
-        if self.interrupted:
-            if failures:
-                raise KeyboardInterrupt("\n".join(failures))
-            raise KeyboardInterrupt
-        if failures:
-            raise DataError("\n".join(failures))
+                write(chunk)
+            except OSError as exc:
+                raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
+        measured.update(chunk)
+
+    if parts.scheme == "ftp":
+        try:
+            _ftp(parts, receive)
+        except UnicodeError:
+            raise DataError("Retrieval failed: invalid FTP file path encoding") from None
+    else:
+        _http(url, receive)
+    _ensure_running(stop)
+    return measured
 
 
-def acquire(selected, project, *, jobs=4, pin=False, locate=None):
-    """Preflight the selection and collect its verified downloads under the project guard."""
+def _verify(measured, expected, checksum, *, existing=False):
+    if expected is not None and measured.identity != expected:
+        expected_size, expected_sha = expected
+        size, sha256 = measured.identity
+        prefix = "Existing destination conflicts with expected bytes" if existing else "Source mismatch"
+        raise DataError(
+            f"{prefix}: expected size {expected_size} bytes and SHA-256 {expected_sha}, "
+            f"measured size {size} bytes and SHA-256 {sha256}"
+        )
+    if checksum is not None and (actual := measured.transfer_checksum()) != checksum.lower():
+        prefix = "Existing destination checksum mismatch" if existing else "Transfer checksum mismatch"
+        raise DataError(f"{prefix}: expected {checksum}, measured {actual}")
+
+
+@contextmanager
+def _stage(directory):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    while True:
+        name = models.DATA_STAGE_PREFIX + secrets.token_hex(16)
+        path, dir_fd = _at(directory, name)
+        try:
+            fd = os.open(path, flags, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        break
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            yield name, stream
+    finally:
+        os.unlink(path, dir_fd=dir_fd)
+
+
+def _link(source, source_parent, target, target_parent):
+    src, source_fd = _at(source_parent, source)
+    dst, target_fd = _at(target_parent, target)
+    if source_fd is None:
+        os.link(src, dst)
+    else:
+        os.link(src, dst, src_dir_fd=source_fd, dst_dir_fd=target_fd, follow_symlinks=False)
+
+
+def _publish(project, out, final, stage, staging_parent, identity, checksum, stop):
+    if models.project_path(project, out) != final:
+        raise DataError("Destination path changed during installation")
+    with _directory(project, final.parent, create=True) as parent:
+        try:
+            _link(stage, staging_parent, final.name, parent)
+        except FileExistsError:
+            measured = _read(parent, final.name, checksum=checksum, stop=stop)
+            _verify(measured, identity, checksum, existing=True)
+
+
+def _install_one(project, out, source, record, locate, stop, verify_source):
+    expected = _expected(record) if record is not None else None
+    checksum = source.get("checksum") if record is None else None
+    if verify_source:
+        _verify(_retrieve(record["source"], locate, stop), expected, checksum)
+        return
+
+    _ensure_running(stop)
+    final = models.project_path(project, out)
+    try:
+        with _directory(project, final.parent) as parent:
+            measured = _read(parent, final.name, checksum=checksum, stop=stop,
+                             hash_bytes=expected is not None or checksum is not None)
+    except FileNotFoundError:
+        if source["kind"] == "local":
+            raise DataError("Missing local input: supply the file at this path") from None
+    else:
+        _verify(measured, expected, checksum, existing=True)
+        return
+
+    # Stage in the deepest existing destination directory. For nested missing
+    # directories, wait for a verified transfer before creating the rest.
+    with _directory(project, final.parent, nearest=True) as parent, _stage(parent) as (stage, stream):
+        measured = _retrieve(source, locate, stop, checksum=checksum, write=stream.write)
+        _verify(measured, expected, checksum)
+        stream.close()
+        _ensure_running(stop)
+        _publish(project, out, final, stage, parent, measured.identity, checksum, stop)
+
+
+def install(project, entries, locked, *, locate, verify_source=False, jobs=4):
+    """Verify and install the selected entries or stream their locked sources."""
     project = Path(project).resolve()
     if jobs < 1:
         raise SpecError("jobs must be positive")
-    if not pin:
-        pending = [f"{name}: {file['path']}" for name, _, file in selected if "checksum" not in file]
-        if pending:
-            raise SpecError("unpinned files:\n  " + "\n  ".join(pending) + "\nRun mona install --pin.")
-
+    items = sorted(entries.items())
     stop = Event()
-    pool = ThreadPoolExecutor(max_workers=jobs)
-    futures = {}
-    interrupted = False
-    try:
-        for name, dataset, file in selected:
-            future = pool.submit(_acquire, name, dataset, file, project, locate, stop)
-            futures[future] = name, file
-        for future in as_completed(futures):
-            if isinstance(future.exception(), KeyboardInterrupt):
-                raise KeyboardInterrupt
-    except KeyboardInterrupt:
-        interrupted = True
-        stop.set()
-    finally:
-        pool.shutdown(wait=True, cancel_futures=interrupted)
 
-    verified, failures = [], []
-    for future, (name, file) in futures.items():
-        if future.cancelled():
-            continue
+    if verify_source:
+        errors = []
+        for out, source in items:
+            record = locked.get(out)
+            if record is None or record["source"] != source:
+                errors.append(f"{out}: source verification requires a matching lock record")
+            elif source["kind"] == "local":
+                errors.append(f"{out}: local input has no remote source to verify")
+        if errors:
+            raise DataError("\n".join(errors))
+
+    def run(out, source):
         try:
-            result = future.result()
-        except (_Cancelled, KeyboardInterrupt):
-            continue
+            _install_one(project, out, source, locked.get(out), locate, stop, verify_source)
         except (DataError, OSError, SpecError) as exc:
-            failures.append(f"{file['path']}: {exc}")
-            continue
-        if result is not None:
-            archive, final, digest = result
-            verified.append(_VerifiedDownload(name, file["path"], archive, final, digest, "checksum" not in file))
-    return Acquisition(verified, failures, interrupted)
+            return f"{out}: {exc}"
+        return None
+
+    if jobs == 1 or len(items) < 2:
+        failures = [run(out, source) for out, source in items]
+    else:
+        with ThreadPoolExecutor(max_workers=min(jobs, len(items))) as pool:
+            futures = []
+            try:
+                futures = [pool.submit(run, out, source) for out, source in items]
+                for future in as_completed(futures):
+                    future.result()
+            except BaseException:
+                stop.set()
+                for future in futures:
+                    future.cancel()
+                raise
+            failures = [future.result() for future in futures]
+    if errors := [failure for failure in failures if failure is not None]:
+        raise DataError("\n".join(errors))

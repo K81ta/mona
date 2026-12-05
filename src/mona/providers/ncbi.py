@@ -8,7 +8,7 @@ from urllib.parse import quote, unquote
 import httpx
 
 from ..models import DataError
-from . import checksum_member, checksums, file_format, make_row, private_get
+from . import checksums, file_format, inventory_member_url, make_row, private_get
 
 API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 FTP = "https://ftp.ncbi.nlm.nih.gov/genomes/all"
@@ -263,7 +263,13 @@ def search(client, spec, query=None):
                     "taxon": taxon, "species": species, "assembly": accession,
                     "release": release, "annotation": annotation,
                 }
-                rows.append(make_row(metadata, member_url.rstrip("/"), path, checksum))
+                row = make_row(metadata, member_url.rstrip("/"), path, checksum)
+                if annotation and not archive_id and member_url == url:
+                    # The ordinary assembly directory can switch to a newer
+                    # annotation without moving the file. Resolve it again only
+                    # while it still names this annotation release.
+                    row["transient_url"] = True
+                rows.append(row)
     return rows
 
 
@@ -272,33 +278,48 @@ def _locate_in_directories(client, directories, member):
         entries, final = _index_snapshot(client, url, fresh=True)
         listed = {name for name, directory in entries if not directory}
         if "md5checksums.txt" in listed:
-            row = checksum_member(client, final + "md5checksums.txt", member)
-            if row is not None:
-                return row
+            member_url = inventory_member_url(client, final + "md5checksums.txt", member)
+            if member_url is not None:
+                return member_url
         if member in listed:
-            return {"url": final + quote(member)}
+            return final + quote(member)
     return None
 
 
-def locate(client, resolved, member):
-    accession = resolved.get("assembly", "")
-    provider = resolved["provider"]
+def locate(client, recipe, member):
+    accession = recipe["assembly"]
+    provider = recipe["provider"]
     prefix, source = SOURCE[provider]
-    annotation = resolved.get("annotation", "")
-    taxon = resolved.get("taxon")
-    species = resolved.get("species", "")
+    distribution = recipe["distribution"]
+    annotation_prefix = f"annotation:{accession}:"
+    annotation = distribution.removeprefix(annotation_prefix) if distribution.startswith(annotation_prefix) else ""
+    taxon = recipe.get("taxon")
+    species = recipe.get("species", "")
     if (not ACCESSION.fullmatch(accession) or "." not in accession or not accession.startswith(prefix)
-            or resolved.get("distribution") != _distribution(accession, annotation)):
+            or distribution != _distribution(accession, annotation) or recipe.get("annotation", annotation) != annotation):
         return None
     if annotation:
-        row = _locate_in_directories(client, _directories(client, accession, taxon, species, annotation, fresh=True), member)
-        if row:
-            return row
+        reports = None
+
+        def assembly_reports():
+            return [report for report in _reports(client, "accession", accession, source, historical=True, fresh=True)
+                    if report["accession"] == accession]
+
+        if not taxon:
+            reports = assembly_reports()
+            if reports:
+                organism = reports[0].get("organism", {})
+                taxon = organism.get("tax_id")
+                species = species or organism.get("organism_name", "")
+        url = _locate_in_directories(client, _directories(client, accession, taxon, species, annotation, fresh=True), member)
+        if url:
+            return url
         # Some files are present only in the current assembly directory. Reuse
-        # that location only while it still belongs to the locked annotation.
+        # that location only while it still belongs to the selected annotation.
+        if reports is None:
+            reports = assembly_reports()
         latest = [report.get("annotation_info", {}).get("name") or ""
-                  for report in _reports(client, "accession", accession, source, historical=True, fresh=True)
-                  if report["accession"] == accession]
+                  for report in reports]
         if annotation not in {_archive_id(name, accession, species) or name for name in latest if isinstance(name, str)}:
             return None
     return _locate_in_directories(client, _directories(client, accession, taxon, species, "", fresh=True), member)

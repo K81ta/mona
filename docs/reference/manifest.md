@@ -1,93 +1,110 @@
 # Write a manifest
 
-Declare the inputs to an analysis in `mona.toml`. Use UTF-8 TOML and set `version = 3`. The name under each table, such as `mt` below, identifies the dataset throughout the CLI and lock.
+Declare inputs in `mona.toml`, a UTF-8 TOML file with one `[[input]]` per file your analysis opens. Each entry requires an `out` and a `source`. mona v0.5.0 requires the top-level integer `version = 4`. For a project without inputs, put `input = []` after that version line.
 
 ```toml
-version = 3
+version = 4
 
-[reference.mt]
-provider = "ensembl"
-species = "homo_sapiens"
-release = "116"
-format = "fasta"
-files = ["*.dna.chromosome.MT.fa.gz"]
-out = "refs/mt.fa.gz"
+[[input]]
+out = "fastq/sample_R1.fastq.gz"
+source = { kind = "local" }
+
+[[input]]
+out = "fastq/sample_R2.fastq.gz"
+
+[input.source]
+kind = "reads"
+archive = "ena"
+run = "SRR1039508"
+format = "ena_fastq"
+member = "SRR1039508_2.fastq.gz"
 ```
 
-## Set project defaults
+Write the source inline or in an `[input.source]` table after that entry's `out`. Both forms declare the same fields. mona rejects a missing version field, any value other than the integer `4`, unknown keys, and missing required fields before writing files or transferring data.
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `version` | Required integer | Set to `3`. |
-| `directory` | String, default `"data"` | Base directory for remote datasets, relative to the manifest. |
-| `[reference.NAME]` | Table | Select members of one reference distribution. |
-| `[reads.NAME]` | Table | Select a sequencing read accession and distribution format. |
-| `[url.NAME]` | Table | Declare one directly retrievable file. |
-| `[local.NAME]` | Table | Declare one or more local paths. |
+## Choose project-relative paths { #placement }
 
-Use any combination of these tables. Each name must be unique across all four categories and fit in one path component. Quote names containing a literal dot, for example `[reference."mt.v1"]`. Schema 3 rejects unknown fields.
+Set `out` to the complete filename relative to the directory containing `mona.toml`. Use `/` between components. Use a unique path for every file, including mates or extra unpaired reads. Two different paths may use the same source.
+
+Paths must stay within the project. mona rejects absolute paths, parent traversal, escapes through symlinks, aliases of another output, file/directory collisions with another output, and conflicts with project metadata paths.
+
+At registration, `mona add` writes complete paths to the manifest. For a single remote file, use `--out` to set its exact path. Use `--out-dir` to set a directory and retain the generated member paths. [See placement options and defaults](commands.md#register-files)
 
 ## Select reference files { #reference-selectors }
 
-Use enough filters to identify one published distribution. Each filter must match. For the MT example, compare the `files` pattern above with the exact `member` in the [pinned file record](lockfile.md#mt-record).
+Use one `reference` source per exact distribution member. Search with filters or globs, then pass them to `mona add reference` to generate the concrete recipes. The manifest stores literal member paths.
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `provider` | String | `"ncbi_refseq"`, `"ncbi_genbank"`, `"ensembl"`, or `"gencode"` |
-| `species`, `taxon` | String, positive integer | A provider-recognized species name or NCBI taxonomy ID |
-| `assembly` | String | A versioned assembly accession or a provider-recognized assembly name |
-| `release`, `annotation` | Strings | A provider release and annotation identifier. Quote numerical labels such as `"116"`. |
-| `format` | String | A member format such as `"fasta"`, `"gtf"`, or `"gff3"` |
-| `files` | Nonempty array of strings | Case-sensitive globs for members, including an array for a single pattern |
+```toml
+version = 4
 
-Patterns match distribution-relative paths. A pattern without `/` can also match the basename. Every supplied pattern must match. Overlapping patterns select each member once. Omitting `files` selects all matching members within the distribution. [Copy an exact file from a search result](../guides/reference-data.md#ensembl-chromosome)
+[[input]]
+out = "refs/mt.fa.gz"
 
-| Source | Release selectors |
+[input.source]
+kind = "reference"
+provider = "ensembl"
+distribution = "numbered:116:homo_sapiens:GRCh38"
+assembly = "GRCh38"
+release = "116"
+annotation = "116"
+species = "homo_sapiens"
+taxon = 9606
+member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+url = "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+```
+
+| Field | Meaning |
 | --- | --- |
-| RefSeq or GenBank | Use a versioned `GCF_` or `GCA_` accession respectively. `release` selects an assembly release date. For an archived RefSeq annotation, use its official `annotation` identifier, such as `<assembly>-RS_YYYY_MM`. |
-| Ensembl | Specify a numbered release or a calendar release in `YYYY-MM` form. Omitting the release selects the current integrated release when applicable. |
-| GENCODE | Select human or mouse with `species` or `taxon`. Use a label such as `"46"` or `"M36"`. Omitting the release selects the latest listed release for that species. |
+| `kind` | Required. Set to `"reference"`. |
+| `provider` | Required. Use `"ncbi_refseq"`, `"ncbi_genbank"`, `"ensembl"`, or `"gencode"`. |
+| `distribution` | Required. Concrete provider distribution identifier generated by `mona add reference`. |
+| `member` | Required. Exact distribution-relative member path. |
+| `assembly` | Required for NCBI. Use a versioned RefSeq `GCF_` accession or GenBank `GCA_` accession. Other providers can record their assembly names. |
+| `release` | Required for Ensembl and GENCODE. Use an Ensembl numbered or calendar release, or a GENCODE label such as `"46"` or `"M36"`. |
+| `annotation`, `species` | Provider annotation and species identifiers, when applicable. |
+| `taxon` | Positive NCBI taxonomy ID, when available. |
+| `url` | Optional stable transfer URL for the exact member. Omit query strings, credentials, and temporary locations. |
+
+If you omit a release during a search or registration, mona can select the provider's current release. The resulting recipe still records a specific distribution. [Copy an exact file from the search table](../guides/reference-data.md#ensembl-chromosome)
 
 ## Select sequencing reads
 
 ```toml
-[reads.rnaseq]
-accession = "SRR1039508"
-format = "ena_fastq"
-out_dir = "fastq/rnaseq"
+version = 4
+
+[[input]]
+out = "fastq/SRR1039508/SRR1039508_1.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
 ```
 
-Supply one `accession` string with an uppercase prefix and digits. The optional `format` string defaults to `"ena_fastq"`. Use `"submitted"` or `"sra"` for a different distribution. mona locks every member of that format for every public run selected by the accession. For a subset, declare individual runs under separate names. [Find supported accessions and formats](supported-data.md#read-formats)
+| Field | Meaning |
+| --- | --- |
+| `kind` | Required. Set to `"reads"`. |
+| `archive` | Required. The archive distributing this file, `"ena"` or `"ncbi"`. |
+| `run` | Required. One complete `SRR`, `ERR`, or `DRR` run accession. |
+| `format` | Required. Use `"ena_fastq"`, `"submitted"`, or `"sra"` for ENA. NCBI supports `"submitted"` and `"sra"`. |
+| `member` | Required. Exact member filename within the run. |
+| `url` | Optional stable transfer URL for the exact member. Omit query strings, credentials, and temporary locations. |
+
+`mona add reads` can expand a study, sample, experiment, or other supported accession to its public runs and their files. Each recipe keeps its exact run, format, and member, even if the accession later gains more files. [Find supported accessions and formats](supported-data.md#read-formats)
 
 ## Declare local files or a URL { #local-and-url }
 
 ```toml
-[local.sample]
-paths = ["inputs/sample_R1.fastq.gz", "inputs/sample_R2.fastq.gz"]
+version = 4
 
-[url.sizes]
-url = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes"
+[[input]]
+out = "inputs/sample_R1.fastq.gz"
+source = { kind = "local" }
+
+[[input]]
 out = "refs/hg38.chrom.sizes"
-checksum = "md5:c42e9f75fff906c6a7143cb2fac86602"
+source = { kind = "url", url = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes", checksum = "md5:c42e9f75fff906c6a7143cb2fac86602" }
 ```
 
-| Table | Field | Type and meaning |
-| --- | --- | --- |
-| `local` | `path` or `paths` | Use one project-relative string or a nonempty array of unique project-relative strings. List the paths explicitly. |
-| `url` | `url` | Required string. Use a shareable HTTP, HTTPS, or FTP URL free of credentials and expiring signatures. |
-| `url` | `checksum` | Optional string. Supply `md5:<32 hex digits>` or `sha256:<64 hex digits>` for the distributed bytes, including compression. |
-
-Supply local files separately at their declared paths. mona records the size and measured SHA-256 of each. A checksum you provide for a URL becomes the expected digest. A conflicting server digest for the same algorithm causes resolution to fail. [Run the UCSC chromosome sizes recipe](../guides/local-and-urls.md#direct-url)
-
-## Choose project-relative paths { #placement }
-
-| Setting | Result |
+| Kind | Fields |
 | --- | --- |
-| Default placement | `<directory>/<name>/`. References retain the member path. Reads retain `<run>/<member>`. Direct URLs use the decoded basename or `download` when the URL lacks a usable basename. |
-| `out`, optional string | Set one exact filename. The selection must contain exactly one file. |
-| `out_dir`, optional string | Replace the dataset directory and retain the member layout. Use `"."` for the project root. |
-| Local `path` or `paths` | Verify the declared paths in place. |
+| `local` | Use only `kind = "local"`. Supply the actual file separately at its `out`. |
+| `url` | Use `kind = "url"` and a shareable `url` with HTTP, HTTPS, or FTP. Omit credentials and expiring signatures. Optionally provide a `checksum` of `md5:<32 hex digits>` or `sha256:<64 hex digits>` for the distributed bytes. |
 
-Choose at most one of `out` and `out_dir` for a remote declaration. Local declarations use only their existing paths. Paths start at the directory containing `mona.toml`. Use `/` between components. Parent traversal, paths escaping the project through symlinks, duplicate destinations, file/directory conflicts, and collisions with mona's working files fail validation.
-
-After adding or removing declarations by hand, run `mona lock`. After editing an already locked input, run `mona lock --refresh NAME`. [Update a locked input](../guides/update-inputs.md#refresh-an-input)
+When installing from a URL recipe, mona verifies a declared checksum against the bytes it fetches or against an existing file at that path. `mona lock` separately measures SHA-256 for every declared file at its output path. [Run the chromosome sizes recipe](../guides/local-and-urls.md#direct-url)
