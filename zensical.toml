@@ -11,7 +11,7 @@ nav = [
   { "Home" = "index.md" },
   { "Quickstart" = [
     { "Install mona" = "quickstart/install.md" },
-    { "Author an analysis" = "quickstart/new-project.md" },
+    { "Start a new project" = "quickstart/new-project.md" },
     { "Reproduce a checkout" = "quickstart/restore.md" },
   ] },
   { "Core Concepts" = [

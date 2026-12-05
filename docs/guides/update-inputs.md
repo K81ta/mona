@@ -113,7 +113,7 @@ git add .gitignore analyse.py environment.yml mona.toml mona.lock
 git commit -m "Record the mitochondrial analysis inputs"
 ```
 
-Clone this revision into a new directory. For the exercise, copy only the synthetic private sheet from the author directory. For an actual handoff, obtain the exact private file separately.
+Clone this revision into a new directory. For the exercise, copy only the synthetic private sheet from `mt-study`. For an actual handoff, obtain the exact private file separately.
 
 ```sh
 git clone . ../mt-study-checkout

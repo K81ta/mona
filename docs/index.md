@@ -11,21 +11,19 @@ hide:
 
 Your analysis already knows which paths to open. Commit `mona.toml` and `mona.lock` with the code and its environment definition. In a fresh checkout, mona restores public inputs at those paths and verifies their sizes and SHA-256 digests. For private inputs, supply the files separately and mona checks them in place.
 
-<p class="mona-actions" markdown="span">[Author an analysis](quickstart/new-project.md){ .md-button .md-button--primary } [Reproduce a checkout](quickstart/restore.md){ .md-button }</p>
+<p class="mona-actions" markdown="span">[Start a new project](quickstart/new-project.md){ .md-button .md-button--primary } [Reproduce a checkout](quickstart/restore.md){ .md-button }</p>
 
 </div>
 
-## Author and reproduce a checkout
+## Lock project inputs
 
 This demo records a human mitochondrial FASTA and the FASTQs distributed by ENA for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the reads and their sizes](guides/sequencing-reads.md#get-fastq-files-from-a-run)
-
-### Author
 
 With [mona installed](#install-mona), declare the files, install them, and record the bytes at their output paths. Ignore the data directories and commit the contract alongside your analysis.
 
 ```sh
-mkdir author
-cd author
+mkdir analysis
+cd analysis
 git init
 mona init
 mona add reference --provider ensembl --species homo_sapiens \
@@ -39,13 +37,13 @@ git add .gitignore mona.toml mona.lock
 git commit -m "Record reference and public reads"
 ```
 
-### Reproduce the checkout
+## Restore in another checkout
 
-From the author directory, clone into a separate directory and restore the inputs.
+From the `analysis` directory, clone the committed revision and restore the inputs.
 
 ```sh
-git clone . ../reader
-cd ../reader
+git clone . ../analysis-copy
+cd ../analysis-copy
 mona install
 mona check
 ```

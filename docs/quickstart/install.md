@@ -18,4 +18,4 @@ mona --version
 
 The version command prints `mona 0.5.0`. If you used the virtual environment above, activate it again in a new terminal before running mona.
 
-[Author an analysis](new-project.md) · [Reproduce a checkout](restore.md)
+[Start a new project](new-project.md) · [Reproduce a checkout](restore.md)
