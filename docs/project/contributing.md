@@ -34,6 +34,6 @@ After the tag's tests pass and the GitHub release is available, open **Actions â
 
 To test the published release, run `uvx --refresh --from 'mona-biodata==VERSION' mona --version`, replacing `VERSION` with the tag's version without the leading `v`. Compare the output with the release tag.
 
-Keep `project.extra.docs_version` in `zensical.toml`, the [installation instructions](../quickstart/install.md), and the [software citation](citation.md) in sync with the release.
+Keep the [installation instructions](../quickstart/install.md) and the [software citation](citation.md) in sync with the release.
 
 [Report an issue](https://github.com/K81ta/mona/issues/new/choose) Â· [Report a suspected vulnerability privately](https://github.com/K81ta/mona/blob/main/SECURITY.md)

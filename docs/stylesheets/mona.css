@@ -33,41 +33,8 @@
   border-bottom: 1px solid var(--mona-border);
 }
 
-.md-header__source {
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-  width: auto;
-  max-width: none;
-}
-
-.md-header__source .md-source__repository {
-  max-width: none;
-}
-
-.mona-release {
-  padding: 0.25rem 0.45rem;
-  color: var(--md-typeset-a-color);
-  font-size: 0.75rem;
-  font-weight: 650;
-  text-decoration: underline;
-  text-underline-offset: 0.16em;
-  white-space: nowrap;
-}
-
-.md-nav__source .mona-release,
-.md-header__source .md-source__fact--version {
-  display: none;
-}
-
 .md-footer-meta:not(:has(a, .md-copyright__highlight)) {
   display: none;
-}
-
-@media (max-width: 59.9844em) {
-  .md-header__source .md-source {
-    display: none;
-  }
 }
 
 .md-tabs__link--active,

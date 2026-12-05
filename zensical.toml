@@ -5,7 +5,7 @@ repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
 use_directory_urls = false
-extra_css = ["stylesheets/mona.css?v=2"]
+extra_css = ["stylesheets/mona.css?v=3"]
 
 nav = [
   { "Home" = "index.md" },
@@ -41,14 +41,12 @@ nav = [
 
 [project.extra]
 homepage = "index.html"
-docs_version = "v0.5.0"
 generator = false
 
 [project.theme]
 language = "en"
 logo = "assets/mona-hat.png"
 favicon = "assets/favicon.ico"
-custom_dir = "overrides"
 features = ["navigation.tabs", "navigation.footer", "content.code.copy", "content.tabs.link"]
 
 [[project.theme.palette]]

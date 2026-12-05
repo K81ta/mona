@@ -1,8 +1,0 @@
-<a class="mona-release" href="{{ config.repo_url }}/releases" title="Browse published releases" aria-label="mona {{ config.extra.docs_version }} documentation. Browse published releases.">{{ config.extra.docs_version }}</a>
-<a href="{{ config.repo_url }}" title="{{ lang.t('source') }}" class="md-source" data-md-component="source">
-  <div class="md-source__icon md-icon">
-    {% set icon = config.theme.icon.repo or "fontawesome/brands/git-alt" %}
-    {% include ".icons/" ~ icon ~ ".svg" %}
-  </div>
-  <div class="md-source__repository">{{ config.repo_name }}</div>
-</a>
