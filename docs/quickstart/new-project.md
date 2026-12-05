@@ -1,4 +1,4 @@
-# Author an analysis { #lock-inputs-for-an-analysis }
+# Author an analysis
 
 [Install mona](install.md), then start in an empty analysis directory. This exercise records the 5,400-byte compressed human mitochondrial FASTA from Ensembl release 116.
 

@@ -9,7 +9,7 @@ python3 -m venv ~/.venvs/mona
 . ~/.venvs/mona/bin/activate
 ```
 
-## Install and verify { #verify-the-installation }
+## Install and verify
 
 ```sh
 python -m pip install 'mona-biodata==0.5.0'

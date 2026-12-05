@@ -17,7 +17,7 @@ Your analysis already knows which paths to open. Commit `mona.toml` and `mona.lo
 
 ## Author and reproduce a checkout
 
-This demo records a human mitochondrial FASTA and the FASTQs distributed by ENA for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the reads and their sizes](guides/sequencing-reads.md#run-fastq)
+This demo records a human mitochondrial FASTA and the FASTQs distributed by ENA for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the reads and their sizes](guides/sequencing-reads.md#get-fastq-files-from-a-run)
 
 ### Author
 
@@ -39,7 +39,7 @@ git add .gitignore mona.toml mona.lock
 git commit -m "Record reference and public reads"
 ```
 
-### Reproduce the checkout { #restore-the-file-at-its-recorded-path }
+### Reproduce the checkout
 
 From the author directory, clone into a separate directory and restore the inputs.
 
@@ -52,7 +52,7 @@ mona check
 
 ### Verify the input offline
 
-`mona check` reports `ok` for a file when its size and SHA-256 match the lock. It needs no network access. [Read the statuses and exit codes](reference/commands.md#verify-offline)
+`mona check` reports `ok` for a file when its size and SHA-256 match the lock. It needs no network access. [Read the statuses and exit codes](reference/commands.md#check-files-offline)
 
 ## Install mona
 
@@ -65,10 +65,10 @@ mona --version
 
 [Installation guide](quickstart/install.md)
 
-## Choose what to do next { #choose-your-next-input }
+## Choose what to do next
 
 [Work on an existing project](guides/update-inputs.md) or [find supported archives, accessions, and formats](reference/supported-data.md).
 
 ## Compare the declaration with the lock
 
-The manifest gives each file an `out` and a `source`. The lock records that source and the measured size and SHA-256 of the bytes at `out`. [Understand the input contract](concepts/input-contract.md) · [Compare the complete project files](reference/manifest.md#mt-record)
+The manifest gives each file an `out` and a `source`. The lock records that source and the measured size and SHA-256 of the bytes at `out`. [Understand the input contract](concepts/input-contract.md) · [Compare the complete project files](reference/manifest.md#follow-one-file-from-the-manifest-to-the-lock)

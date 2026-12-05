@@ -1,4 +1,4 @@
-# Working on a project { #update-a-locked-input }
+# Working on a project
 
 Start with a separately supplied copy of a human mitochondrial FASTA, grow the set of inputs, then restore the committed revision in another checkout. The example uses Ensembl release 116, a synthetic sample sheet, and an archive inventory you will remove before sharing. Use a shell with Git, `curl`, Python, and [mona installed](../quickstart/install.md).
 
@@ -41,7 +41,7 @@ mona check
 
 Before the new lock, `mona check` verifies only `refs/mt.fa.gz` and succeeds even though the two new files are missing. `mona install` verifies the locked FASTA, fetches the inventory and reuses the supplied sample sheet. It reports that the new paths have no locked digests. After `mona lock`, the offline check verifies all three files.
 
-## Change a path and remove a declaration { #refresh-an-input }
+## Change a path and remove a declaration
 
 Edit `mona.toml`. Change the FASTA's `out` from `refs/mt.fa.gz` to `refs/human-mt.fa.gz` and keep its `local` source. Remove the entire `[[input]]` entry for `notes/ensembl-checksums.txt`. Keep the entry for `samples/samples.tsv`.
 

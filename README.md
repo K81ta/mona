@@ -9,7 +9,7 @@ mona restores large input files at the paths your analysis already opens. In `mo
 
 ## Author and reproduce a checkout
 
-This example records an Ensembl mitochondrial FASTA and the ENA FASTQs for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the files and sizes before installing](docs/guides/sequencing-reads.md#run-fastq)
+This example records an Ensembl mitochondrial FASTA and the ENA FASTQs for public run `SRR1039508`. Allow about 2.47 GB per checkout for the compressed FASTQs. [Preview the files and sizes before installing](docs/guides/sequencing-reads.md#get-fastq-files-from-a-run)
 
 With [mona installed](#install-mona), create an example Git repository and commit its input contract. In your own project, keep the analysis code and environment definition in the same revision.
 

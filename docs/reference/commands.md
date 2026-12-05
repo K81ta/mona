@@ -34,7 +34,7 @@ Combine an optional catalog query with the following named filters. The same fil
 | `--format FORMAT` | File format, such as `fasta`, `gtf`, or `gff3`. |
 | `--file GLOB` | Case-sensitive pattern for a distribution member. Quote it in the shell. Repeat to match several patterns. |
 
-Copy the `file` cell of a row into `add reference --file`. An empty result writes the TSV header and exits `0`. [Select a chromosome from the search table](../guides/reference-data.md#ensembl-chromosome)
+Copy the `file` cell of a row into `add reference --file`. An empty result writes the TSV header and exits `0`. [Select a chromosome from the search table](../guides/reference-data.md#get-a-chromosome-from-an-ensembl-release)
 
 <div class="mona-tsv" role="region" aria-label="Reference search columns" tabindex="0" markdown="block">
 
@@ -46,7 +46,7 @@ provider	species	taxon	assembly	release	annotation	format	file
 
 ### Search reads
 
-Supply one complete accession. `--format` accepts `ena_fastq` (default), `submitted`, or `sra`. Each available file has an `ok` row. A run missing the chosen format has an `unavailable` row. Search can report unavailable runs and still exit `0`. An accession with no identifiable public runs exits `2`. The `size_bytes` and `checksum` cells, when present, come from archive metadata rather than a measurement by mona. [Accession prefixes and formats](supported-data.md#read-formats)
+Supply one complete accession. `--format` accepts `ena_fastq` (default), `submitted`, or `sra`. Each available file has an `ok` row. A run missing the chosen format has an `unavailable` row. Search can report unavailable runs and still exit `0`. An accession with no identifiable public runs exits `2`. The `size_bytes` and `checksum` cells, when present, come from archive metadata rather than a measurement by mona. [Accession prefixes and formats](supported-data.md#choose-a-sequencing-read-distribution)
 
 <div class="mona-tsv" role="region" aria-label="Sequencing read search columns" tabindex="0" markdown="block">
 
@@ -86,7 +86,7 @@ An identical entry is reusable. If an occupied path has a different source, mona
 
 With no placement options, a reference uses `data/<provider>/<member>`, and a URL uses `data/<basename>`. If its URL has no usable basename, mona uses `download`. Reads use `data/<accession>/<run>/<member>` for a study or other accession that expands to runs. If the accession names the run itself, the output is `data/<run>/<member>`.
 
-`add local` takes no placement options. Every declaration is identified by its complete `out`, regardless of how you chose it. [Project path rules](manifest.md#placement)
+`add local` takes no placement options. Every declaration is identified by its complete `out`, regardless of how you chose it. [Project path rules](manifest.md#choose-project-relative-paths)
 
 ## Lock files
 
@@ -94,7 +94,7 @@ With no placement options, a reference uses `data/<provider>/<member>`, and a UR
 mona lock
 ```
 
-Measure the sizes and SHA-256 digests of all declared inputs on disk without using the network. When every measurement succeeds, write the complete `mona.lock`, including new declarations and omitting paths that are no longer declared. A failed measurement or validation leaves the previous lock unchanged. [Lock record schema](manifest.md#file-records)
+Measure the sizes and SHA-256 digests of all declared inputs on disk without using the network. When every measurement succeeds, write the complete `mona.lock`, including new declarations and omitting paths that are no longer declared. A failed measurement or validation leaves the previous lock unchanged. [Lock record schema](manifest.md#read-file-records-in-monalock)
 
 ## Install files
 
@@ -108,7 +108,7 @@ mona install --verify-source [--only OUT]... [--jobs N]
 
 ### Restore locked files and obtain new files
 
-Ordinary installation checks the entire lock, when present, against the manifest. It stops before transferring files if any recorded source has changed or any locked path was removed, even when `--only` excludes that path. [Source comparison rules](manifest.md#source-comparison)
+Ordinary installation checks the entire lock, when present, against the manifest. It stops before transferring files if any recorded source has changed or any locked path was removed, even when `--only` excludes that path. [Source comparison rules](manifest.md#compare-declared-and-locked-sources)
 
 | Manifest and lock | What `mona install` does |
 | --- | --- |
@@ -133,7 +133,7 @@ Test that a source returns the locked bytes. mona retrieves each selected remote
 
 Every selected path must have a remote source and a matching lock record. A selected local, unlocked, or stale entry causes failure. Without `--only`, those rules apply to every declaration. A failed transfer or digest mismatch also fails the command. A mismatch reports the path and the expected and measured values.
 
-## Check files offline { #verify-offline }
+## Check files offline
 
 ```text
 mona check [--only OUT]...
@@ -148,7 +148,7 @@ Read the lock and verify the selected files without reading the manifest or usin
 | `unreadable` | mona cannot read the file as a valid project input. |
 | `mismatch` | The size or SHA-256 differs from the lock. |
 
-The `sha256` column prints the expected digest from the lock, including when the file is missing or differs. Exit `0` covers only the selected lock records. A declaration that has never been locked is outside that check. [Reproduce a checkout](../quickstart/restore.md#verify-offline)
+The `sha256` column prints the expected digest from the lock, including when the file is missing or differs. Exit `0` covers only the selected lock records. A declaration that has never been locked is outside that check. [Reproduce a checkout](../quickstart/restore.md#verify-the-checkout-offline)
 
 ## Read command output
 
@@ -179,6 +179,6 @@ mona writes data tables as UTF-8 TSV on stdout. Every table includes a header, e
 | `lock` | Missing or unreadable input, or inability to write the lock. | Missing or invalid manifest. |
 | `check` | A selected file is missing, unreadable, or differs from the lock. | Missing or invalid lock, or unknown locked path. |
 
-## Configure credentials { #cache-and-credentials }
+## Configure credentials
 
 Set `NCBI_API_KEY` in the environment for HTTPS requests to NCBI Datasets and Entrez E-utilities. Keep credentials out of project files.

@@ -1,4 +1,4 @@
-# Sequencing reads { #get-sequencing-reads }
+# Sequencing reads
 
 Choose the distribution your analysis reads. The same run can have several distributions, with different filenames and bytes.
 
@@ -8,9 +8,9 @@ Choose the distribution your analysis reads. The same run can have several distr
 | `submitted` | The original files supplied by the submitter, which can include FASTQ, BAM, or other formats. Use the reported filenames. |
 | `sra` | The normalized SRA file with full quality values, for tools that consume SRA data. mona excludes SRA Lite and does not convert SRA files into FASTQ. |
 
-If an analysis already expects particular compressed files, choose the distribution that supplies those bytes. Files from the same run can differ even when they contain the same reads. [Supported accessions and formats](../reference/supported-data.md#read-formats)
+If an analysis already expects particular compressed files, choose the distribution that supplies those bytes. Files from the same run can differ even when they contain the same reads. [Supported accessions and formats](../reference/supported-data.md#choose-a-sequencing-read-distribution)
 
-## Get FASTQ files from a run { #run-fastq }
+## Get FASTQ files from a run
 
 Search for the ENA FASTQ distribution of `SRR1039508`. Search works outside a project.
 
@@ -60,7 +60,7 @@ mona install --verify-source \
 
 Verification leaves both mates in place. A different gzip representation fails the size or SHA-256 comparison. Keep a source of the original bytes if you need to reproduce that analysis, or adopt the replacement bytes in a new revision. [Update a source](update-inputs.md) · [Reads source fields](../reference/manifest.md#select-sequencing-reads)
 
-## Find sequencing runs from GEO { #geo-reads }
+## Find sequencing runs from GEO
 
 Use `mona search reads` on a GEO series (`GSE`) or sample (`GSM`) that links to public sequencing runs. For example, series `GSE132901` includes sample `GSM3895924`. [GEO series record](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132901)
 
@@ -71,4 +71,4 @@ cut -f2,5,8,11 series.tsv
 
 The columns show the run, GEO sample, filename, and availability. For one run, pass a `run` value from an `ok` row to `mona add reads`. For a whole sample or series, pass its GEO accession directly. Registration requires every selected run to offer the requested format. If a run has an `unavailable` row, search a different distribution or select the available runs individually.
 
-GEO can also list supplementary files such as a count table. To register a supplementary file, use its shareable download link with `mona add url`. The GEO read search lists linked sequencing runs. [Register a direct URL](local-and-urls.md#direct-url)
+GEO can also list supplementary files such as a count table. To register a supplementary file, use its shareable download link with `mona add url`. The GEO read search lists linked sequencing runs. [Register a direct URL](local-and-urls.md#download-a-file-from-a-direct-url)

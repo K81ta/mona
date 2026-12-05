@@ -1,10 +1,10 @@
-# References and annotations { #get-a-genome-or-annotation }
+# References and annotations
 
 Start with the assembly your analysis expects. For a gene annotation, also choose its provider and release. An assembly identifies the reference sequence, while the annotation release identifies the gene models distributed for that assembly. A release can offer several members, such as chromosome FASTAs, a complete FASTA, or basic and comprehensive GTFs.
 
-Use `mona search reference` to identify the distribution and copy the exact `file` value into `mona add reference --file`. If you use patterns, quote them and repeat `--file` for multiple selections. Each pattern must match a member, and a registration selects one distribution. Use `--out` for one exact analysis path, or `--out-dir` to keep the member paths for a selection. [Supported reference sources](../reference/supported-data.md#reference-formats) · [Reference source fields](../reference/manifest.md#reference-selectors)
+Use `mona search reference` to identify the distribution and copy the exact `file` value into `mona add reference --file`. If you use patterns, quote them and repeat `--file` for multiple selections. Each pattern must match a member, and a registration selects one distribution. Use `--out` for one exact analysis path, or `--out-dir` to keep the member paths for a selection. [Supported reference sources](../reference/supported-data.md#get-reference-genomes-and-gene-annotations) · [Reference source fields](../reference/manifest.md#select-reference-files)
 
-## Get a genome from an NCBI assembly { #ncbi-genome }
+## Get a genome from an NCBI assembly
 
 Use RefSeq with a versioned `GCF_` accession or GenBank with a versioned `GCA_` accession. Keep the suffix after the dot to distinguish revisions. Search for FASTA members of the cattle assembly ARS-UCD2.0.
 
@@ -32,7 +32,7 @@ mona add reference --provider ncbi_refseq --assembly GCF_002263795.3 \
 
 For a GenBank assembly, use `--provider ncbi_genbank` and copy the member from the corresponding `GCA_` distribution. To select an NCBI annotation, search the same assembly with `--format gtf` or `--format gff3`, then pass the selected row's `annotation` and `file` values to `--annotation` and `--file`.
 
-## Get a chromosome from an Ensembl release { #ensembl-chromosome }
+## Get a chromosome from an Ensembl release
 
 Choose the numbered or calendar release used by your analysis. This search lists human FASTA members in numbered release 116.
 
@@ -61,7 +61,7 @@ mona add reference --provider ensembl --species homo_sapiens --assembly GRCh38 \
 
 Installation supplies the compressed FASTA at `refs/mt.fa.gz`. The recipe keeps the original distribution member separately from that path.
 
-## Get a GENCODE gene annotation { #gencode-gtf }
+## Get a GENCODE gene annotation
 
 Choose the human or mouse release that matches your reference assembly. For human release 46, choose GRCh38.p14. Pick the basic GTF for its reduced transcript set or select the comprehensive GTF when your analysis needs the complete annotation.
 
