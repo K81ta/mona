@@ -24,7 +24,7 @@
 
 ## Installation
 
-Requires Python 3.11 or later and `aria2` (`aria2c` on `PATH`).
+Requires Python 3.11 or later.
 
 | Environment | Command |
 | --- | --- |
