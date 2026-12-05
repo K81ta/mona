@@ -24,7 +24,7 @@
 
 ## Installation
 
-Requires Python 3.11 or later.
+Requires Python 3.11 or later and `aria2` (`aria2c` on `PATH`).
 
 | Environment | Command |
 | --- | --- |
@@ -77,8 +77,7 @@ mona install --verify-source --only fastq/sample_R1.fastq.gz --only fastq/sample
 
 ```
 
-## Documentation & Repository
+## Repository
 
-* 📚 **Documentation:** [k81ta.github.io/mona](https://k81ta.github.io/mona/) · [Quickstart](https://k81ta.github.io/mona/quickstart/new-project.html) · [Post-publication source switching](https://k81ta.github.io/mona/guides/sequencing-reads.html#keep-the-paths-your-analysis-already-uses) · [CLI reference](https://k81ta.github.io/mona/reference/commands.html) · [File schemas](https://k81ta.github.io/mona/reference/manifest.html)
 * 📋 **Specifications & Releases:** [Product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
 * 🤝 **Contributing:** [Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Contributing guide](https://github.com/K81ta/mona/blob/main/CONTRIBUTING.md)
