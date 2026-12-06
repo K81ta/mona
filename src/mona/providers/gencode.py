@@ -97,11 +97,9 @@ def _unit(organism, release):
     return f"gencode:{organism}:{release}"
 
 
-def locate(client, resolved, member):
-    release = resolved.get("release", "")
+def locate(client, source, member):
+    release = source["release"]
     if not re.fullmatch(r"M?\d+[a-z]?", release, re.IGNORECASE):
         return None
     organism = "mouse" if release.upper().startswith("M") else "human"
-    if resolved.get("distribution") != _unit(organism, release):
-        return None
     return inventory_member_url(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)

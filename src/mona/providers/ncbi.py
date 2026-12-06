@@ -252,11 +252,12 @@ def search(client, spec, query=None):
                 member_url = url
                 if annotation and not archive_id and provider == "ncbi_refseq":
                     if annotation_files is None:
-                        annotation_files = {
-                            member: (directory, digest)
-                            for directory, _ in _directories(client, accession, taxon, species, annotation)
-                            for member, digest in _files(client, directory)
-                        }
+                        annotation_files = {}
+                        for directory, _ in _directories(client, accession, taxon, species, annotation):
+                            for member, digest in _files(client, directory):
+                                previous = annotation_files.setdefault(member, (directory, digest))
+                                if previous != (directory, digest):
+                                    raise DataError(f"Ambiguous NCBI member {member} in {annotation}")
                     member_url, checksum = annotation_files.get(path, (url, checksum))
                 metadata = {
                     "unit": _distribution(accession, annotation), "provider": provider,
@@ -264,62 +265,53 @@ def search(client, spec, query=None):
                     "release": release, "annotation": annotation,
                 }
                 row = make_row(metadata, member_url.rstrip("/"), path, checksum)
-                if annotation and not archive_id and member_url == url:
-                    # The ordinary assembly directory can switch to a newer
-                    # annotation without moving the file. Resolve it again only
-                    # while it still names this annotation release.
-                    row["transient_url"] = True
                 rows.append(row)
     return rows
 
 
 def _locate_in_directories(client, directories, member):
+    locations = set()
     for url, _ in directories:
         entries, final = _index_snapshot(client, url, fresh=True)
         listed = {name for name, directory in entries if not directory}
         if "md5checksums.txt" in listed:
             member_url = inventory_member_url(client, final + "md5checksums.txt", member)
             if member_url is not None:
-                return member_url
+                locations.add(member_url)
+                continue
         if member in listed:
-            return final + quote(member)
-    return None
+            locations.add(final + quote(member))
+    if len(locations) > 1:
+        raise DataError(f"Ambiguous NCBI member {member}")
+    return next(iter(locations), None)
 
 
-def locate(client, recipe, member):
-    accession = recipe["assembly"]
-    provider = recipe["provider"]
+def locate(client, identity, member):
+    accession = identity["assembly"]
+    provider = identity["provider"]
     prefix, source = SOURCE[provider]
-    distribution = recipe["distribution"]
-    annotation_prefix = f"annotation:{accession}:"
-    annotation = distribution.removeprefix(annotation_prefix) if distribution.startswith(annotation_prefix) else ""
-    taxon = recipe.get("taxon")
-    species = recipe.get("species", "")
-    if (not ACCESSION.fullmatch(accession) or "." not in accession or not accession.startswith(prefix)
-            or distribution != _distribution(accession, annotation) or recipe.get("annotation", annotation) != annotation):
+    annotation = identity.get("annotation", "")
+    if not ACCESSION.fullmatch(accession) or "." not in accession or not accession.startswith(prefix):
         return None
     if annotation:
-        reports = None
-
-        def assembly_reports():
-            return [report for report in _reports(client, "accession", accession, source, historical=True, fresh=True)
-                    if report["accession"] == accession]
-
-        if not taxon:
-            reports = assembly_reports()
-            if reports:
-                organism = reports[0].get("organism", {})
-                taxon = organism.get("tax_id")
-                species = species or organism.get("organism_name", "")
-        url = _locate_in_directories(client, _directories(client, accession, taxon, species, annotation, fresh=True), member)
+        reports = [report for report in _reports(client, "accession", accession, source, historical=True, fresh=True)
+                   if report["accession"] == accession]
+        if not reports:
+            return None
+        if any(report != reports[0] for report in reports[1:]):
+            raise DataError(f"Conflicting NCBI assembly records for {accession}")
+        organism = reports[0].get("organism", {})
+        taxon, species = organism.get("tax_id"), organism.get("organism_name", "")
+        url = _locate_in_directories(
+            client, _directories(client, accession, taxon, species, annotation, fresh=True), member
+        )
         if url:
             return url
         # Some files are present only in the current assembly directory. Reuse
         # that location only while it still belongs to the selected annotation.
-        if reports is None:
-            reports = assembly_reports()
-        latest = [report.get("annotation_info", {}).get("name") or ""
-                  for report in reports]
-        if annotation not in {_archive_id(name, accession, species) or name for name in latest if isinstance(name, str)}:
+        latest = reports[0].get("annotation_info", {}).get("name") or ""
+        if not isinstance(latest, str):
+            raise DataError(f"Invalid NCBI annotation name for {accession}")
+        if annotation != (_archive_id(latest, accession, species) or latest):
             return None
-    return _locate_in_directories(client, _directories(client, accession, taxon, species, "", fresh=True), member)
+    return _locate_in_directories(client, _directories(client, accession, None, "", "", fresh=True), member)

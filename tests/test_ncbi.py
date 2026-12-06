@@ -155,11 +155,10 @@ def test_genbank_distribution_declares_versioned_assembly_without_annotation():
 
     provider = ProviderClient(Client(routes))
     spec = {"provider": "ncbi_genbank", "assembly": GEN, "files": [filename]}
-    entry, = expand("reference", spec, resolve=provider.resolve, name="cow")
+    entry, = expand("reference", spec, resolve=provider.resolve, out_dir="data/cow")
     assert entry == {"out": "data/cow/" + filename,
                      "source": {"kind": "reference", "provider": "ncbi_genbank",
-                                "distribution": f"assembly:{GEN}", "member": filename, "assembly": GEN,
-                                "release": "2023-07-01", "taxon": 9913, "species": "Bos taurus", "url": url + filename}}
+                                "member": filename, "assembly": GEN}}
 
 
 def test_implicit_refseq_annotation_selects_official_archived_distribution():
@@ -175,12 +174,9 @@ def test_implicit_refseq_annotation_selects_official_archived_distribution():
     entry, = expand("reference", spec, resolve=provider.resolve)
     source = entry["source"]
     assert entry["out"] == "data/ncbi_refseq/" + member
-    assert source["annotation"] == ANN
-    assert source["member"] == member and "checksum" not in source
-    assert source.pop("url") == archive + member
+    assert source == {"kind": "reference", "provider": "ncbi_refseq", "assembly": REF,
+                      "annotation": ANN, "member": member}
     assert provider.locate_source(source) == archive + member
-    minimal = {key: source[key] for key in ("kind", "provider", "distribution", "assembly", "member")}
-    assert provider.locate_source(minimal) == archive + member
 
 
 def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutable_path():
@@ -195,7 +191,7 @@ def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutab
     spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
     entry, = expand("reference", spec, resolve=provider.resolve)
     source = entry["source"]
-    assert "url" not in source
+    assert source["annotation"] == ANN
     assert provider.locate_source(source) == parent + assembly + member
     reports["reports"][0]["annotation_info"]["name"] = REF + "-RS_2026_11"
     with pytest.raises(DataError, match="has no public location"):
@@ -208,11 +204,21 @@ def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory()
     member = "segments/chr1.fna.gz"
     routes = {parent: index(moved, f"{GEN[:-1]}5_OTHER/"), **catalog(parent + moved, member)}
     provider = ProviderClient(Client(routes))
-    source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN,
-              "distribution": f"assembly:{GEN}", "member": member}
+    source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
     assert provider.locate_source(source) == parent + moved + member
     with pytest.raises(DataError, match="has no public location"):
         provider.locate_source(source | {"member": "elsewhere/chr1.fna.gz"})
+
+
+def test_renewal_rejects_same_exact_member_in_multiple_assembly_directories():
+    parent = f"{ncbi.FTP}/GCA/002/263/795/"
+    first, second = f"{GEN}_FIRST/", f"{GEN}_SECOND/"
+    member = "segments/chr1.fna.gz"
+    client = Client({parent: index(first, second), **catalog(parent + first, member),
+                     **catalog(parent + second, member)})
+    source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
+    with pytest.raises(DataError, match="Ambiguous NCBI member segments/chr1.fna.gz"):
+        ProviderClient(client).locate_source(source)
 
 
 @pytest.mark.parametrize("body", ["broken", "[]", {"reports": 1}, {"reports": [{}]},

@@ -11,7 +11,7 @@ def unexpected(*args):
 
 @pytest.mark.parametrize(("url", "options", "out"), [
     ("https://host/reads%20sample.fq.gz", {}, "data/reads sample.fq.gz"),
-    ("ftp://host/path/bio.gz", {"name": "genome"}, "data/genome/bio.gz"),
+    ("ftp://host/path/bio.gz", {}, "data/bio.gz"),
     ("https://host/path/data?format=gz", {"out_dir": "assets"}, "assets/data"),
     ("https://host/path/", {"out": "assets/custom.gz"}, "assets/custom.gz"),
     ("https://host/path/", {}, "data/download"),
@@ -22,10 +22,10 @@ def test_direct_registration_declares_url_without_probing_it(url, options, out):
     assert ProviderClient(None).locate_source(entry["source"]) == url
 
 
-def test_direct_registration_keeps_an_explicit_checksum():
-    source = {"url": "https://host/data.gz", "checksum": "md5:" + "a" * 32}
+def test_direct_registration_normalizes_an_explicit_checksum():
+    source = {"url": "https://host/data.gz", "checksum": "md5:" + "A" * 32}
     assert expand("url", source, resolve=unexpected) == [
-        {"out": "data/data.gz", "source": {"kind": "url", **source}}
+        {"out": "data/data.gz", "source": {"kind": "url", **source, "checksum": "md5:" + "a" * 32}}
     ]
 
 
