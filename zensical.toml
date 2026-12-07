@@ -10,16 +10,15 @@ extra_css = ["stylesheets/mona.css?v=3"]
 nav = [
   { "Home" = "index.md" },
   { "Getting Started" = [
-    { "Installation" = "getting-started/installation.md" },
-    { "Quickstart" = "getting-started/quickstart.md" },
+    { "Getting started" = "getting-started/index.md" },
     { "How mona works" = "getting-started/how-mona-works.md" },
   ] },
   { "Guides" = [
     { "Sequencing reads" = "guides/sequencing-reads.md" },
     { "References and annotations" = "guides/reference-data.md" },
     { "Local files and direct URLs" = "guides/local-and-urls.md" },
-    { "Updating and publishing inputs" = "guides/updating-and-publishing.md" },
-    { "Restoring and verifying checkouts" = "guides/restoring-and-verifying.md" },
+    { "Restoring and verifying" = "guides/restoring-and-verifying.md" },
+    { "Updating and publishing" = "guides/updating-and-publishing.md" },
   ] },
   { "Reference" = [
     { "CLI reference" = "reference/cli.md" },
@@ -67,6 +66,9 @@ code = "IBM Plex Mono"
 [project.markdown_extensions.pymdownx.highlight]
 [project.markdown_extensions.pymdownx.superfences]
 preserve_tabs = true
+custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 [project.markdown_extensions.pymdownx.tabbed]
 alternate_style = true
 [project.markdown_extensions.toc]

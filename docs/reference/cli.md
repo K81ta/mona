@@ -27,6 +27,10 @@ mona [--project DIR] [-V | --version] [-h | --help] COMMAND ...
 | `-V`, `--version` | Print `mona <version>` to stdout and exit `0`. |
 | `-h`, `--help` | Show command or subcommand help and exit `0`. |
 
+### Environment variables
+
+- `NCBI_API_KEY`: Optional API key sent to HTTPS NCBI Datasets and E-utilities endpoints to raise rate limits during `search`, `add`, `fetch`, and `restore`.
+
 ### Project root discovery
 
 When `--project` is omitted, `mona` determines the project root by command:
@@ -38,8 +42,8 @@ When `--project` is omitted, `mona` determines the project root by command:
   - If a directory contains `mona.lock` without `mona.toml`, `add` uses the current working directory (so a new project can start there), whereas `fetch`, `lock`, `restore`, `status`, and `check` select that directory (and commands that require `mona.toml` then exit `2`).
   - If neither file exists in the current working directory or any ancestor, `add` uses the current working directory, while `fetch`, `lock`, `restore`, `status`, and `check` exit `2`.
 
-!!! note "Locking and TSV formatting"
-    Project commands acquire an OS directory lock on the project root without creating a guard file (`flock` exclusive for `init`, `fetch`, `lock`, `restore`, and mutating `add`; shared for `status`, `check`, and `add --dry-run`; exclusive named mutex on Windows).
+!!! note "Concurrency and TSV formatting"
+    Project commands serialize concurrent writes to the same project directory automatically.
 
     TSV output always starts with a header row. Null/empty fields render as empty cells, and `\`, `\t`, `\r`, and `\n` inside cells are escaped as `\\`, `\t`, `\r`, and `\n`.
 
@@ -57,43 +61,33 @@ Passing any `OUT` operand outside the command's input set fails immediately with
 
 ---
 
-## Commands
-
-### `mona init`
+## `mona init`
 
 Create an empty format-5 manifest (`version = 5`, `input = []`) in the project root.
 
-#### Synopsis
+### Synopsis
 
 ```sh
 mona init
 ```
 
-#### Behavior
+### Behavior
 
-- Acquires an exclusive lock on the project root (current directory unless `--project` is passed).
 - If `mona.toml` does not exist, writes `version = 5` and `input = []` atomically and prints `mona: created <path>` to stderr.
 - If `mona.toml` already exists, leaves it untouched and prints `mona: <path> already exists` to stderr.
-
-#### Output
-
-Writes nothing to stdout; diagnostics go to stderr only.
+- Writes nothing to stdout.
 
 ---
 
-### `mona search`
+## `mona search`
 
 Search reference catalogs or inspect public sequencing read distributions without requiring a project.
 
-#### `mona search reference`
-
-##### Synopsis
+### `mona search reference`
 
 ```sh
 mona search reference [QUERY] [OPTIONS]
 ```
-
-##### Options
 
 | Argument / Option | Description |
 | --- | --- |
@@ -107,11 +101,7 @@ mona search reference [QUERY] [OPTIONS]
 | `--format EXT` | Filter by normalized file format (for example, `fasta`, `gtf`, `gff3`). |
 | `--file GLOB` | Match distribution-relative member paths (or basenames if `GLOB` has no `/`) using case-sensitive globbing. Repeatable; matches any supplied pattern. |
 
-##### Behavior
-
-Queries the selected provider (or all four providers if `--provider` is omitted) and prints matching members sorted by `(provider, unit, file)`.
-
-##### Output
+Queries the selected provider (or all four providers if `--provider` is omitted) and prints matching members. Empty results print the header row and exit `0`.
 
 <div class="mona-tsv" role="region" aria-label="mona search reference TSV output" tabindex="0" markdown="block">
 
@@ -122,28 +112,18 @@ ensembl	homo_sapiens	9606	GRCh38	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapie
 
 </div>
 
-#### `mona search reads`
-
-##### Synopsis
+### `mona search reads`
 
 ```sh
 mona search reads ACCESSION [--distribution {ena_fastq,submitted,sra}]
 ```
-
-##### Options
 
 | Argument / Option | Description |
 | --- | --- |
 | `ACCESSION` | Required accession (`GSE`, `GSM`, `PRJNA`, `PRJEB`, `PRJDB`, `[SED]RP`, `[SED]RX`, `[SED]RS`, `[SED]RR`, `SAMN`, `SAMEA`, or `SAMD` followed by digits). Unrecognized accessions exit `2`. |
 | `--distribution VALUE` | Archive distribution to inspect: `ena_fastq` (default), `submitted`, or `sra`. |
 
-##### Behavior
-
-- Expands study, sample, experiment, run, or GEO accessions to sequencing runs and inspects the requested distribution.
-- Prints one row per available file (`status = ok`) sorted by `run`, and one row (`status = unavailable`) for any run lacking public files in that distribution.
-- Writes stderr diagnostics (`mona: No public runs for: ...` or `mona: No public <distribution> files for: ...`) when targets or runs lack public files. Exits `2` if no runs exist for the accession.
-
-##### Output
+Expands study, sample, experiment, run, or GEO accessions to sequencing runs, prints one row per available file (`status = ok`) sorted by `run`, and one row (`status = unavailable`) for any run lacking public files in that distribution. Writes diagnostics to stderr when targets or runs lack public files; exits `2` if no runs exist for the accession.
 
 <div class="mona-tsv" role="region" aria-label="mona search reads TSV output" tabindex="0" markdown="block">
 
@@ -156,11 +136,9 @@ SRR1039508	SRR1039508	SRX384345	SAMN02422669		ena	ena_fastq	SRR1039508_1.fastq.g
 
 ---
 
-### `mona add`
+## `mona add`
 
 Resolve concrete input sources and write `[[input]]` entries to `mona.toml` without downloading or hashing data files. If `mona.toml` does not exist yet in the target project root, `mona add` creates it (unless `--dry-run` is given).
-
-#### Synopsis
 
 ```sh
 mona add [--dry-run] [--replace] reference [FILTERS] [--out PATH | --out-dir DIR]
@@ -169,8 +147,6 @@ mona add [--dry-run] [--replace] url URL [--checksum ALGORITHM:HEX] [--out PATH 
 mona add [--dry-run] [--replace] local PATH [PATH ...]
 ```
 
-#### Options
-
 Parent options appear before the subcommand (`reference`, `reads`, `url`, or `local`):
 
 | Option | Description |
@@ -178,38 +154,33 @@ Parent options appear before the subcommand (`reference`, `reads`, `url`, or `lo
 | `--dry-run` | Resolve metadata, validate paths, and print planned actions (`out`, `action`, `changes`) without creating or modifying `mona.toml` or any data files. |
 | `--replace` | Allow replacing the `source` of an existing `out` in `mona.toml` when the normalized source differs. Leaves `mona.lock` and data files untouched. |
 
-Subcommand options:
+### `mona add reference`
 
-| Subcommand | Options | Notes |
-| --- | --- | --- |
-| `reference` | `--provider`, `--assembly`, `--species`, `--taxon`, `--release`, `--annotation`, `--format`, `--file GLOB` (repeatable), `--out PATH` \| `--out-dir DIR` | Selection must match one distribution (exit `2` if zero or multiple distributions match) and every `--file` glob must match at least one member. |
-| `reads` | `ACCESSION`, `--distribution {ena_fastq,submitted,sra}` (default `ena_fastq`), `--out PATH` \| `--out-dir DIR` | Every resolved run must have public files in the requested distribution (exit `2` if any target or run is unavailable). |
-| `url` | `URL`, `--checksum ALGORITHM:HEX`, `--out PATH` \| `--out-dir DIR` | `URL` must be a shareable `http`, `https`, or `ftp` URL (see [URL rules](schemas.md#shareable-url-rules)). `--checksum` accepts `md5:<32 hex>` or `sha256:<64 hex>`. |
-| `local` | `PATH [PATH ...]` | One or more project-relative paths. Does not accept `--out` or `--out-dir`. |
+Accepts the same filter options as [`mona search reference`](#mona-search-reference) (`--provider`, `--assembly`, `--species`, `--taxon`, `--release`, `--annotation`, `--format`, repeatable `--file GLOB`), plus `--out PATH` or `--out-dir DIR`. Selection must match exactly one distribution (exit `2` if zero or multiple distributions match) and every `--file` glob must match at least one member.
 
-#### Default placement rules
+- Default placement: `data/<provider>/<member>` (or `DIR/<member>` with `--out-dir DIR`).
 
-`--out` and `--out-dir` are mutually exclusive:
+### `mona add reads`
 
-- **`--out PATH`**: Assigns the exact project-relative `out` path. Requires the resolved selection to contain exactly one file (exits `2` otherwise).
-- **`--out-dir DIR`**: Retains member paths beneath `DIR` (use `.` for the project root):
-  - `reference`: `DIR/<member>` (or `<member>` when `DIR` is `.`)
-  - `reads`: `DIR/<run>/<member>` (or `<run>/<member>` when `DIR` is `.`)
-  - `url`: `DIR/<basename>` (or `<basename>` when `DIR` is `.`), where `<basename>` is the URL path filename if valid as a single path component, or `download` otherwise
-- **Default (neither `--out` nor `--out-dir`)**:
-  - `reference`: `data/<provider>/<member>`
-  - `reads`: `data/<run>/<member>` when `ACCESSION` is a single run (`run == ACCESSION`); `data/<accession>/<run>/<member>` when expanding a study, sample, or GEO accession
-  - `url`: `data/<basename>` (or `data/download`)
-  - `local`: Uses each supplied `PATH` directly as `out`.
+Accepts `ACCESSION`, `--distribution {ena_fastq,submitted,sra}` (default `ena_fastq`), plus `--out PATH` or `--out-dir DIR`. Every resolved run must have public files in the requested distribution (exit `2` if any target or run is unavailable).
 
-#### Behavior
+- Default placement: `data/<run>/<member>` when `ACCESSION` is a single run; `data/<accession>/<run>/<member>` when expanding a study, sample, or GEO accession (or `DIR/<run>/<member>` with `--out-dir DIR`).
 
-- Validates all `out` paths, project confinement, destination collisions (against existing and new declarations), and on-disk placement (existing non-regular files or non-directory parents at `out` fail with exit `2`).
-- Reuses identical existing declarations (`existing[out] == source` after normalization) without rewriting `mona.toml`.
-- Rejects a differing source for an already declared `out` with exit `2` unless `--replace` is given.
-- Validates the serialized manifest against format 5 before atomically replacing `mona.toml`.
+### `mona add url`
 
-#### Output
+Accepts a shareable `http`, `https`, or `ftp` `URL` (see [URL rules](schemas.md#shareable-url-rules)), optional `--checksum ALGORITHM:HEX` (`md5:<32 hex>` or `sha256:<64 hex>`), plus `--out PATH` or `--out-dir DIR`.
+
+- Default placement: `data/<basename>` (or `DIR/<basename>` with `--out-dir DIR`), falling back to `download` when the URL path has no usable filename.
+
+### `mona add local`
+
+Accepts one or more project-relative `PATH` operands. Does not accept `--out` or `--out-dir`; each supplied `PATH` becomes its own `out`.
+
+### Placement, conflict, and output rules
+
+- `--out PATH` and `--out-dir DIR` are mutually exclusive; `--out` requires a single-file selection, and `--out-dir .` places files relative to the project root.
+- Validates all `out` paths, project confinement, destination collisions, and on-disk placement (existing non-regular files or non-directory parents at `out` exit `2`).
+- Reuses identical existing declarations without rewriting `mona.toml`; rejects differing sources at an occupied `out` with exit `2` unless `--replace` is given.
 
 === "Normal output"
 
@@ -237,32 +208,23 @@ Subcommand options:
 
 ---
 
-### `mona fetch`
+## `mona fetch`
 
 Acquire missing remote files declared in `mona.toml` without reading or writing `mona.lock`.
-
-#### Synopsis
 
 ```sh
 mona fetch [--jobs N] [OUT ...]
 ```
-
-#### Options and operands
 
 | Argument / Option | Description |
 | --- | --- |
 | `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). |
 | `OUT ...` | Optional project-relative paths declared in `mona.toml`. Defaults to all declared inputs. |
 
-#### Behavior
-
 - Validates all `OUT` operands against `mona.toml` and checks destination collisions upfront.
 - Reports any existing regular file at `out` as `present` without opening or hashing it.
 - Fails with exit `1` if a missing `out` has `kind = "local"`.
-- For missing remote files (`url`, `reads`, `reference`), resolves transfer URLs only when needed (without consulting `mona.lock`), streams bytes to a `.mona-stage-<hex>` temporary file in the deepest existing ancestor directory, verifies any `url` `checksum` during transfer, creates missing parent directories only after transfer succeeds, and publishes atomically via hard link.
-- On transfer or checksum failure, discards the incomplete staging file and preserves existing destinations; files already published remain reusable on retry.
-
-#### Output
+- Downloads missing remote files into temporary staging files, verifies any declared `url` `checksum` during transfer, and publishes atomically per file. On failure, discards incomplete staging files and preserves existing destinations.
 
 <div class="mona-tsv" role="region" aria-label="mona fetch TSV output" tabindex="0" markdown="block">
 
@@ -278,11 +240,9 @@ refs/mt.fa.gz	fetched
 
 ---
 
-### `mona lock`
+## `mona lock`
 
 Record measured byte sizes and SHA-256 digests in `mona.lock`, or prune records for paths removed from `mona.toml`.
-
-#### Synopsis
 
 ```sh
 mona lock
@@ -290,14 +250,10 @@ mona lock OUT [OUT ...]
 mona lock --prune
 ```
 
-#### Options and operands
-
 | Argument / Option | Description |
 | --- | --- |
 | `--prune` | Drop records from `mona.lock` whose `out` paths are absent from `mona.toml`, without opening any data files. Cannot be combined with `OUT` operands (exits `2`). |
 | `OUT ...` | Optional project-relative paths declared in `mona.toml` (only valid without `--prune`). |
-
-#### Behavior
 
 `mona lock` operates in three modes:
 
@@ -305,9 +261,7 @@ mona lock --prune
 2. **Selective update (`mona lock OUT ...`)**: Starts from the existing `mona.lock` (or an empty record set if absent), measures only the selected `OUT` files, updates their full records (`source`, `size_bytes`, `sha256`), and carries all unselected records forward verbatim (even undeclared paths; unselected data files need not exist on disk). Rejects destination collisions between carried records and newly selected declarations.
 3. **Prune (`mona lock --prune`)**: Drops records whose `out` is no longer declared in `mona.toml` in one atomic write without opening data files. Preserves every surviving record verbatim, even if its declared `source` in `mona.toml` has changed. If `mona.lock` does not exist or has nothing to prune, writes nothing.
 
-During measurement, `mona lock` computes SHA-256 (and MD5 in the same read when a `url` entry declares an `md5:` `checksum`) and verifies any declared `url` `checksum`. On any failure (missing/unreadable file, checksum mismatch, or collision), the previous `mona.lock` is preserved byte-for-byte (or none is created). None of the modes ever delete data files.
-
-#### Output
+During measurement, `mona lock` computes SHA-256 (and MD5 in the same read when a `url` entry declares an `md5:` `checksum`) and verifies any declared `url` `checksum`. On any failure, the previous `mona.lock` is preserved byte-for-byte. None of the modes delete data files.
 
 === "Full or selective (`mona lock [OUT ...]`)"
 
@@ -337,24 +291,18 @@ During measurement, `mona lock` computes SHA-256 (and MD5 in the same read when 
 
 ---
 
-### `mona restore`
+## `mona restore`
 
 Restore missing files and verify existing files against matching declarations in `mona.toml` and records in `mona.lock`.
-
-#### Synopsis
 
 ```sh
 mona restore [--jobs N] [OUT ...]
 ```
 
-#### Options and operands
-
 | Argument / Option | Description |
 | --- | --- |
 | `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). |
 | `OUT ...` | Optional project-relative paths declared in `mona.toml`. Defaults to the union of `mona.toml` and `mona.lock` paths. |
-
-#### Behavior
 
 - Requires both `mona.toml` and `mona.lock` (exits `2` if either is missing).
 - Validates the entire requested scope upfront before resolving archive locations, transferring bytes, or creating files:
@@ -364,8 +312,6 @@ mona restore [--jobs N] [OUT ...]
   - If a regular file already exists at `out`, verifies its `size_bytes` and `sha256` against `mona.lock`. Matching files are reported as `present` without network access; differing bytes or non-regular files fail with exit `1` without overwriting the destination.
   - If missing and `kind = "local"`, fails with exit `1` (`Missing local input: supply the file at this path`).
   - If missing and remote, locates the file (`url` literally, or fresh archive lookup for `reads` / `reference`), downloads to a staging file, verifies both `size_bytes` and `sha256` against `mona.lock`, and publishes atomically to `out`.
-
-#### Output
 
 <div class="mona-tsv" role="region" aria-label="mona restore TSV output" tabindex="0" markdown="block">
 
@@ -381,24 +327,18 @@ refs/mt.fa.gz	restored
 
 ---
 
-### `mona status`
+## `mona status`
 
 Compare declarations in `mona.toml` against records in `mona.lock` offline without opening data files.
-
-#### Synopsis
 
 ```sh
 mona status [--check] [OUT ...]
 ```
 
-#### Options and operands
-
 | Argument / Option | Description |
 | --- | --- |
 | `--check` | Exit `1` if `mona.lock` is missing or any selected path has a status other than `locked`. |
 | `OUT ...` | Optional project-relative paths in the union of `mona.toml` and `mona.lock` (or `mona.toml` alone when `mona.lock` does not exist). |
-
-#### Behavior
 
 - Compares normalized `source` fields (see [Source comparison](schemas.md#source-comparison)), independent of TOML comments, entry/key order, or inline versus expanded tables; `out` and `source.url` are compared literally.
 - Assigns one status per selected `out`:
@@ -407,8 +347,6 @@ mona status [--check] [OUT ...]
   - `source-changed`: Present in both files with differing normalized `source`.
   - `removed`: Present in `mona.lock`, absent from `mona.toml`.
 - Without `--check`, exits `0` after printing all statuses. With `--check`, exits `1` if `mona.lock` is missing or any reported row is not `locked`.
-
-#### Output
 
 <div class="mona-tsv" role="region" aria-label="mona status TSV output" tabindex="0" markdown="block">
 
@@ -423,23 +361,17 @@ refs/mt.fa.gz	locked
 
 ---
 
-### `mona check`
+## `mona check`
 
 Verify files recorded in `mona.lock` offline by reading their bytes and comparing size and SHA-256 against the lock. Works without `mona.toml`.
-
-#### Synopsis
 
 ```sh
 mona check [OUT ...]
 ```
 
-#### Operands
-
 | Operand | Description |
 | --- | --- |
 | `OUT ...` | Optional project-relative paths recorded in `mona.lock`. Defaults to all locked paths. |
-
-#### Behavior
 
 - Requires a valid format-5 `mona.lock` (exits `2` if missing or invalid). Does not read `mona.toml`.
 - Reads every selected file in place and compares its measured byte size and SHA-256 against `mona.lock`:
@@ -448,8 +380,6 @@ mona check [OUT ...]
   - `unreadable`: Path is not a regular file, cannot be read, violates project confinement, or collides with another selected destination.
   - `mismatch`: File is readable, but its byte size or SHA-256 differs from `mona.lock`.
 - Exits `0` if and only if every selected path is `ok` (including an empty `mona.lock`), and exits `1` otherwise.
-
-#### Output
 
 <div class="mona-tsv" role="region" aria-label="mona check TSV output" tabindex="0" markdown="block">
 
@@ -470,5 +400,5 @@ refs/mt.fa.gz	ok	f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd157
 | --- | --- |
 | `0` | Success (including `mona init` when `mona.toml` exists, and `mona status` without `--check` when differences are present). |
 | `1` | Data, consistency, verification, or transfer failure: missing local input, HTTP/FTP/OS I/O error, `fetch`/`restore` checksum or lock mismatch, `restore` conflict with `mona.lock` (`removed`, `unlocked`, `source-changed`), `lock` missing/unreadable file or URL checksum mismatch, `status --check` missing lock or non-`locked` entry, `check` any non-`ok` entry, or concurrent project metadata modification. |
-| `2` | Usage, configuration, or schema error: invalid CLI arguments (`argparse` errors, `lock --prune` with `OUT`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version (format 4 and earlier), invalid/unknown `OUT` operand, unsafe or colliding destination path, or invalid/ambiguous/empty `search` or `add` selection. |
+| `2` | Usage, configuration, or schema error: invalid CLI arguments (`argparse` errors, `lock --prune` with `OUT`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version, invalid/unknown `OUT` operand, unsafe or colliding destination path, or invalid/ambiguous `search`/`add` selection (or empty `add` selection). |
 | `130` | Interrupted (`KeyboardInterrupt`). |

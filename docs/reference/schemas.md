@@ -1,47 +1,36 @@
 # Project file schemas
 
-`mona` persists all project state in two versioned files at the project root: `mona.toml` (declared input recipes) and `mona.lock` (measured byte sizes and SHA-256 digests). `mona` v0.6.0 strictly requires **format 5** for both files and rejects format 4 and earlier with exit `2`.
+`mona` persists all project state in two versioned files at the project root: `mona.toml` (declared input recipes) and `mona.lock` (measured byte sizes and SHA-256 digests). Both files strictly require **format 5**.
 
 ## Complete format-5 example
 
-=== "Manifest"
+```toml title="mona.toml"
+version = 5
 
-    ```toml title="mona.toml"
-    version = 5
+[[input]]
+out = "refs/mt.fa.gz"
+source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
+```
 
-    [[input]]
-    out = "refs/mt.fa.gz"
-
-    [input.source]
-    kind = "reference"
-    provider = "ensembl"
-    release = "116"
-    species = "homo_sapiens"
-    assembly = "GRCh38"
-    member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
-    ```
-
-=== "Lockfile"
-
-    ```json title="mona.lock"
-    {
-      "lock_version": 5,
-      "files": {
-        "refs/mt.fa.gz": {
-          "source": {
-            "kind": "reference",
-            "provider": "ensembl",
-            "release": "116",
-            "species": "homo_sapiens",
-            "assembly": "GRCh38",
-            "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
-          },
-          "size_bytes": 5400,
-          "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
-        }
-      }
+```json title="mona.lock"
+{
+  "lock_version": 5,
+  "files": {
+    "refs/mt.fa.gz": {
+      "source": {
+        "kind": "reference",
+        "provider": "ensembl",
+        "release": "116",
+        "species": "homo_sapiens",
+        "assembly": "GRCh38",
+        "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+      },
+      "size_bytes": 5400,
+      "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
     }
-    ```
+  }
+}
+```
 
 ??? example "Empty project files (`mona init` / empty `mona lock`)"
 
@@ -67,7 +56,7 @@
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `version` | integer | Yes | Must be integer `5` (not a string or float). Format 4 and earlier are rejected explicitly. |
+| `version` | integer | Yes | Must be integer `5` (not a string or float). |
 | `input` | array of tables | Yes | List of `[[input]]` declarations. Must be `input = []` when empty. |
 
 ### `[[input]]` entry fields
@@ -111,9 +100,6 @@ Declares one file retrieved from a shareable HTTP, HTTPS, or FTP URL.
 | `url` | string | Yes | Public HTTP, HTTPS, or FTP URL passing [shareable URL rules](#shareable-url-rules). |
 | `checksum` | string | No | Expected transfer digest: `md5:<32 hex>` or `sha256:<64 hex>`, normalized to lowercase. |
 
-!!! note "`url` field restriction"
-    The `url` field is **only** allowed when `kind = "url"`. It is forbidden on `local`, `reads`, and `reference` sources.
-
 ```toml title="mona.toml"
 version = 5
 
@@ -134,9 +120,6 @@ Declares one member file from a public sequencing run at ENA or NCBI. Paired mat
 | `distribution` | string | Yes | ENA: `"ena_fastq"`, `"submitted"`, or `"sra"`. NCBI: `"submitted"` or `"sra"`. |
 | `member` | string | Yes | Exact safe relative filename within the run's distribution. |
 
-!!! note "`distribution` field restriction"
-    The `distribution` field is **only** allowed (and required) when `kind = "reads"`. It is forbidden on `reference`, `local`, and `url` sources.
-
 ```toml title="mona.toml"
 version = 5
 
@@ -151,9 +134,7 @@ source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "
 
 ### `kind = "reference"`
 
-Declares one member file from a versioned reference distribution. Every `reference` source requires `kind = "reference"`, `provider`, `member`, and provider-specific version fields. Neither `distribution` nor `url` is allowed on `reference` sources.
-
-Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_genbank"`.
+Declares one member file from a versioned reference distribution (`"gencode"`, `"ensembl"`, `"ncbi_refseq"`, or `"ncbi_genbank"`). Only `kind = "url"` accepts `url`, and only `kind = "reads"` accepts `distribution`.
 
 === "`gencode`"
 
@@ -169,17 +150,10 @@ Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_gen
 
     [[input]]
     out = "refs/annotation.gtf.gz"
-
-    [input.source]
-    kind = "reference"
-    provider = "gencode"
-    release = "46"
-    member = "gencode.v46.annotation.gtf.gz"
+    source = { kind = "reference", provider = "gencode", release = "46", member = "gencode.v46.annotation.gtf.gz" }
     ```
 
 === "`ensembl` (numbered)"
-
-    For numbered Ensembl releases (for example, `"116"`), the exact canonical fields are `kind`, `provider`, `release`, `species`, `assembly`, and `member` (no `distribution`, `annotation`, `taxon`, or `url`).
 
     | Key | Type | Required | Constraints |
     | --- | --- | --- | --- |
@@ -195,14 +169,7 @@ Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_gen
 
     [[input]]
     out = "refs/mt.fa.gz"
-
-    [input.source]
-    kind = "reference"
-    provider = "ensembl"
-    release = "116"
-    species = "homo_sapiens"
-    assembly = "GRCh38"
-    member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
+    source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
     ```
 
 === "`ensembl` (integrated)"
@@ -223,16 +190,8 @@ Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_gen
     version = 5
 
     [[input]]
-    out = "refs/genes.gtf.gz"
-
-    [input.source]
-    kind = "reference"
-    provider = "ensembl"
-    release = "2025-07"
-    assembly = "GCA_000001405.29"
-    annotation_provider = "ensembl"
-    build = "2025_07"
-    member = "geneset/2025_07/genes.gtf.gz"
+    out = "refs/genes.gtf.bgz"
+    source = { kind = "reference", provider = "ensembl", release = "2025-07", assembly = "GCA_000001405.29", annotation_provider = "ensembl", build = "2025_07", member = "geneset/genes.gtf.bgz" }
     ```
 
 === "`ncbi_refseq` / `ncbi_genbank`"
@@ -242,21 +201,15 @@ Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_gen
     | `kind` | string | Yes | `"reference"` |
     | `provider` | string | Yes | `"ncbi_refseq"` or `"ncbi_genbank"` |
     | `assembly` | string | Yes | Versioned accession: `^GCF_[0-9]{9}\.[1-9][0-9]*$` for `ncbi_refseq`; `^GCA_[0-9]{9}\.[1-9][0-9]*$` for `ncbi_genbank`. |
-    | `annotation` | string | No | Non-empty annotation distribution identifier when selecting a specific annotation set. |
+    | `annotation` | string | No | RefSeq annotation release identifier when selecting a specific annotation distribution. |
     | `member` | string | Yes | Safe relative member path within the assembly distribution. |
 
     ```toml title="mona.toml"
     version = 5
 
     [[input]]
-    out = "refs/grch38.fna.gz"
-
-    [input.source]
-    kind = "reference"
-    provider = "ncbi_refseq"
-    assembly = "GCF_000001405.40"
-    annotation = "RS_2024_08"
-    member = "GCF_000001405.40_GRCh38.p14_genomic.fna.gz"
+    out = "refs/cattle.gtf.gz"
+    source = { kind = "reference", provider = "ncbi_refseq", assembly = "GCF_002263795.3", annotation = "GCF_002263795.3-RS_2024_12", member = "GCF_002263795.3_ARS-UCD2.0_genomic.gtf.gz" }
     ```
 
 ---
@@ -269,7 +222,7 @@ Allowed `provider` values: `"gencode"`, `"ensembl"`, `"ncbi_refseq"`, `"ncbi_gen
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `lock_version` | integer | Yes | Must be integer `5` (not a string or float). Format 4 and earlier are rejected explicitly. |
+| `lock_version` | integer | Yes | Must be integer `5` (not a string or float). |
 | `files` | object | Yes | Map from each locked `out` path to its record object (`{}` when empty). |
 
 ### Record fields (`files[out]`)

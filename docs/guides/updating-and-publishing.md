@@ -4,51 +4,34 @@ Update declarations in `mona.toml`, refresh or prune `mona.lock` without re-hash
 
 ## Add or update one input without re-hashing the rest
 
-When a project already has locked inputs, register a new input with `mona add`, inspect drift with `mona status`, and fetch and lock only the new path.
+Register a new input (for example, preview with `mona add --dry-run reference ...`), inspect drift with `mona status`, and fetch and lock only the new path:
 
-1. Preview the change with `--dry-run` if you want to verify the destination and source before editing `mona.toml`:
+```sh
+mona add reference --provider ensembl --species homo_sapiens \
+  --assembly GRCh38 --release 116 --format fasta \
+  --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
+  --out refs/mt.fa.gz
 
-    ```sh
-    mona add --dry-run reference --provider ensembl --species homo_sapiens \
-      --assembly GRCh38 --release 116 --format fasta \
-      --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
-      --out refs/mt.fa.gz
-    ```
+mona status
+```
 
-2. Write the new `[[input]]` entry to `mona.toml`:
+<div class="mona-tsv" role="region" aria-label="Status table showing locked and unlocked inputs" tabindex="0" markdown="block">
 
-    ```sh
-    mona add reference --provider ensembl --species homo_sapiens \
-      --assembly GRCh38 --release 116 --format fasta \
-      --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
-      --out refs/mt.fa.gz
-    ```
+```text
+out	status
+fastq/sample_R1.fastq.gz	locked
+fastq/sample_R2.fastq.gz	locked
+refs/mt.fa.gz	unlocked
+```
 
-3. Check manifest-vs-lock status:
+</div>
 
-    ```sh
-    mona status
-    ```
+```sh
+mona fetch refs/mt.fa.gz
+mona lock refs/mt.fa.gz
+```
 
-    <div class="mona-tsv" role="region" aria-label="Status table showing locked and unlocked inputs" tabindex="0" markdown="block">
-
-    ```text
-    out	status
-    fastq/sample_R1.fastq.gz	locked
-    fastq/sample_R2.fastq.gz	locked
-    refs/mt.fa.gz	unlocked
-    ```
-
-    </div>
-
-4. Fetch only the new file and record its size and SHA-256 in `mona.lock`:
-
-    ```sh
-    mona fetch refs/mt.fa.gz
-    mona lock refs/mt.fa.gz
-    ```
-
-Passing explicit `OUT` arguments to `mona lock` hashes only the named paths and updates their records while carrying every unselected record forward—even if those unselected files are not currently on disk.
+Passing explicit `OUT` arguments to `mona lock` hashes only the named paths and updates their records while carrying every unselected record forward—even if unselected files are absent on disk.
 
 ## Remove inputs and prune the lock
 
@@ -73,74 +56,59 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
 
 === "Single file (add --replace)"
 
-    When replacing a single-file `out` (a direct URL or a one-file reference selection), preview and apply the updated `source` with `mona add --replace`. This updates `mona.toml` while leaving files on disk and `mona.lock` intact.
+    Update a single-file `out` (a direct URL or one-file reference) with `mona add --replace` (preview with `mona add --dry-run --replace url ...`), re-lock the original file on disk, then verify the published source in a clean directory:
 
     ```sh
-    mona add --replace --dry-run url \
-      https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes \
-      --checksum md5:c42e9f75fff906c6a7143cb2fac86602 \
-      --out refs/hg38.chrom.sizes
-
     mona add --replace url \
       https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes \
       --checksum md5:c42e9f75fff906c6a7143cb2fac86602 \
       --out refs/hg38.chrom.sizes
+
+    mona lock refs/hg38.chrom.sizes
+
+    # In a clean directory containing mona.toml and mona.lock without refs/hg38.chrom.sizes:
+    mona --project /path/to/clean-dir restore refs/hg38.chrom.sizes
     ```
 
 === "Paired-end reads (edit mona.toml)"
 
-    Because `mona add reads` places files under `DIR/RUN/MEMBER`, keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by editing each `source` in `mona.toml` to point to the concrete run and member:
+    Because `mona add reads` places files under `DIR/RUN/MEMBER`, keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by looking up the run with `mona search reads SRR1039509 --distribution submitted` and editing each `source` in `mona.toml`:
 
     ```toml title="mona.toml"
     version = 5
 
     [[input]]
     out = "fastq/sample_R1.fastq.gz"
-    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "ena_fastq", member = "SRR1039509_1.fastq.gz" }
+    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_1.fastq.gz" }
 
     [[input]]
     out = "fastq/sample_R2.fastq.gz"
-    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "ena_fastq", member = "SRR1039509_2.fastq.gz" }
+    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
     ```
 
-Once `mona.toml` points to the public sources:
-
-1. With the original files still on disk, re-lock the updated paths (for example, the paired-end reads above) to bind their original byte sizes and SHA-256 digests to the new sources:
+    With the original FASTQs still on disk, re-lock both paths and verify against the archive in a clean directory:
 
     ```sh
     mona lock fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
-    ```
 
-2. Commit `mona.toml` and `mona.lock` together.
-3. Verify the published remote files in a fresh checkout where those target files are not yet on disk:
-
-    ```sh
-    mona --project /path/to/fresh-checkout restore \
+    # In a clean directory containing mona.toml and mona.lock without the FASTQs:
+    mona --project /path/to/clean-dir restore \
       fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
     ```
 
-!!! note "Why verify in a fresh checkout?"
+!!! note "Why verify in a clean directory?"
     `mona restore` reuses an existing matching file on disk without contacting the remote archive, so verifying against the archive requires running `restore` where those target files are absent.
 
 !!! warning "Recompressed archive files"
-    If an archive recompresses a FASTQ, its compressed size or SHA-256 will differ and `mona restore` will fail with a mismatch while leaving existing files untouched. Either pick the distribution serving the original bytes (such as `submitted`) or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
+    Archives often recompress generated FASTQs (such as `ena_fastq`), changing their compressed size or SHA-256 and causing `mona restore` to fail with a mismatch while leaving existing files untouched. Prefer `submitted` when matching original local files, or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
 
 ## Adopt replacement bytes in a new revision
 
-When you intend to switch to updated remote bytes (such as a new release or an archive-recompressed file):
+Update the `source` in `mona.toml` (`mona add --replace` or direct edit), move or remove the existing file at `OUT` (since `mona fetch` skips files already on disk), then fetch and lock the replacement:
 
-1. Update the `source` in `mona.toml` with `mona add --replace ...` or by editing the file directly.
-2. Move the existing file aside so `mona fetch` downloads from the updated recipe instead of treating the old file as present:
+```sh
+mona fetch refs/mt.fa.gz
+mona lock refs/mt.fa.gz
+```
 
-    ```sh
-    mv refs/mt.fa.gz refs/mt.fa.gz.old
-    ```
-
-3. Fetch the replacement and record its new size and SHA-256 in `mona.lock`:
-
-    ```sh
-    mona fetch refs/mt.fa.gz
-    mona lock refs/mt.fa.gz
-    ```
-
-For more on configuring reads, references, and direct URLs, see [Sequencing reads](sequencing-reads.md), [References and annotations](reference-data.md), and [Local files and direct URLs](local-and-urls.md). Once your changes are locked and committed, verify reproduction with [Restoring and verifying](restoring-and-verifying.md).
+For more on configuring reads, references, and direct URLs, see [Sequencing reads](sequencing-reads.md), [References and annotations](reference-data.md), and [Local files and direct URLs](local-and-urls.md). Once your changes are locked, verify reproduction with [Restoring and verifying](restoring-and-verifying.md).
