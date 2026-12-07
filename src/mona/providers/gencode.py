@@ -8,7 +8,7 @@ from . import (
     catalog_text,
     checksums,
     file_format,
-    inventory_member_url,
+    inventory_member_location,
     make_row,
     metadata_matches,
     normalized,
@@ -82,7 +82,7 @@ def search(client, spec, query=None):
             document = catalog_text(client, url)
             if document is None:
                 continue
-            for path, checksum in checksums(document, url).items():
+            for path, checksum in checksums(document, url, diagnostic=spec.get("diagnostic")).items():
                 result = make_row(metadata, directory, path, checksum)
                 if spec.get("format") and file_format("f." + str(spec["format"])) != result["format"]:
                     continue
@@ -102,4 +102,4 @@ def locate(client, source, member):
     if not re.fullmatch(r"M?\d+[a-z]?", release, re.IGNORECASE):
         return None
     organism = "mouse" if release.upper().startswith("M") else "human"
-    return inventory_member_url(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)
+    return inventory_member_location(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)

@@ -19,11 +19,12 @@ class DataError(RuntimeError):
     """An I/O or remote data operation failed."""
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 REFERENCE_PROVIDERS = ("ncbi_refseq", "ncbi_genbank", "ensembl", "gencode")
 READ_DISTRIBUTIONS = ("ena_fastq", "submitted", "sra")
 ACCESSION = re.compile(r"(?:GSE|GSM|PRJNA|PRJEB|PRJDB|[SED]R[PXRS]|SAMN|SAMEA|SAMD)[0-9]+")
 RUN = re.compile(r"[SED]RR[0-9]+")
+ZENODO_RECORD = re.compile(r"[1-9][0-9]*")
 DATA_STAGE_PREFIX = ".mona-stage-"
 _PROJECT_FILES = frozenset({"mona.toml", "mona.lock"})
 
@@ -32,9 +33,10 @@ _SOURCE_REQUIRED = {
     "url": ("kind", "url"),
     "reads": ("kind", "archive", "run", "distribution", "member"),
     "reference": ("kind", "provider", "member"),
+    "zenodo": ("kind", "record", "member"),
 }
 _CALENDAR_MONTH = r"(?:0[1-9]|1[0-2])"
-_RECORD_FIELDS = ("source", "size_bytes", "sha256")
+_RECORD_FIELDS = ("size_bytes", "sha256")
 _DOS_DEVICES = frozenset({
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
     *(f"{prefix}{suffix}" for prefix in ("COM", "LPT") for suffix in "123456789¹²³"),
@@ -213,6 +215,9 @@ def source_url_is_shareable(value):
                 or parts.username is not None or parts.password is not None
                 or parts.fragment or re.search(r"[\s\\]", url) or port == 0):
             return False
+        # NCBI's SRA Data Locator redirect routes serve temporary URLs.
+        if parts.hostname.rstrip(".") == "locate.ncbi.nlm.nih.gov" and unquote(parts.path).startswith("/sdlr/"):
+            return False
         for key, _ in parse_qsl(parts.query.replace(";", "&"), keep_blank_values=True):
             key = key.casefold().replace("-", "_")
             if key in _SENSITIVE_QUERY or key.startswith(("x_amz_", "x_goog_", "x_ms_")):
@@ -314,6 +319,10 @@ def normalize_source(value, field="source"):
         distributions = READ_DISTRIBUTIONS if archive == "ena" else ("submitted", "sra")
         _choice(source["distribution"], distributions, f"{field}.distribution")
         _path(source["member"], f"{field}.member")
+    elif kind == "zenodo":
+        if not ZENODO_RECORD.fullmatch(_string(source["record"], f"{field}.record")):
+            raise SpecError(f"{field}.record must be a positive Zenodo record ID without leading zeros")
+        _path(source["member"], f"{field}.member")
     return normalized
 
 
@@ -362,12 +371,11 @@ def _validate_records(value, project=None):
         if type(size) is not int or size < 0:
             raise SpecError(f"{field}.size_bytes must be a nonnegative integer")
         sha256 = record["sha256"]
-        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
-            raise SpecError(f"{field}.sha256 must contain 64 hex digits")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise SpecError(f"{field}.sha256 must contain 64 lowercase hex digits")
         records[out] = {
-            "source": normalize_source(record["source"], f"{field}.source"),
             "size_bytes": size,
-            "sha256": sha256.lower(),
+            "sha256": sha256,
         }
     validate_destinations(records, project=project)
     return {out: records[out] for out in sorted(records)}
@@ -405,6 +413,6 @@ def read_lock(path):
 
 
 def serialize_lock(records):
-    """Serialize records by output path, with fixed record and source field order."""
+    """Serialize records by output path, with fixed record field order."""
     lock = {"lock_version": SCHEMA_VERSION, "files": _validate_records(records)}
     return json.dumps(lock, ensure_ascii=False, allow_nan=False, indent=2) + "\n"

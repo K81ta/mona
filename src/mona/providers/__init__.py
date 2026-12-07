@@ -2,12 +2,22 @@
 
 import fnmatch
 import re
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
 import httpx
 
 from ..models import DataError, SpecError
+
+
+@dataclass(frozen=True)
+class LocatedSource:
+    """Transfer location and integrity metadata kept in memory for one invocation."""
+
+    url: str = field(repr=False)
+    size_bytes: int | None = None
+    checksum: str | None = None
 
 
 def catalog_text(client, url):
@@ -36,32 +46,44 @@ def safe_relative(path):
     if (not isinstance(path, str) or not path or "\\" in path
             or any(ord(char) < 32 or ord(char) == 127 for char in path)
             or any(part in {"", ".", ".."} or re.match(r"[A-Za-z]:", part) for part in path.split("/"))):
-        raise DataError(f"Unsafe path in provider catalogue: {path!r}")
+        raise DataError("Unsafe path in provider catalogue")
     return path
 
 
-def checksums(document, source, bsd=False):
+def checksums(document, source, bsd=False, *, algorithm="md5", diagnostic=None, member=None):
+    inventory = PurePosixPath(source.split("?", 1)[0].split("#", 1)[0]).name
+    digits = {"md5": 32, "sha256": 64}[algorithm]
     entries = {}
-    for line in document.splitlines():
+    for number, line in enumerate(document.splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         if bsd:
             match = re.fullmatch(r"\s*(\d+)\s+(\d+)\s+(.+?)\s*", line)
             if not match:
-                raise DataError(f"Invalid BSD checksum in {source}: {line}")
+                raise DataError(f"Invalid BSD checksum in {inventory} at line {number}")
             value, blocks, path = match.groups()
             if int(value) > 65535:
-                raise DataError(f"Invalid BSD checksum in {source}: {line}")
+                raise DataError(f"Invalid BSD checksum in {inventory} at line {number}")
             checksum = f"bsd:{int(value)}:{int(blocks)}"
         else:
-            match = re.fullmatch(r"([0-9a-fA-F]{32})\s+\*?(.+?)\s*", line)
+            match = re.fullmatch(rf"([0-9a-fA-F]{{{digits}}})\s+\*?(.+?)\s*", line)
             if not match:
-                raise DataError(f"Invalid MD5 in {source}: {line}")
+                name = "MD5" if algorithm == "md5" else "SHA-256"
+                raise DataError(f"Invalid {name} in {inventory} at line {number}")
             value, path = match.groups()
-            checksum = f"md5:{value.lower()}"
-        path = safe_relative(path.removeprefix("./"))
+            checksum = f"{algorithm}:{value.lower()}"
+        path = path.removeprefix("./")
+        if member is not None and path != member:
+            continue
+        try:
+            safe_relative(path)
+        except DataError:
+            if diagnostic is None:
+                raise
+            diagnostic(f"ignoring unsafe catalogue path in {inventory} at line {number}")
+            continue
         if path in entries and entries[path] != checksum:
-            raise DataError(f"Conflicting checksums for {path} in {source}")
+            raise DataError(f"Conflicting checksums in {inventory} at line {number}")
         entries[path] = checksum
     return entries
 
@@ -165,18 +187,20 @@ def resolve_reference(client, name, spec):
     return {"files": [_reference_source(row) for row in by_member.values()]}
 
 
-def inventory_member_url(client, checksum_url, inventory_member, *, bsd=False, unavailable=None):
+def inventory_member_location(client, checksum_url, inventory_member, *, bsd=False, algorithm="md5", unavailable=None):
     """Look up a released member and follow a redirected inventory to its new directory."""
     try:
         response = private_get(client, checksum_url, fresh=True)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (404, 410):
-            return unavailable
+            return LocatedSource(unavailable) if unavailable is not None else None
         raise
-    if inventory_member not in checksums(response.text, checksum_url, bsd=bsd):
+    checksum = checksums(response.text, checksum_url, bsd=bsd, algorithm=algorithm,
+                         member=inventory_member).get(inventory_member)
+    if checksum is None:
         return None
     directory = str(response.url).split("?", 1)[0].rsplit("/", 1)[0]
-    return f"{directory}/{quote(inventory_member)}"
+    return LocatedSource(f"{directory}/{quote(inventory_member)}", checksum=None if bsd else checksum)
 
 
 class ProviderClient:
@@ -184,12 +208,15 @@ class ProviderClient:
         self.metadata = metadata_client
 
     def resolve(self, category, name, spec):
+        from . import zenodo
         from .reads import resolve_reads
 
         if category == "reference":
             return resolve_reference(self.metadata, name, spec)
         if category == "reads":
             return resolve_reads(self.metadata, name, spec)
+        if category == "zenodo":
+            return zenodo.resolve(self.metadata, spec)
         raise SpecError(f"{name}: no archive provider for {category}")
 
     def search_reference(self, spec, query=None):
@@ -197,25 +224,38 @@ class ProviderClient:
         return [dict({key: row.get(key) for key in columns}, file=row["relative_path"])
                 for row in search_reference(self.metadata, spec, query)]
 
-    def search_reads(self, accession, distribution=None):
+    def reference_inventory(self, spec, *, diagnostic):
+        """Retain the inventory identity used to construct reproducible sources."""
+        rows = search_reference(self.metadata, dict(spec, diagnostic=diagnostic))
+        return [(dict(row, file=row["relative_path"]), _reference_source(row)) for row in rows]
+
+    def search_reads(self, accession, distribution=None, *, diagnostic=None):
         from .reads import search_reads
 
-        return search_reads(self.metadata, accession, distribution)
+        return search_reads(self.metadata, accession, distribution, diagnostic=diagnostic)
+
+    def search_zenodo(self, spec, *, diagnostic=None):
+        from . import zenodo
+
+        return zenodo.search(self.metadata, spec, diagnostic=diagnostic)
 
     def locate_source(self, source):
+        from . import zenodo
         from .reads import locate_read
 
         kind = source["kind"]
         if kind == "url":
-            return source["url"]
+            return LocatedSource(source["url"], checksum=source.get("checksum"))
         if kind == "reads":
             return locate_read(self.metadata, source)
+        if kind == "zenodo":
+            return zenodo.locate(self.metadata, source)
         if kind == "reference":
             provider = _providers().get(source["provider"])
             member = source["member"]
-            url = provider.locate(self.metadata, source, member) if provider is not None else None
-            if url is not None:
-                return url
+            location = provider.locate(self.metadata, source, member) if provider is not None else None
+            if location is not None:
+                return location
             identity = " / ".join(source[key] for key in (
                 "provider", "release", "species", "assembly", "annotation", "annotation_provider", "build"
             ) if key in source)

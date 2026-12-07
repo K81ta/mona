@@ -1,9 +1,21 @@
+import hashlib
+from contextlib import nullcontext
+from csv import DictReader
+
 import httpx
 import pytest
 
-from mona.models import DataError, SpecError
+from mona import cli
+from mona.models import DataError, SpecError, read_manifest
 from mona.planner import expand
-from mona.providers import ProviderClient, checksums, ensembl, gencode, search_reference
+from mona.providers import (
+    LocatedSource,
+    ProviderClient,
+    checksums,
+    ensembl,
+    gencode,
+    search_reference,
+)
 
 
 class Catalogue:
@@ -122,7 +134,7 @@ def test_calendar_release_resolves_catalogued_build_without_probing_file_metadat
     assert inventory not in client.requests
     source = entry["source"]
     client.requests.clear()
-    assert ProviderClient(client).locate_source(source) == url
+    assert ProviderClient(client).locate_source(source) == LocatedSource(url, checksum="md5:" + "a" * 32)
     assert inventory in client.requests
     assert "https://www.ensembl.org/api/metadata/releases" not in client.requests
     with pytest.raises(DataError, match="has no public location"):
@@ -146,7 +158,9 @@ def test_gencode_releases_and_filtered_files():
     assert source == {"kind": "reference", "provider": "gencode", "release": "47",
                       "member": "gencode.v47.basic.annotation.gtf.gz"}
     client.requests.clear()
-    assert ProviderClient(client).locate_source(source) == root + "/" + source["member"]
+    assert ProviderClient(client).locate_source(source) == LocatedSource(
+        root + "/" + source["member"], checksum=f"md5:{checksum}",
+    )
     assert client.requests == [root + "/MD5SUMS"]
 
 
@@ -158,6 +172,12 @@ def test_malformed_and_unsafe_catalogues_are_runtime_errors():
     with pytest.raises(DataError):
         ensembl.search(Catalogue({species_catalogue(112): "malformed"}),
                        {"release": "112"})
+
+
+def test_malformed_inventory_diagnostic_omits_sensitive_urls():
+    with pytest.raises(DataError, match="Invalid MD5 in MD5SUMS at line 2") as error:
+        checksums("# description\nhttps://host/data?token=payload-secret", "https://host/MD5SUMS?token=inventory-secret")
+    assert "secret" not in str(error.value)
 
 
 def test_search_without_provider_uses_all_reference_providers(monkeypatch):
@@ -189,7 +209,9 @@ def test_indexed_assembly_uses_published_release_root_without_global_catalogue()
         "kind": "reference", "provider": "ensembl", "release": "2026-07", "assembly": "GCA_123456789.1",
         "annotation_provider": "ensembl", "build": "2026_03", "member": "geneset/genes.gtf.bgz",
     }
-    assert ProviderClient(client).locate_source(entry["source"]) == root + "/geneset/genes.gtf.bgz"
+    assert ProviderClient(client).locate_source(entry["source"]) == LocatedSource(
+        root + "/geneset/genes.gtf.bgz", checksum="md5:" + "a" * 32,
+    )
 
 
 def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legacy, monkeypatch):
@@ -209,7 +231,7 @@ def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legac
         return httpx.Response(200, text=legacy.documents[url], request=httpx.Request("GET", destination))
 
     monkeypatch.setattr(legacy, "get", moved)
-    assert ProviderClient(legacy).locate_source(source) == new_root + "/" + source["member"].split("/")[-1]
+    assert ProviderClient(legacy).locate_source(source) == LocatedSource(new_root + "/" + source["member"].split("/")[-1])
     assert requests == [species_catalogue(116), inventory]
     with pytest.raises(DataError, match="has no public location"):
         ProviderClient(legacy).locate_source(source | {"member": "fasta/felis_catus/dna/absent.fa.gz"})
@@ -217,3 +239,137 @@ def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legac
     with pytest.raises(DataError, match="has no public location"):
         ProviderClient(legacy).locate_source(source | {"assembly": "F.catus.p8"})
     assert requests == [species_catalogue(116)]
+
+
+def test_ensembl_bsd_inventory_is_not_a_transfer_checksum(legacy, tmp_path, monkeypatch):
+    from mona import fetcher
+
+    entry, = resolve(legacy, {"provider": "ensembl", "release": "116", "taxon": 9685,
+                             "files": ["*chromosome.B.fa.gz"]})
+    data = b"Reference fixture"
+
+    def transfer(request):
+        expected = f"{ensembl.FTP}/release-116/{entry['source']['member']}"
+        assert str(request.url) == expected
+        return httpx.Response(200, stream=httpx.ByteStream(data))
+
+    monkeypatch.setattr(fetcher, "_http_client", lambda *args, **kwargs: httpx.Client(
+        transport=httpx.MockTransport(transfer),
+    ))
+    _, rows = fetcher.sync(tmp_path, {entry["out"]: entry["source"]}, locate=ProviderClient(legacy).locate_source)
+    assert rows == [{"out": entry["out"], "status": "fetched"}]
+    assert (tmp_path / entry["out"]).read_bytes() == data
+
+
+@pytest.fixture
+def reference_round_trip(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    def run(catalogue, query, expected_source_arg, source):
+        monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(catalogue))
+        assert cli.main(["search", query, "--file", source["member"]]) == 0
+        result = capsys.readouterr()
+        assert result.err == ""
+        row, = DictReader(result.out.splitlines(), delimiter="\t")
+        assert (row["source"], row["file"]) == (expected_source_arg, source["member"])
+        selection = [row["source"], "--file", row["file"]]
+        assert cli.main(["add", *selection, "--out", "added.gz"]) == 0
+        assert cli.main(["add", "local.gz"]) == 0
+        assert cli.main(["replace", "local.gz", *selection]) == 0
+        assert read_manifest(tmp_path / "mona.toml") == {"added.gz": source, "local.gz": source}
+        return row
+
+    return run
+
+
+def test_search_round_trip_for_gencode(reference_round_trip):
+    member = "gencode.v47.basic.annotation.gtf.gz"
+    catalogue = Catalogue({
+        "https://www.gencodegenes.org/human/releases.html": (
+            "<table><tr><td></td><td>47</td><td></td><td></td><td>GRCh38.p13</td></tr></table>"
+        ),
+        gencode.FTP + "/Gencode_human/release_47/MD5SUMS": "a" * 32 + "  " + member,
+    })
+    source = {"kind": "reference", "provider": "gencode", "release": "47", "member": member}
+    reference_round_trip(catalogue, "gencode:47", "gencode:47", source)
+
+
+def test_gencode_inventory_omits_unsafe_paths_and_syncs_valid_member(tmp_path, monkeypatch, capsys):
+    from mona import fetcher, operations
+
+    member = "gencode.v47.annotation.gtf.gz"
+    data = b"reference data"
+    digest = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    root = gencode.FTP + "/Gencode_human/release_47"
+    catalogue = Catalogue({
+        "https://www.gencodegenes.org/human/releases.html": (
+            "<table><tr><td></td><td>47</td><td></td><td></td><td>GRCh38.p13</td></tr></table>"
+        ),
+        root + "/MD5SUMS": (
+            f"{digest}  ../escape.gtf.gz\n{digest}  part:name.tsv\n{digest}  {member}\n"
+        ),
+    })
+
+    def download(request):
+        assert str(request.url) == f"{root}/{member}"
+        return httpx.Response(200, stream=httpx.ByteStream(data))
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(catalogue))
+    monkeypatch.setattr(operations, "MetadataClient", lambda **kwargs: nullcontext(catalogue))
+    monkeypatch.setattr(fetcher, "_http_client", lambda *args, **kwargs: httpx.Client(
+        transport=httpx.MockTransport(download),
+    ))
+    assert cli.main(["search", "gencode:47"]) == 0
+    result = capsys.readouterr()
+    row, = DictReader(result.out.splitlines(), delimiter="\t")
+    assert (row["source"], row["file"]) == ("gencode:47", member)
+    assert "part:name.tsv" in result.err
+    assert cli.main(["add", row["source"], "--file", row["file"], "--out", "annotation.gz"]) == 0
+    assert cli.main(["sync"]) == 0
+    assert (tmp_path / "annotation.gz").read_bytes() == data
+
+
+def test_search_round_trip_for_numbered_ensembl(legacy, reference_round_trip):
+    member = "fasta/felis_catus/dna/Felis_catus.F.catus.dna.chromosome.A.fa.gz"
+    source = {"kind": "reference", "provider": "ensembl", "release": "116", "species": "felis_catus",
+              "assembly": "F.catus.p4", "member": member}
+    reference_round_trip(legacy, "ensembl:116/felis_catus", "ensembl:116/felis_catus/F.catus.p4", source)
+
+
+@pytest.mark.parametrize(("provider", "build"), [("ensembl", "2026_03"), ("refseq", "2026_04")])
+def test_search_round_trip_for_integrated_ensembl(reference_round_trip, monkeypatch, capsys, provider, build):
+    accession = "GCA_123456789.1"
+    release = "2026-07"
+    member = "geneset/genes.gtf.bgz"
+    root = "GCA/123/456/789/1"
+    builds = {provider: {build: {"paths": {"genebuild": f"{root}/{provider}/{build}/{member}"}}}
+              for provider, build in (("ensembl", "2026_03"), ("refseq", "2026_04"))}
+    catalogue = Catalogue({
+        "https://www.ensembl.org/api/search/genomes/v3": {"matches": [], "meta": {"total_hits": 0}},
+        f"{ensembl.INTEGRATED}/{release}.csv": (
+            "assembly_accession,assembly_name,annotation_provider,geneset_updated,status\n"
+            f"{accession},Display name,ensembl,2026-03-05,New\n"
+            f"{accession},Display name,refseq,2026-04-05,New\n"
+        ),
+        f"{ensembl.ORGANISMS}/species.json": {"species": {"Felis_catus": {
+            "scientific_name": "Felis catus", "taxid": 9685,
+            "assemblies": {accession: {"name": "Display name", "genebuild_providers": builds}},
+        }}},
+    })
+    source = {"kind": "reference", "provider": "ensembl", "release": release, "assembly": accession,
+              "annotation_provider": provider, "build": build, "member": member}
+    query = f"ensembl:{release}/{accession}"
+    source_arg = f"{query}/{provider}/{build}"
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(catalogue))
+    assert cli.main(["search", query, "--file", member]) == 0
+    result = capsys.readouterr()
+    assert result.err == ""
+    rows = list(DictReader(result.out.splitlines(), delimiter="\t"))
+    assert {(row["source"], row["file"], row["assembly"]) for row in rows} == {
+        (f"{query}/refseq/2026_04", member, "Display name"), (f"{query}/ensembl/2026_03", member, "Display name"),
+    }
+    assert cli.main(["add", query, "--file", member]) == 2
+    capsys.readouterr()
+    row = reference_round_trip(catalogue, source_arg, source_arg, source)
+    assert row["assembly"] == "Display name"

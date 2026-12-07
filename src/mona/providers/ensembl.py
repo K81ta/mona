@@ -9,7 +9,7 @@ from . import (
     catalog_text,
     checksums,
     file_format,
-    inventory_member_url,
+    inventory_member_location,
     make_row,
     metadata_matches,
     normalized,
@@ -33,9 +33,9 @@ def _json(client, url, expected, params=None):
     try:
         result = client.get(url, params=params).json()
     except ValueError as exc:
-        raise DataError(f"Invalid JSON from {url}") from exc
+        raise DataError("Invalid JSON from Ensembl") from exc
     if not isinstance(result, expected):
-        raise DataError(f"Unexpected catalogue structure at {url}")
+        raise DataError("Unexpected Ensembl catalogue structure")
     return result
 
 
@@ -82,7 +82,7 @@ def _legacy(client, spec, release, query):
             document = catalog_text(client, url)
             if not document:
                 continue
-            for filename, checksum in checksums(document, url, bsd=True).items():
+            for filename, checksum in checksums(document, url, bsd=True, diagnostic=spec.get("diagnostic")).items():
                 if filename.lower().startswith("readme"):
                     continue
                 row = make_row(metadata, root, f"{directory}/{filename}", checksum)
@@ -127,15 +127,17 @@ def _indexed_assembly(client, spec, release, query, *, identity=None, member=Non
                 continue
             root = hit["ftp_url"].replace("http://", "https://", 1).rstrip("/")
             if not root.startswith(ORGANISMS + "/"):
-                raise DataError(f"Unexpected Ensembl FTP root: {root}")
+                raise DataError(f"Unexpected Ensembl FTP root for release {release}")
             path = safe_relative(root.removeprefix(ORGANISMS + "/")).split("/")
             if len(path) != 7 or not re.fullmatch(r"GC[AF]/\d{3}/\d{3}/\d{3}/\d+/[^/]+/\d{4}_\d{2}", "/".join(path)):
-                raise DataError(f"Unexpected Ensembl FTP root: {root}")
+                raise DataError(f"Unexpected Ensembl FTP root for release {release}")
             source, first, second, third, revision, provider, version = path
             accession = f"{source}_{first}{second}{third}.{revision}"
             if accession != assembly["accession_id"]:
                 raise DataError(f"Ensembl FTP root does not match assembly {assembly['accession_id']}")
             if identity is not None and (provider, version) != (identity["annotation_provider"], identity["build"]):
+                continue
+            if "annotation_provider" in spec and (provider, version) != (spec["annotation_provider"], spec["build"]):
                 continue
             metadata = {"provider": "ensembl", "release": release, "assembly": assembly["name"],
                         "species": hit["scientific_name"], "taxon": int(hit["taxonomy_id"]),
@@ -164,9 +166,9 @@ def _indexed_assembly(client, spec, release, query, *, identity=None, member=Non
                 document = catalog_text(client, checksum_url)
                 if document is None:
                     continue
-                for filename, digest in checksums(document, checksum_url).items():
-                    if member is not None and f"{folder}/{filename}" != member:
-                        continue
+                target = member.removeprefix(f"{folder}/") if member is not None else None
+                for filename, digest in checksums(document, checksum_url, diagnostic=spec.get("diagnostic"),
+                                                  member=target).items():
                     row = make_row(metadata, root, f"{folder}/{filename}", digest)
                     row.update(checksum_url=checksum_url, checksum_member=filename)
                     if "format" in spec and row["format"] != file_format("f." + str(spec["format"])):
@@ -203,6 +205,8 @@ def _calendar(client, spec, release, query, *, identity=None, member=None):
         provider = item["annotation_provider"].lower()
         if identity is not None and (accession, provider) != (identity["assembly"], identity["annotation_provider"]):
             continue
+        if "annotation_provider" in spec and provider != spec["annotation_provider"]:
+            continue
         assembly_names = (accession, item.get("assembly_name", ""),
                           item.get("assembly_name", "").split(".p")[0])
         if "assembly" in spec and normalized(spec["assembly"]) not in map(normalized, assembly_names):
@@ -226,6 +230,8 @@ def _calendar(client, spec, release, query, *, identity=None, member=None):
                     continue
                 version = max(versions)
                 if identity is not None and version != identity["build"]:
+                    continue
+                if "build" in spec and version != spec["build"]:
                     continue
                 metadata = {"provider": "ensembl", "release": release,
                             "taxon": int(organism["taxid"]), "species": organism["scientific_name"],
@@ -255,7 +261,13 @@ def _calendar(client, spec, release, query, *, identity=None, member=None):
                             continue
                     elif parts[7] not in ("genome", "geneset"):
                         continue
-                    safe_relative(path)
+                    try:
+                        safe_relative(path)
+                    except DataError:
+                        if (diagnostic := spec.get("diagnostic")) is None:
+                            raise
+                        diagnostic(f"ignoring unsafe catalogue path in Ensembl release {release}")
+                        continue
                     directory = ORGANISMS + "/" + "/".join(parts[:7])
                     row = make_row(metadata, directory, "/".join(parts[7:]))
                     if "format" in spec and row["format"] != file_format("f." + str(spec["format"])):
@@ -285,7 +297,7 @@ def search(client, spec, query=None):
             return _calendar(client, spec, release, query)
         return []
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
-        raise DataError(f"Invalid Ensembl catalogue for release {release}: {exc}") from exc
+        raise DataError(f"Invalid Ensembl catalogue for release {release}") from exc
 
 
 class _FreshCatalogue:
@@ -310,17 +322,17 @@ def locate(client, source, member):
                 assemblies = {record[2] for record in _archived_genomes(fresh, release) if record[0] == species}
                 if assemblies != {assembly}:
                     return None
-                return inventory_member_url(fresh, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
-                                            member.removeprefix(directory + "/"), bsd=True)
+                return inventory_member_location(fresh, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
+                                                 member.removeprefix(directory + "/"), bsd=True)
         return None
     try:
         matches = _calendar(fresh, {"assembly": source["assembly"]}, release, None, identity=source, member=member)
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
-        raise DataError(f"Invalid Ensembl catalogue for release {release}: {exc}") from exc
+        raise DataError(f"Invalid Ensembl catalogue for release {release}") from exc
     if not matches:
         return None
     if len(matches) != 1:
         raise DataError(f"Ambiguous Ensembl member {member} in release {release}")
     row = matches[0]
-    return inventory_member_url(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]),
-                                unavailable=row["url"] if "checksum_member" not in row else None)
+    return inventory_member_location(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]),
+                                     unavailable=row["url"] if "checksum_member" not in row else None)

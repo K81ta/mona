@@ -1,9 +1,14 @@
+import hashlib
+from contextlib import nullcontext
+from csv import DictReader
+
 import httpx
 import pytest
 
-from mona.models import DataError
+from mona import cli
+from mona.models import DataError, read_lock, read_manifest
 from mona.planner import expand
-from mona.providers import ProviderClient, ncbi
+from mona.providers import LocatedSource, ProviderClient, ncbi
 
 REF = "GCF_002263795.3"
 OLD = "GCF_002263795.1"
@@ -118,7 +123,9 @@ def test_constraints_are_conjunctive(filters):
 def test_wrong_source_and_absent_archive_do_not_fall_back():
     assert ncbi.search(Client({}), {"provider": "ncbi_genbank", "assembly": REF}) == []
     url = f"{ncbi.FTP}/annotation_releases/9913/{ANN}/"
-    client = Client({api("accession", REF): {"reports": [report(REF)]}, url: 404})
+    item = report(REF)
+    item["annotation_info"]["name"] = REF + "-RS_2026_11"
+    client = Client({api("accession", REF): {"reports": [item]}, url: 404})
     assert ncbi.search(client, {"provider": "ncbi_refseq", "annotation": ANN}) == []
 
 
@@ -176,7 +183,7 @@ def test_implicit_refseq_annotation_selects_official_archived_distribution():
     assert entry["out"] == "data/ncbi_refseq/" + member
     assert source == {"kind": "reference", "provider": "ncbi_refseq", "assembly": REF,
                       "annotation": ANN, "member": member}
-    assert provider.locate_source(source) == archive + member
+    assert provider.locate_source(source) == LocatedSource(archive + member, checksum=f"md5:{SUM}")
 
 
 def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutable_path():
@@ -192,7 +199,7 @@ def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutab
     entry, = expand("reference", spec, resolve=provider.resolve)
     source = entry["source"]
     assert source["annotation"] == ANN
-    assert provider.locate_source(source) == parent + assembly + member
+    assert provider.locate_source(source) == LocatedSource(parent + assembly + member, checksum=f"md5:{SUM}")
     reports["reports"][0]["annotation_info"]["name"] = REF + "-RS_2026_11"
     with pytest.raises(DataError, match="has no public location"):
         provider.locate_source(source)
@@ -205,9 +212,63 @@ def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory()
     routes = {parent: index(moved, f"{GEN[:-1]}5_OTHER/"), **catalog(parent + moved, member)}
     provider = ProviderClient(Client(routes))
     source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
-    assert provider.locate_source(source) == parent + moved + member
+    assert provider.locate_source(source) == LocatedSource(parent + moved + member, checksum=f"md5:{SUM}")
     with pytest.raises(DataError, match="has no public location"):
         provider.locate_source(source | {"member": "elsewhere/chr1.fna.gz"})
+
+
+@pytest.mark.parametrize("mode", [[], ["--update"]])
+def test_genbank_sync_verifies_published_sha256(tmp_path, monkeypatch, capsys, mode):
+    from mona import fetcher, operations
+
+    parent = f"{ncbi.FTP}/GCA/002/263/795/"
+    directory = f"{GEN}_ARS-UCD2.0/"
+    url = parent + directory
+    member = "segments/chr1.fna.gz"
+    inventory = "sha256checksums.txt"
+    expected = b"right"
+    delivered = b"wrong"
+    digest = hashlib.sha256(expected).hexdigest()
+    item = report(GEN)
+    del item["annotation_info"]
+    client = Client({
+        api("accession", GEN): {"reports": [item]},
+        parent: index(directory),
+        url: index("segments/", inventory),
+        url + inventory: f"{digest.upper()} *./{member}\n",
+    })
+    transfers = []
+
+    def download(request):
+        assert str(request.url) == url + member
+        transfers.append(str(request.url))
+        return httpx.Response(200, stream=httpx.ByteStream(delivered),
+                              headers={"Content-Length": str(len(delivered))})
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(client))
+    monkeypatch.setattr(operations, "MetadataClient", lambda **kwargs: nullcontext(client))
+    monkeypatch.setattr(fetcher, "_http_client", lambda *args, **kwargs: httpx.Client(
+        transport=httpx.MockTransport(download),
+    ))
+    out = "chr1.fna.gz"
+    assert cli.main(["add", f"genbank:{GEN}", "--file", member, "--out", out]) == 0
+    source = read_manifest(tmp_path / "mona.toml")[out]
+    assert source == {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
+    assert ProviderClient(client).locate_source(source) == LocatedSource(url + member, checksum=f"sha256:{digest}")
+    assert not transfers
+
+    assert cli.main(["sync", *mode]) == 1
+    assert "Transfer checksum mismatch: expected sha256:" in capsys.readouterr().err
+    assert not (tmp_path / out).exists()
+    assert not (tmp_path / "mona.lock").exists()
+    assert not list(tmp_path.rglob(".mona-stage-*"))
+
+    delivered = expected
+    assert cli.main(["sync", *mode]) == 0
+    assert (tmp_path / out).read_bytes() == expected
+    assert read_lock(tmp_path / "mona.lock") == {out: {"size_bytes": len(expected), "sha256": digest}}
+    assert transfers == [url + member] * 2
 
 
 def test_renewal_rejects_same_exact_member_in_multiple_assembly_directories():
@@ -227,3 +288,94 @@ def test_invalid_datasets_response_is_runtime_error(body):
     client = Client({api("accession", REF): body})
     with pytest.raises(DataError, match="NCBI"):
         ncbi.search(client, {"provider": "ncbi_refseq", "assembly": REF})
+
+
+def test_refseq_search_round_trip_with_annotation_archive_404(tmp_path, monkeypatch, capsys):
+    parent = f"{ncbi.FTP}/GCF/002/263/795/"
+    directory = f"{REF}_ARS-UCD2.0/"
+    fasta = f"{REF}_ARS-UCD2.0_genomic.fna.gz"
+    gff = f"{REF}_ARS-UCD2.0_genomic.gff.gz"
+    archive = f"{ncbi.FTP}/annotation_releases/9913/{ANN}/"
+    item = report(REF)
+    client = Client({api("accession", REF): {"reports": [item]}, parent: index(directory),
+                     **catalog(parent + directory, fasta, gff), archive: 404})
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(client))
+    monkeypatch.chdir(tmp_path)
+    unqualified = f"refseq:{REF}"
+    qualified = f"{unqualified}@{ANN}"
+    fasta_source = {"kind": "reference", "provider": "ncbi_refseq", "assembly": REF, "member": fasta}
+    gff_source = fasta_source | {"member": gff, "annotation": ANN}
+
+    assert cli.main(["search", qualified, "--file", gff]) == 0
+    result = capsys.readouterr()
+    assert result.err == ""
+    row, = DictReader(result.out.splitlines(), delimiter="\t")
+    assert (row["source"], row["file"]) == (qualified, gff)
+    assert archive in [url for url, _ in client.calls]
+    assert parent + directory in [url for url, _ in client.calls]
+
+    assert cli.main(["search", unqualified, "--file", fasta, "--file", gff]) == 0
+    rows = list(DictReader(capsys.readouterr().out.splitlines(), delimiter="\t"))
+    assert {(row["source"], row["file"]) for row in rows} == {(unqualified, fasta), (qualified, gff)}
+    assert cli.main(["add", unqualified, "--file", fasta, "--file", gff, "--out-dir", "data"]) == 0
+    assert cli.main(["add", "replace.gz"]) == 0
+    manifest = tmp_path / "mona.toml"
+    expected = {f"data/{fasta}": fasta_source, f"data/{gff}": gff_source}
+    for row in rows:
+        member = row["file"]
+        selection = [row["source"], "--file", member]
+        assert cli.main(["add", *selection, "--out", f"roundtrip/{member}"]) == 0
+        assert cli.main(["replace", "replace.gz", *selection]) == 0
+        source = expected[f"data/{member}"]
+        expected.update({f"roundtrip/{member}": source, "replace.gz": source})
+        assert read_manifest(manifest) == expected
+
+    original = manifest.read_bytes()
+    assert cli.main(["add", unqualified, "--file", fasta, "--file", gff, "--out-dir", "data"]) == 2
+    assert manifest.read_bytes() == original
+    item["annotation_info"]["name"] = REF + "-RS_2026_11"
+    assert cli.main(["add", qualified, "--file", gff, "--out", "must-not-exist.gz"]) == 2
+    assert manifest.read_bytes() == original
+
+
+def test_search_round_trip_for_genbank(tmp_path, monkeypatch, capsys):
+    parent = f"{ncbi.FTP}/GCA/002/263/795/"
+    directory = f"{GEN}_ARS-UCD2.0/"
+    member = f"{GEN}_ARS-UCD2.0_genomic.fna.gz"
+    item = report(GEN)
+    del item["annotation_info"]
+    client = Client({api("accession", GEN): {"reports": [item]}, parent: index(directory),
+                     **catalog(parent + directory, member)})
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(client))
+    monkeypatch.chdir(tmp_path)
+    target = f"genbank:{GEN}"
+    assert cli.main(["search", target, "--file", member]) == 0
+    result = capsys.readouterr()
+    assert result.err == ""
+    row, = DictReader(result.out.splitlines(), delimiter="\t")
+    assert (row["source"], row["file"]) == (target, member)
+    selection = [row["source"], "--file", row["file"]]
+    assert cli.main(["add", *selection, "--out", "added.fna.gz"]) == 0
+    assert cli.main(["add", "local.fna.gz"]) == 0
+    assert cli.main(["replace", "local.fna.gz", *selection]) == 0
+    source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
+    assert read_manifest(tmp_path / "mona.toml") == {"added.fna.gz": source, "local.fna.gz": source}
+
+
+def test_refseq_add_rejects_ambiguous_destinations(tmp_path, monkeypatch):
+    parent = f"{ncbi.FTP}/GCF/002/263/795/"
+    first, second = f"{REF}_FIRST/", f"{REF}_SECOND/"
+    shared, unique = "shared.fna.gz", "unique.fna.gz"
+    client = Client({api("accession", REF): {"reports": [report(REF)]}, parent: index(first, second),
+                     **catalog(parent + first, shared, unique), **catalog(parent + second, shared)})
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kwargs: nullcontext(client))
+    monkeypatch.chdir(tmp_path)
+    target = f"refseq:{REF}"
+    manifest = tmp_path / "mona.toml"
+    for selectors in ([], ["--file", shared], ["--glob", "*.fna.gz"]):
+        assert cli.main(["add", target, *selectors]) == 2
+        assert not manifest.exists()
+    assert cli.main(["add", target, "--file", unique]) == 0
+    assert read_manifest(manifest) == {f"data/ncbi_refseq/{unique}": {
+        "kind": "reference", "provider": "ncbi_refseq", "assembly": REF, "member": unique,
+    }}

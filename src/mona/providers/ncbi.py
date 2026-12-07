@@ -8,7 +8,15 @@ from urllib.parse import quote, unquote
 import httpx
 
 from ..models import DataError
-from . import checksums, file_format, inventory_member_url, make_row, private_get
+from . import (
+    LocatedSource,
+    checksums,
+    file_format,
+    inventory_member_location,
+    make_row,
+    private_get,
+    safe_relative,
+)
 
 API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 FTP = "https://ftp.ncbi.nlm.nih.gov/genomes/all"
@@ -16,6 +24,7 @@ ACCESSION = re.compile(r"GC[AF]_\d{9}(?:\.\d+)?", re.IGNORECASE)
 MODERN = re.compile(r"(GCF_\d{9}\.\d+)-(RS_\d{4}_\d{2}(?:_\d+)?)", re.IGNORECASE)
 NUMERIC = re.compile(r"\d+(?:\.\d+)?")
 SOURCE = {"ncbi_refseq": ("GCF", "refseq"), "ncbi_genbank": ("GCA", "genbank")}
+_CHECKSUM_FILES = (("md5checksums.txt", "md5"), ("sha256checksums.txt", "sha256"))
 
 
 def _safe_path(path):
@@ -83,7 +92,7 @@ def _reports(client, resource, value, source, *, historical=False, text=None, fr
         if not isinstance(doc, dict):
             raise DataError(f"Invalid NCBI Datasets response at {url}")
         if "error" in doc:
-            raise DataError(f"NCBI Datasets: {doc.get('message', doc['error'])}")
+            raise DataError(f"NCBI Datasets reported an error at {url}")
         reports = doc.get("reports", [])
         if not isinstance(reports, list):
             raise DataError(f"Invalid NCBI Datasets reports at {url}")
@@ -174,14 +183,26 @@ def _directories(client, accession, taxon, species, annotation, *, fresh=False):
             yield f"{parent}{quote(name, safe='')}/", release if annotation else ""
 
 
-def _files(client, url):
+def _files(client, url, *, diagnostic=None):
     entries = _index(client, url)
     if not entries:
         return
-    files = {name: "" for name, directory in entries if not directory}
-    if "md5checksums.txt" in files:
-        manifest = url + "md5checksums.txt"
-        files.update(checksums(client.get(manifest).text, manifest))
+    files = {}
+    for name, directory in entries:
+        if directory:
+            continue
+        try:
+            safe_relative(name)
+        except DataError:
+            if diagnostic is None:
+                raise
+            diagnostic("ignoring an unsafe NCBI catalogue path")
+            continue
+        files[name] = ""
+    inventories = [(name, algorithm) for name, algorithm in _CHECKSUM_FILES if name in files]
+    for name, algorithm in inventories:
+        manifest = url + name
+        files.update(checksums(client.get(manifest).text, manifest, algorithm=algorithm, diagnostic=diagnostic))
     yield from sorted(files.items())
 
 
@@ -196,6 +217,22 @@ def _distribution(accession, annotation):
     return f"annotation:{accession}:{annotation}" if annotation else f"assembly:{accession}"
 
 
+def _catalogue_files(client, accession, taxon, species, annotation, latest, diagnostic):
+    members = set()
+    for url, archive_id in _directories(client, accession, taxon, species, annotation):
+        for path, checksum in _files(client, url, diagnostic=diagnostic):
+            members.add(path)
+            yield url, archive_id, path, checksum
+
+    # Retain the annotation identity when its public copy lives only in the
+    # assembly catalogue. This must match the fallback used by locate().
+    if accession.startswith("GCF_") and annotation and (_archive_id(annotation, accession, species) or annotation) == latest:
+        for url, _ in _directories(client, accession, taxon, species, ""):
+            for path, checksum in _files(client, url, diagnostic=diagnostic):
+                if path not in members:
+                    yield url, latest, path, checksum
+
+
 def search(client, spec, query=None):
     provider = spec["provider"]
     prefix, source = SOURCE[provider]
@@ -205,6 +242,7 @@ def search(client, spec, query=None):
     requested_annotation = str(spec.get("annotation", query if MODERN.fullmatch(query) else ""))
     scoped = any(spec.get(k) for k in ("assembly", "taxon", "species", "annotation"))
     filter_query = bool(query) and (scoped or ACCESSION.match(query))
+    diagnostic = spec.get("diagnostic")
     rows = []
     visited = set()
     for report in _catalog(client, spec, query, source):
@@ -234,38 +272,39 @@ def search(client, spec, query=None):
         archive = requested_annotation
         if provider == "ncbi_genbank" and requested_annotation in (latest, latest_name):
             archive = ""
-        for url, archive_id in _directories(client, accession, taxon, species, archive):
-            annotation_files = None
-            for path, checksum in _files(client, url):
-                fmt = file_format(path)
-                ext = PurePosixPath(path.removesuffix(".gz")).suffix.lstrip(".").lower()
-                if requested_format and requested_format not in (fmt, ext):
-                    continue
-                annotation = archive_id or (latest if _annotation_file(path) else "")
-                if requested_annotation and not annotation:
-                    continue
-                # Datasets already matched unscoped taxonomic names and free-text terms.
-                terms = (taxon, *names, *aliases, annotation, release)
-                match_metadata = any(_norm(query) in _norm(v) for v in terms if v)
-                if filter_query and not match_metadata and _norm(query) not in _norm(path):
-                    continue
-                member_url = url
-                if annotation and not archive_id and provider == "ncbi_refseq":
-                    if annotation_files is None:
-                        annotation_files = {}
-                        for directory, _ in _directories(client, accession, taxon, species, annotation):
-                            for member, digest in _files(client, directory):
-                                previous = annotation_files.setdefault(member, (directory, digest))
-                                if previous != (directory, digest):
-                                    raise DataError(f"Ambiguous NCBI member {member} in {annotation}")
-                    member_url, checksum = annotation_files.get(path, (url, checksum))
-                metadata = {
-                    "unit": _distribution(accession, annotation), "provider": provider,
-                    "taxon": taxon, "species": species, "assembly": accession,
-                    "release": release, "annotation": annotation,
-                }
-                row = make_row(metadata, member_url.rstrip("/"), path, checksum)
-                rows.append(row)
+        annotation_files = None
+        for url, archive_id, path, checksum in _catalogue_files(
+            client, accession, taxon, species, archive, latest, diagnostic,
+        ):
+            fmt = file_format(path)
+            ext = PurePosixPath(path.removesuffix(".gz")).suffix.lstrip(".").lower()
+            if requested_format and requested_format not in (fmt, ext):
+                continue
+            annotation = archive_id or (latest if _annotation_file(path) else "")
+            if requested_annotation and not annotation:
+                continue
+            # Datasets already matched unscoped taxonomic names and free-text terms.
+            terms = (taxon, *names, *aliases, annotation, release)
+            match_metadata = any(_norm(query) in _norm(v) for v in terms if v)
+            if filter_query and not match_metadata and _norm(query) not in _norm(path):
+                continue
+            member_url = url
+            if annotation and not archive_id and provider == "ncbi_refseq":
+                if annotation_files is None:
+                    annotation_files = {}
+                    for directory, _ in _directories(client, accession, taxon, species, annotation):
+                        for member, digest in _files(client, directory, diagnostic=diagnostic):
+                            previous = annotation_files.setdefault(member, (directory, digest))
+                            if previous != (directory, digest):
+                                raise DataError(f"Ambiguous NCBI member {member} in {annotation}")
+                member_url, checksum = annotation_files.get(path, (url, checksum))
+            metadata = {
+                "unit": _distribution(accession, annotation), "provider": provider,
+                "taxon": taxon, "species": species, "assembly": accession,
+                "release": release, "annotation": annotation,
+            }
+            row = make_row(metadata, member_url.rstrip("/"), path, checksum)
+            rows.append(row)
     return rows
 
 
@@ -274,13 +313,16 @@ def _locate_in_directories(client, directories, member):
     for url, _ in directories:
         entries, final = _index_snapshot(client, url, fresh=True)
         listed = {name for name, directory in entries if not directory}
-        if "md5checksums.txt" in listed:
-            member_url = inventory_member_url(client, final + "md5checksums.txt", member)
-            if member_url is not None:
-                locations.add(member_url)
+        for name, algorithm in reversed(_CHECKSUM_FILES):
+            if name not in listed:
                 continue
-        if member in listed:
-            locations.add(final + quote(member))
+            location = inventory_member_location(client, final + name, member, algorithm=algorithm)
+            if location is not None:
+                locations.add(location)
+                break
+        else:
+            if member in listed:
+                locations.add(LocatedSource(final + quote(member)))
     if len(locations) > 1:
         raise DataError(f"Ambiguous NCBI member {member}")
     return next(iter(locations), None)
@@ -302,11 +344,11 @@ def locate(client, identity, member):
             raise DataError(f"Conflicting NCBI assembly records for {accession}")
         organism = reports[0].get("organism", {})
         taxon, species = organism.get("tax_id"), organism.get("organism_name", "")
-        url = _locate_in_directories(
+        location = _locate_in_directories(
             client, _directories(client, accession, taxon, species, annotation, fresh=True), member
         )
-        if url:
-            return url
+        if location is not None:
+            return location
         # Some files are present only in the current assembly directory. Reuse
         # that location only while it still belongs to the selected annotation.
         latest = reports[0].get("annotation_info", {}).get("name") or ""

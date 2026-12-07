@@ -1,10 +1,13 @@
+import hashlib
+from csv import DictReader
+
 import httpx
 import pytest
 
 from mona.http import MetadataClient
-from mona.models import DataError, SpecError
+from mona.models import DataError, SpecError, read_manifest
 from mona.planner import expand
-from mona.providers import ProviderClient, reads
+from mona.providers import LocatedSource, ProviderClient, reads
 
 MD5 = "ab" * 16
 
@@ -173,7 +176,9 @@ def test_original_submitted_file_and_public_access(run):
     )["files"][0]
     assert file == {"kind": "reads", "archive": "ncbi", "run": run, "distribution": "submitted",
                     "member": "reads.fq.gz"}
-    assert provider.locate_source(file).endswith("/reads.fq.gz.1")
+    location = provider.locate_source(file)
+    assert location.url.endswith("/reads.fq.gz.1")
+    assert (location.size_bytes, location.checksum) == (42, f"md5:{MD5}")
 
 
 @pytest.mark.parametrize("http_status,other_missing", [(403, False), (200, True)])
@@ -247,7 +252,9 @@ def test_signed_normalized_sdl_is_located_fresh_by_exact_identity():
             )
         )
         provider = ProviderClient(uncached)
-        assert provider.locate_source(source) == "https://host/source?token=new"
+        location = provider.locate_source(source)
+        assert location == LocatedSource("https://host/source?token=new", size, f"md5:{MD5}")
+        assert "token" not in repr(location)
         with pytest.raises(DataError, match="no unique public location"):
             provider.locate_source(source | {"member": "SRR1.sra"})
 
@@ -268,7 +275,7 @@ def test_sdl_picks_stable_anonymous_url():
     provider = ProviderClient(client_for(handler))
     file, = provider.resolve("reads", "p", {"accession": "SRR1", "distribution": "sra"})["files"]
     assert "url" not in file
-    assert provider.locate_source(file) == "https://host/permanent"
+    assert provider.locate_source(file) == LocatedSource("https://host/permanent", 123, f"md5:{MD5}")
 
 
 def test_shared_experiment_and_unresolved_geo_relationships():
@@ -315,7 +322,7 @@ def test_no_public_runs_is_distinct_from_unavailable_distribution(monkeypatch, c
     from mona import cli
 
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(lambda request: []))
-    assert cli.main(["search", "reads", "SRP1", "--distribution", "submitted"]) == 2
+    assert cli.main(["search", "reads:SRP1@submitted"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "No public runs for: SRP1" in captured.err
@@ -347,7 +354,7 @@ def test_malformed_sdl_command_exit(monkeypatch, capsys, payload, field):
         return payload
 
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
-    assert cli.main(["search", "reads", "SRR1", "--distribution", "sra"]) == 1
+    assert cli.main(["search", "reads:SRR1@sra"]) == 1
     error = capsys.readouterr().err
     assert field in error and "SRR1" in error and "Traceback" not in error
 
@@ -365,7 +372,7 @@ def test_malformed_ena_command_exit(monkeypatch, capsys, field, value):
         "MetadataClient",
         lambda **kw: client_for(lambda req: [malformed]),
     )
-    assert cli.main(["search", "reads", "SRR1", "--distribution", "ena_fastq"]) == 1
+    assert cli.main(["search", "reads:SRR1@ena_fastq"]) == 1
     error = capsys.readouterr().err
     assert f"{field} for SRR1" in error
     assert "signature=private" not in error
@@ -396,28 +403,85 @@ def test_upstream_catalog_failure_exits_one(monkeypatch, capsys, distribution, s
         return [row()] if distribution != "ena_fastq" and request.url.path.endswith("filereport") else status
 
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
-    assert cli.main(["search", "reads", "SRR1", "--distribution", distribution]) == 1
+    assert cli.main(["search", f"reads:SRR1@{distribution}"]) == 1
     assert str(status) in capsys.readouterr().err
 
-@pytest.mark.parametrize("filtered", [True, False])
-def test_search_reports_partial_study_without_hiding_rows(monkeypatch, capsys, filtered):
+def test_search_round_trip_for_single_run(tmp_path, monkeypatch, capsys):
     from mona import cli
 
+    monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(lambda request: [pair()]))
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["search", "reads:SRR1"]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    rows = list(DictReader(output.out.splitlines(), delimiter="\t"))
+    assert {record["file"] for record in rows} == {"R1.fastq.gz", "R2.fastq.gz"}
+    expected = {"base.fq": {"kind": "local"}}
+    assert cli.main(["add", "base.fq"]) == 0
+    for record in rows:
+        member = record["file"]
+        assert record["source"] == "reads:SRR1@ena_fastq"
+        assert record["checksum"] == f"md5:{MD5}"
+        assert record["status"] == "ok"
+        selection = [record["source"], "--file", member]
+        assert cli.main(["add", *selection, "--out", member]) == 0
+        assert cli.main(["replace", "base.fq", *selection]) == 0
+        source = {"kind": "reads", "archive": "ena", "distribution": "ena_fastq", "run": "SRR1", "member": member}
+        expected.update({member: source, "base.fq": source})
+        assert read_manifest(tmp_path / "mona.toml") == expected
+
+
+@pytest.mark.parametrize("qualifier", ["", "@ena_fastq"])
+def test_partial_geo_search_reports_unavailable_and_round_trips_valid_files(tmp_path, monkeypatch, capsys, qualifier):
+    from mona import cli
+
+    soft = {
+        "self": "!Series_sample_id = GSM1\n!Series_sample_id = GSM2",
+        "gsm": "^SAMPLE = GSM1\n!Sample_relation = SRA: SRX1\n^SAMPLE = GSM2\n!Sample_relation = SRA: SRX2",
+    }
+
     def handler(request):
-        if request.url.path.endswith("filereport"):
-            return [pair(), row("ERR2")]
-        return 404
+        params = request.url.params
+        if request.url.path.endswith("acc.cgi"):
+            assert params["acc"] == "GSE1"
+            return soft[params["targ"]]
+        assert request.url.path.endswith("filereport")
+        return {
+            "SRX1": [pair()], "SRX2": [row("ERR2", "SRX2")], "SRR1": [pair()],
+        }[params["accession"]]
 
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
-    args = ["search", "reads", "SRP1"]
-    if filtered:
-        args.extend(["--distribution", "ena_fastq"])
-    assert cli.main(args) == 0
+    monkeypatch.chdir(tmp_path)
+    target = f"reads:GSE1{qualifier}"
+    assert cli.main(["search", target]) == 2
     captured = capsys.readouterr()
-    assert captured.out.splitlines()[0] == "accession\trun\texperiment\tsample\tgeo_sample\tarchive\tdistribution\tfile\tsize_bytes\tchecksum\tstatus"
-    assert f"SRP1\tSRR1\tSRX1\tSRS1\t\tena\tena_fastq\tR2.fastq.gz\t110\tmd5:{MD5}\tok" in captured.out
-    assert "SRP1\tERR2\tSRX1\t\t\t\tena_fastq\t\t\t\tunavailable" in captured.out
-    assert "No public ena_fastq files for: ERR2" in captured.err
+    rows = list(DictReader(captured.out.splitlines(), delimiter="\t"))
+    assert {record["file"] for record in rows} == {"SRR1/R1.fastq.gz", "SRR1/R2.fastq.gz"}
+    assert {record["source"] for record in rows} == {"reads:SRR1@ena_fastq"}
+    assert {record["status"] for record in rows} == {"ok"}
+    assert "ERR2" not in captured.out
+    assert "ERR2" in captured.err
+    assert cli.main(["add", target]) == 2
+    assert not (tmp_path / "mona.toml").exists()
+    capsys.readouterr()
+
+    options = ["--file", "SRR1/R1.fastq.gz", "--glob", "R2.fastq.gz"]
+    assert cli.main(["search", target, *options]) == 0
+    assert list(DictReader(capsys.readouterr().out.splitlines(), delimiter="\t")) == rows
+    assert cli.main(["add", target, *options, "--out-dir", "geo"]) == 0
+    assert cli.main(["add", "base.fq"]) == 0
+    expected = {"geo/" + record["file"]: {
+        "kind": "reads", "archive": "ena", "distribution": "ena_fastq", "run": "SRR1",
+        "member": record["file"].split("/", 1)[1],
+    } for record in rows}
+    for record in rows:
+        path = record["file"]
+        selection = [record["source"], "--file", path]
+        assert cli.main(["add", *selection, "--out", f"roundtrip/{path}"]) == 0
+        assert cli.main(["replace", "base.fq", *selection]) == 0
+        source = expected[f"geo/{path}"]
+        expected.update({f"roundtrip/{path}": source, "base.fq": source})
+        assert read_manifest(tmp_path / "mona.toml") == expected
 
 
 def test_files_without_published_digest_remain_resolvable():
@@ -425,6 +489,7 @@ def test_files_without_published_digest_remain_resolvable():
     package = reads.resolve_reads(client, "sample", {"accession": "SRR1", "distribution": "ena_fastq"})
     assert len(package["files"]) == 2
     assert all("checksum" not in file and "size_bytes" not in file for file in package["files"])
+    assert reads.locate_read(client, package["files"][0]) == LocatedSource("https://host/R1.fastq.gz")
 
 
 def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
@@ -450,8 +515,79 @@ def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
     sources = [entry["source"] for entry in entries]
     assert [s["member"] for s in sources] == ["R1.fq.gz", "R2.fq.gz", "unpaired.fq.gz"]
     assert "url" not in sources[0]
-    assert provider.locate_source(sources[0]) == "https://host/moved/R1.fq.gz"
+    assert provider.locate_source(sources[0]) == LocatedSource("https://host/moved/R1.fq.gz", 0, f"md5:{first_md5}")
     assert requests == ["SRP1", "SRR1"]
+
+
+@pytest.mark.parametrize("command", [["sync"], ["sync", "--update"]])
+def test_ena_verifies_each_paired_member_after_catalogue_reorder(command, tmp_path, monkeypatch, capsys):
+    from mona import cli, fetcher, operations
+
+    members = ["R1.fastq.gz", "R2.fastq.gz"]
+    destination = [tmp_path / "data" / "SRR1" / member for member in members]
+    expected = dict(zip(members, [b"first", b"other"], strict=True))
+    actual = expected.copy()
+    transfers = []
+
+    def catalogue(request):
+        accession = request.url.params["accession"]
+        if accession == "SRP1":
+            order, token, directory = members, "declaration-secret", "old"
+        else:
+            assert accession == "SRR1"
+            order, token, directory = list(reversed(members)), "renewed-secret", "moved"
+        return httpx.Response(200, json=[row(
+            fastq_ftp=";".join(f"host/{directory}/{member}?token={token}" for member in order),
+            fastq_md5=";".join(hashlib.md5(expected[member], usedforsecurity=False).hexdigest() for member in order),
+            fastq_bytes=";".join(str(len(expected[member])) for member in order),
+        )])
+
+    def transfer(request):
+        assert request.url.host == "host" and request.url.path.startswith("/moved/")
+        assert request.url.params["token"] == "renewed-secret"
+        member = request.url.path.rsplit("/", 1)[1]
+        transfers.append(member)
+        return httpx.Response(200, stream=httpx.ByteStream(actual[member]))
+
+    def metadata_client(**options):
+        return MetadataClient(transport=httpx.MockTransport(catalogue), **options)
+
+    monkeypatch.setattr(cli, "MetadataClient", metadata_client)
+    monkeypatch.setattr(operations, "MetadataClient", metadata_client)
+    monkeypatch.setattr(fetcher, "_http_client", lambda *args, **kwargs: httpx.Client(
+        transport=httpx.MockTransport(transfer),
+    ))
+    prefix = ["--project", str(tmp_path)]
+    assert cli.main([*prefix, "add", "reads:SRP1", "--out-dir", "data"]) == 0
+    actual[members[1]] = b"wrong"
+    second = destination[1].relative_to(tmp_path).as_posix()
+    assert cli.main([*prefix, *command, second]) == 1
+    assert not destination[1].exists()
+    assert transfers == [members[1]]
+    assert not (tmp_path / "mona.lock").exists()
+    actual[members[1]] = expected[members[1]]
+    transfers.clear()
+    assert cli.main([*prefix, *command]) == 0
+    assert sorted(transfers) == members
+    assert [path.read_bytes() for path in destination] == list(expected.values())
+
+    lock = tmp_path / "mona.lock"
+    previous = lock.read_bytes()
+    destination[1].unlink()
+    actual[members[1]] = b"wrong"
+    assert cli.main([*prefix, "sync", "--update", second]) == 1
+    assert not destination[1].exists()
+    assert transfers[-1] == members[1]
+    assert lock.read_bytes() == previous
+    assert not list(tmp_path.rglob(".mona-stage-*"))
+
+    output = capsys.readouterr()
+    assert "checksum mismatch" in output.err.lower()
+    manifest = (tmp_path / "mona.toml").read_text()
+    assert "checksum" not in manifest and "url" not in manifest
+    for token in ("declaration-secret", "renewed-secret"):
+        assert token not in output.out + output.err + manifest
+        assert token.encode() not in previous
 
 
 def test_ena_transient_url_is_omitted_and_renewed_without_reresolving_study():
@@ -468,7 +604,7 @@ def test_ena_transient_url_is_omitted_and_renewed_without_reresolving_study():
     provider = ProviderClient(client_for(handler))
     entry, = expand("reads", {"accession": "SRP1"}, resolve=provider.resolve)
     assert "url" not in entry["source"]
-    assert provider.locate_source(entry["source"]) == "https://host/R1.fq.gz?token=new"
+    assert provider.locate_source(entry["source"]) == LocatedSource("https://host/R1.fq.gz?token=new")
     assert requests == ["SRP1", "SRR1"]
 
 
@@ -501,7 +637,7 @@ def test_ena_exact_nested_member_is_resolved_fresh_without_fallback(distribution
                           "member": f"lane/{filename}"}
         assert entry["out"] == f"reads/SRR1/lane/{filename}"
         # The same request URL was already read and cached during registration.
-        assert provider.locate_source(source) == f"https://new.example/moved/SRR1/lane/{filename}"
+        assert provider.locate_source(source) == LocatedSource(f"https://new.example/moved/SRR1/lane/{filename}")
         with pytest.raises(DataError, match="no unique public location"):
             provider.locate_source(source)
         with pytest.raises(DataError, match="no unique public location"):
@@ -528,7 +664,7 @@ def test_normalized_sra_rejects_ena_lite_and_filters_expired_sdl_locations():
     file, = expand("reads", spec, resolve=provider.resolve)
     source = file["source"]
     assert source["archive"] == "ncbi" and "url" not in source
-    assert provider.locate_source(source) == "https://host/valid?token=new"
+    assert provider.locate_source(source) == LocatedSource("https://host/valid?token=new", 123, f"md5:{MD5}")
 
 
 def test_metadata_only_sdl_skips_location_lookup_when_run_is_not_public_normalized():
@@ -568,7 +704,7 @@ def test_malformed_distribution_stops_further_requests(
 
     monkeypatch.setattr(cli, "MetadataClient", lambda **kw: client_for(handler))
     monkeypatch.chdir(tmp_path)
-    args = [command, "reads", "SRP1", "--distribution", "submitted"]
+    args = [command, "reads:SRP1@submitted"]
     if command == "add":
         assert cli.main(["init"]) == 0
     assert cli.main(args) == 1

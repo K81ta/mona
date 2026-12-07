@@ -4,10 +4,12 @@ import errno
 import ftplib
 import hashlib
 import os
+import re
 import secrets
 import stat
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from urllib.parse import unquote, urlsplit
@@ -15,7 +17,10 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from . import models
+from .http import HTTP_TIMEOUT, RETRIES, RETRYABLE_STATUS, TRANSIENT_ERRORS, RetryPolicy
 from .models import DataError, SpecError
+from .providers import LocatedSource
+from .providers.zenodo import ZenodoError
 
 _CHUNK = 1024 * 1024
 _TIMEOUT = 30
@@ -23,6 +28,15 @@ _TIMEOUT = 30
 
 class _Cancelled(Exception):
     pass
+
+
+class _ExistingSizeMismatch(DataError):
+    def __init__(self, size, expected):
+        expected_size, digest = expected
+        super().__init__(
+            f"Existing destination conflicts with expected bytes: expected size {expected_size} bytes "
+            f"and SHA-256 {digest}, measured size {size} bytes"
+        )
 
 
 @contextmanager
@@ -137,14 +151,15 @@ def _open_regular(directory, name):
     path, dir_fd = _at(directory, name)
     fd = os.open(path, flags, dir_fd=dir_fd)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise OSError(errno.EINVAL, "Not a regular file", path)
         stream = os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
         raise
     with stream:
-        yield stream
+        yield stream, info.st_size
 
 
 def _stat_regular(directory, name):
@@ -174,9 +189,11 @@ class _Digests:
         return f"{digest.name}:{digest.hexdigest()}"
 
 
-def _read(directory, name, *, checksum=None, stop=None):
-    result = _Digests(checksum)
-    with _open_regular(directory, name) as stream:
+def _read(directory, name, *, checksum=None, stop=None, expected=None):
+    with _open_regular(directory, name) as (stream, size):
+        if expected is not None and size != expected[0]:
+            raise _ExistingSizeMismatch(size, expected)
+        result = _Digests(checksum)
         while chunk := stream.read(_CHUNK):
             _ensure_running(stop)
             result.update(chunk)
@@ -189,9 +206,9 @@ def measure(project, out, *, checksum=None):
     return _measure_final(project, models.project_path(project, out), checksum=checksum)
 
 
-def _measure_final(project, final, *, checksum=None):
+def _measure_final(project, final, *, checksum=None, expected=None):
     with _directory(project, final.parent) as parent:
-        measured = _read(parent, final.name, checksum=checksum)
+        measured = _read(parent, final.name, checksum=checksum, expected=expected)
     _verify_checksum(measured, checksum)
     return measured.identity
 
@@ -217,14 +234,17 @@ def check(project, locked):
     for out, path in paths.items():
         if out in statuses:
             continue
+        expected = _expected(locked[out])
         try:
-            identity = _measure_final(project, path)
+            identity = _measure_final(project, path, expected=expected)
         except (FileNotFoundError, NotADirectoryError):
             status = "missing"
+        except _ExistingSizeMismatch:
+            status = "mismatch"
         except OSError:
             status = "unreadable"
         else:
-            status = "ok" if identity == _expected(locked[out]) else "mismatch"
+            status = "ok" if identity == expected else "mismatch"
         statuses[out] = status
     return [{"out": out, "status": statuses[out], "sha256": record["sha256"]} for out, record in items]
 
@@ -248,26 +268,130 @@ def _validate_url(url):
 
 def _transfer_url(source, locate):
     if source["kind"] == "url":
-        return source["url"]
+        return LocatedSource(source["url"], checksum=source.get("checksum"))
     if locate is None:
         raise DataError("Retrieval failed: no locator for archive member")
     try:
         return locate(source)
+    except ZenodoError:
+        raise
     except (DataError, SpecError, OSError, httpx.HTTPError, httpx.InvalidURL):
         # Locator errors can contain temporary URLs.
         raise DataError("Retrieval failed: cannot locate the declared archive member") from None
 
 
-def _http(url, receive):
-    try:
-        with httpx.stream("GET", url, headers={"Accept-Encoding": "identity"},
-                          follow_redirects=True, timeout=_TIMEOUT) as response:
-            if response.status_code != 200:
-                raise DataError(f"Retrieval failed: HTTP status {response.status_code}")
-            for chunk in response.iter_raw():
-                receive(chunk)
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        raise DataError(f"Retrieval failed: HTTP {type(exc).__name__}") from None
+class _RestartHTTP(Exception):
+    """The staged representation cannot be used for another range request."""
+
+
+def _http_client(retry, stop):
+    def prepare(request):
+        retry.wait(request.url.host)
+        _ensure_running(stop)
+
+    return httpx.Client(follow_redirects=True, timeout=HTTP_TIMEOUT, event_hooks={"request": [prepare]})
+
+
+def _http_representation(response):
+    etag = response.headers.get("ETag", "").strip()
+    # A strong ETag is one quoted opaque value, with no weak-validator prefix.
+    validator = etag if re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]*"', etag) else None
+    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+    return validator, encoding, response.url
+
+
+def _http_content_length(response):
+    raw = response.headers.get("Content-Length")
+    if raw is None:
+        return None
+    if re.fullmatch(r"[0-9]+", raw):
+        return int(raw)
+    raise ValueError("Invalid Content-Length")
+
+
+def _http_range(response, offset, total, representation):
+    content_range = response.headers.get("Content-Range", "")
+    match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)", content_range)
+    if match and _http_representation(response) == representation:
+        try:
+            start, end, length = map(int, match.groups())
+            content_length = _http_content_length(response)
+        except ValueError:
+            pass
+        else:
+            if (start == offset and start <= end < length
+                    and (total is None or total == length)
+                    and (content_length is None or content_length == end - start + 1)):
+                return end + 1, length
+    raise _RestartHTTP("Invalid HTTP range response")
+
+
+def _http(url, receive, reset, *, stop, retry):
+    offset, total, representation = 0, None, None
+    failures = 0
+    with _http_client(retry, stop) as client:
+        while True:
+            _ensure_running(stop)
+            headers = {"Accept-Encoding": "identity"}
+            if offset and representation[0] is not None:
+                headers.update(Range=f"bytes={offset}-", **{"If-Range": representation[0]})
+            elif offset:
+                reset()
+                offset = 0
+            partial = False
+            delay = None
+            try:
+                with client.stream("GET", url, headers=headers) as response:
+                    status = response.status_code
+                    if status in RETRYABLE_STATUS:
+                        problem = f"HTTP status {status}"
+                        delay = retry.delay(failures, response)
+                    else:
+                        if status == 206 and "Range" in headers:
+                            limit, total = _http_range(response, offset, total, representation)
+                            partial = True
+                        elif status == 200:
+                            if offset:
+                                reset()
+                                offset = 0
+                            representation = _http_representation(response)
+                            try:
+                                limit = total = _http_content_length(response)
+                            except ValueError:
+                                raise DataError("Retrieval failed: invalid HTTP Content-Length") from None
+                        elif status == 416 and "Range" in headers:
+                            raise _RestartHTTP("HTTP status 416")
+                        else:
+                            raise DataError(f"Retrieval failed: HTTP status {status}")
+
+                        for chunk in response.iter_raw():
+                            offset += len(chunk)
+                            if partial and offset > limit:
+                                raise _RestartHTTP("Oversized HTTP range response")
+                            receive(chunk)
+                        if limit is not None and offset != limit:
+                            if partial:
+                                raise _RestartHTTP("Truncated HTTP range response")
+                            raise httpx.RemoteProtocolError("Incomplete HTTP response")
+                        if total is None or offset == total:
+                            return
+                        # A valid slice advances the offset and preserves the retry budget.
+                        continue
+            except _RestartHTTP as exc:
+                reset()
+                offset = 0
+                problem = str(exc)
+            except TRANSIENT_ERRORS as exc:
+                if partial:
+                    reset()
+                    offset = 0
+                problem = f"HTTP {type(exc).__name__}"
+            except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
+                raise DataError(f"Retrieval failed: HTTP {type(exc).__name__}") from None
+            if failures == RETRIES:
+                raise DataError(f"Retrieval failed: {problem}")
+            retry.pause(retry.delay(failures) if delay is None else delay)
+            failures += 1
 
 
 def _ftp(parts, receive):
@@ -283,19 +407,34 @@ def _ftp(parts, receive):
         raise DataError(f"Retrieval failed: FTP {type(exc).__name__}") from None
 
 
-def _retrieve(source, locate, stop, *, checksum, write):
+def _retrieve(source, locate, stop, *, expected, stream, retry):
     _ensure_running(stop)
-    url = _transfer_url(source, locate)
-    parts = _validate_url(url)
+    location = _transfer_url(source, locate)
+    parts = _validate_url(location.url)
+    size = location.size_bytes if expected is None else None
+    if size is not None and (type(size) is not int or size < 0):
+        raise DataError("Retrieval failed: invalid transfer size")
+    checksum = location.checksum if expected is None else None
+    if checksum is not None:
+        try:
+            checksum = models.normalize_checksum(checksum, "transfer")
+        except SpecError:
+            raise DataError("Retrieval failed: invalid transfer checksum") from None
     measured = _Digests(checksum)
 
     def receive(chunk):
         _ensure_running(stop)
         try:
-            write(chunk)
+            stream.write(chunk)
         except OSError as exc:
             raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
         measured.update(chunk)
+
+    def reset():
+        nonlocal measured
+        stream.seek(0)
+        stream.truncate()
+        measured = _Digests(checksum)
 
     if parts.scheme == "ftp":
         try:
@@ -303,9 +442,15 @@ def _retrieve(source, locate, stop, *, checksum, write):
         except UnicodeError:
             raise DataError("Retrieval failed: invalid FTP file path encoding") from None
     else:
-        _http(url, receive)
+        _http(location.url, receive, reset, stop=stop, retry=retry)
     _ensure_running(stop)
-    return measured
+    if expected is not None:
+        _verify_identity(measured, expected)
+    else:
+        if size is not None and measured.size != size:
+            raise DataError(f"Transfer size mismatch: expected {size} bytes, measured {measured.size} bytes")
+        _verify_checksum(measured, checksum, transfer=True)
+    return measured.identity
 
 
 def _verify_identity(measured, expected, *, existing=False):
@@ -352,7 +497,13 @@ def _link(source, source_parent, target, target_parent):
         os.link(src, dst, src_dir_fd=source_fd, dst_dir_fd=target_fd, follow_symlinks=False)
 
 
-def _publish(project, out, final, stage, staging_parent, expected, stop):
+@dataclass(frozen=True)
+class _FileResult:
+    identity: tuple[int, str]
+    published: bool = False
+
+
+def _publish(project, out, final, stage, staging_parent, identity, stop):
     if models.project_path(project, out) != final:
         raise DataError("Destination path changed during transfer")
     with _directory(project, final.parent, create=True) as parent:
@@ -360,46 +511,48 @@ def _publish(project, out, final, stage, staging_parent, expected, stop):
         try:
             _link(stage, staging_parent, final.name, parent)
         except FileExistsError:
-            _existing(parent, final.name, expected, stop)
-            return False
-    return True
+            existing = _read(parent, final.name, stop=stop)
+            _verify_identity(existing, identity, existing=True)
+            return _FileResult(existing.identity)
+    return _FileResult(identity, published=True)
 
 
-def _existing(parent, name, expected, stop):
-    if expected is None:
-        _stat_regular(parent, name)
-    else:
-        _verify_identity(_read(parent, name, stop=stop), expected, existing=True)
-
-
-def _is_present(project, final, source, expected, stop):
+def _require_local(project, final):
     try:
         with _directory(project, final.parent) as parent:
-            _existing(parent, final.name, expected, stop)
+            _stat_regular(parent, final.name)
+    except FileNotFoundError:
+        raise DataError("Missing local input: supply the file at this path") from None
+
+
+def _inspect(project, final, source, expected, stop):
+    try:
+        with _directory(project, final.parent) as parent:
+            checksum = source.get("checksum") if expected is None else None
+            measured = _read(parent, final.name, checksum=checksum, stop=stop, expected=expected)
+            if expected is not None:
+                _verify_identity(measured, expected, existing=True)
+            _verify_checksum(measured, checksum)
+            return _FileResult(measured.identity)
     except FileNotFoundError:
         if source["kind"] == "local":
             raise DataError("Missing local input: supply the file at this path") from None
-        return False
-    return True
+        return None
 
 
-def _download(project, out, final, source, expected, locate, stop):
+def _download(project, out, final, source, expected, locate, stop, retry):
     if models.project_path(project, out) != final:
         raise DataError("Destination path changed before transfer")
-    checksum = source.get("checksum") if expected is None else None
     # Stage in the deepest existing destination directory. For nested missing
     # directories, wait for a verified transfer before creating the rest.
     with _directory(project, final.parent, nearest=True) as parent, _stage(parent) as (stage, stream):
-        measured = _retrieve(source, locate, stop, checksum=checksum, write=stream.write)
-        if expected is not None:
-            _verify_identity(measured, expected)
-        _verify_checksum(measured, checksum, transfer=True)
+        identity = _retrieve(source, locate, stop, expected=expected, stream=stream, retry=retry)
         stream.close()
         _ensure_running(stop)
-        return _publish(project, out, final, stage, parent, expected, stop)
+        return _publish(project, out, final, stage, parent, identity, stop)
 
 
-def _parallel(items, action, jobs):
+def _parallel(items, action, jobs, retry):
     if jobs < 1:
         raise SpecError("jobs must be positive")
     stop = Event()
@@ -423,6 +576,7 @@ def _parallel(items, action, jobs):
                     future.result()
             except BaseException:
                 stop.set()
+                retry.cancel()
                 for future in futures:
                     future.cancel()
                 raise
@@ -432,32 +586,34 @@ def _parallel(items, action, jobs):
     return {out: result for (out, _), (result, _) in zip(items, results, strict=True)}
 
 
-def _transfer(project, entries, locked, *, locate, jobs):
+def sync(project, entries, *, locate, jobs=4, retry=None, expected=None, carried=()):
+    """Verify or measure selected entries, then retrieve all missing remote files."""
     project = Path(project).resolve()
     items = sorted(entries.items())
-    paths = models.validate_destinations(entries, project=project)
-
-    def expected(out):
-        return _expected(locked[out]) if locked is not None else None
+    paths = models.validate_destinations(sorted(entries.keys() | set(carried)), project=project)
+    digests = {out: _expected(record) for out, record in (expected or {}).items()}
+    if retry is None:
+        retry = RetryPolicy()
 
     def inspect(out, source, stop):
-        return _is_present(project, paths[out], source, expected(out), stop)
+        return _inspect(project, paths[out], source, digests.get(out), stop)
 
     def download(out, source, stop):
-        return _download(project, out, paths[out], source, expected(out), locate, stop)
+        return _download(project, out, paths[out], source, digests.get(out), locate, stop, retry)
 
-    present = _parallel(items, inspect, jobs)
-    published = _parallel([(out, source) for out, source in items if not present[out]], download, jobs)
-    downloaded = "restored" if locked is not None else "fetched"
-    return [{"out": out, "status": downloaded if published.get(out) else "present"} for out, _ in items]
-
-
-def fetch(project, entries, *, locate, jobs=4):
-    """Fetch missing remote inputs and report existing files without reading them."""
-    return _transfer(project, entries, None, locate=locate, jobs=jobs)
-
-
-def restore(project, records, *, locate, jobs=4):
-    """Reuse or restore files matching the selected locked records."""
-    return _transfer(project, {out: record["source"] for out, record in records.items()},
-                     records, locate=locate, jobs=jobs)
+    local = [(out, source) for out, source in items if source["kind"] == "local"]
+    _parallel(local, lambda out, _source, _stop: _require_local(project, paths[out]), jobs, retry)
+    present = _parallel(items, inspect, jobs, retry)
+    missing = [(out, source) for out, source in items if present[out] is None]
+    downloaded = _parallel(missing, download, jobs, retry)
+    records = {}
+    rows = []
+    for out, _ in items:
+        result = present[out] or downloaded[out]
+        size, digest = result.identity
+        records[out] = {"size_bytes": size, "sha256": digest}
+        status = "present"
+        if result.published:
+            status = "restored" if out in digests else "fetched"
+        rows.append({"out": out, "status": status})
+    return records, rows
