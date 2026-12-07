@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -18,9 +19,9 @@ class DataError(RuntimeError):
     """An I/O or remote data operation failed."""
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 REFERENCE_PROVIDERS = ("ncbi_refseq", "ncbi_genbank", "ensembl", "gencode")
-READ_FORMATS = ("ena_fastq", "submitted", "sra")
+READ_DISTRIBUTIONS = ("ena_fastq", "submitted", "sra")
 ACCESSION = re.compile(r"(?:GSE|GSM|PRJNA|PRJEB|PRJDB|[SED]R[PXRS]|SAMN|SAMEA|SAMD)[0-9]+")
 RUN = re.compile(r"[SED]RR[0-9]+")
 DATA_STAGE_PREFIX = ".mona-stage-"
@@ -29,15 +30,10 @@ _PROJECT_FILES = frozenset({"mona.toml", "mona.lock"})
 _SOURCE_REQUIRED = {
     "local": ("kind",),
     "url": ("kind", "url"),
-    "reads": ("kind", "archive", "run", "format", "member"),
-    "reference": ("kind", "provider", "distribution", "member"),
+    "reads": ("kind", "archive", "run", "distribution", "member"),
+    "reference": ("kind", "provider", "member"),
 }
-_SOURCE_OPTIONAL = {
-    "local": (),
-    "url": ("checksum",),
-    "reads": ("url",),
-    "reference": ("assembly", "release", "annotation", "taxon", "species", "url"),
-}
+_CALENDAR_MONTH = r"(?:0[1-9]|1[0-2])"
 _RECORD_FIELDS = ("source", "size_bytes", "sha256")
 _DOS_DEVICES = frozenset({
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
@@ -71,10 +67,12 @@ def _keys(table, required, field, optional=()):
 
 def _versioned_payload(value, field, version_key, payload_key):
     table = _table(value, field)
+    if version_key in table:
+        version = table[version_key]
+        if type(version) is not int or version != SCHEMA_VERSION:
+            detail = f" (format {version} is unsupported)" if type(version) is int else ""
+            raise SpecError(f"{field}.{version_key} must be integer {SCHEMA_VERSION}{detail}")
     _keys(table, (version_key, payload_key), field)
-    version = table[version_key]
-    if type(version) is not int or version != SCHEMA_VERSION:
-        raise SpecError(f"{field}.{version_key} must be integer {SCHEMA_VERSION}")
     return table[payload_key]
 
 
@@ -152,6 +150,19 @@ def project_path(project, relative):
     return _check_project_path(_path(relative, "file path"), "file path", project)
 
 
+def validate_placement(project, out):
+    """Reject an existing non-file destination or a non-directory parent."""
+    path = project_path(project, out)
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        return
+    except NotADirectoryError as exc:
+        raise SpecError(f"{out}: destination has a non-directory parent") from exc
+    if not stat.S_ISREG(mode):
+        raise SpecError(f"{out}: destination exists and is not a regular file")
+
+
 def destination_collisions(paths):
     """Yield (first, second, relation) for duplicate and ancestor destinations."""
     files = {}
@@ -167,15 +178,29 @@ def destination_collisions(paths):
                 yield files[ancestor], out, "ancestor"
 
 
-def _check_collisions(paths, project):
-    """Compare declared and canonical paths to account for symlink aliases."""
-    for base in (None, project) if project is not None else (None,):
-        resolved = {out: _check_project_path(out, f"destination {out!r}", base) for out in paths}
-        if collision := next(destination_collisions(resolved), None):
+def validate_destinations(paths, *, project=None):
+    """Return destination paths after checking spelling, confinement, and collisions."""
+    declared = {}
+    for out in paths:
+        field = f"destination {out!r}"
+        path = _path(out, field)
+        if out in declared:
+            raise SpecError(f"duplicate destination path: {out!r}")
+        declared[out] = _check_project_path(path, field)
+
+    def reject_collision(destinations):
+        if collision := next(destination_collisions(destinations), None):
             first, second, relation = collision
             if relation == "duplicate":
                 raise SpecError(f"duplicate destination path: {first!r} and {second!r}")
             raise SpecError(f"destination path collision: {first!r} is an ancestor of {second!r}")
+
+    reject_collision(declared)
+    if project is None:
+        return declared
+    resolved = {out: _check_project_path(out, f"destination {out!r}", project) for out in declared}
+    reject_collision(resolved)
+    return resolved
 
 
 def source_url_is_shareable(value):
@@ -197,21 +222,9 @@ def source_url_is_shareable(value):
     return True
 
 
-def _source_url(value, field, *, archive=False):
+def _source_url(value, field):
     if not source_url_is_shareable(value):
         raise SpecError(f"{field} must be a shareable HTTP, HTTPS or FTP URL without credentials or signatures")
-    if archive and _has_archive_locator(value):
-        raise SpecError(f"{field} must be a stable archive URL without a query or transient locator")
-
-
-def _has_archive_locator(value):
-    parts = urlsplit(value)
-    return bool(parts.query or parts.path.startswith("/sdlr/"))
-
-
-def stable_archive_url(value):
-    """Recognize a public archive URL without an ephemeral locator."""
-    return source_url_is_shareable(value) and not _has_archive_locator(value)
 
 
 def url_filename(spec):
@@ -229,48 +242,79 @@ def normalize_checksum(value, field="checksum"):
     return checksum.lower()
 
 
-def _validate_reference(source, field):
+def _assembly_accession(value, field, prefix):
+    accession = _string(value, field)
+    pattern = "GC[AF]" if prefix is None else prefix
+    if not re.fullmatch(rf"{pattern}_[0-9]{{9}}\.[1-9][0-9]*", accession):
+        raise SpecError(f"{field} must be a versioned {prefix or 'GCA or GCF'} assembly accession")
+    return accession
+
+
+def _normalize_reference(source, field):
+    if "provider" not in source:
+        _keys(source, _SOURCE_REQUIRED["reference"], field)
     provider = _choice(source["provider"], REFERENCE_PROVIDERS, f"{field}.provider")
-    distribution = _string(source["distribution"], f"{field}.distribution")
-    if "://" in distribution:
-        _source_url(distribution, f"{field}.distribution")
-    for key in ("assembly", "release", "annotation", "species"):
-        if key in source:
-            _string(source[key], f"{field}.{key}")
-    if "taxon" in source and (type(source["taxon"]) is not int or source["taxon"] < 1):
-        raise SpecError(f"{field}.taxon must be a positive integer")
-    if provider.startswith("ncbi_"):
+    normalized = {"kind": "reference", "provider": provider}
+    base = _SOURCE_REQUIRED["reference"]
+    if provider in ("ncbi_refseq", "ncbi_genbank"):
+        _keys(source, (*base, "assembly"), field, ("annotation",))
         prefix = "GCF" if provider == "ncbi_refseq" else "GCA"
-        if not re.fullmatch(rf"{prefix}_[0-9]{{9}}\.[1-9][0-9]*", source.get("assembly", "")):
-            raise SpecError(f"{field}.assembly must be a versioned {prefix} assembly accession")
+        normalized["assembly"] = _assembly_accession(source["assembly"], f"{field}.assembly", prefix)
+        if "annotation" in source:
+            normalized["annotation"] = _string(source["annotation"], f"{field}.annotation")
     else:
-        release_pattern = r"[0-9]+|[0-9]{4}-[0-9]{2}" if provider == "ensembl" else r"M?[0-9]+[a-z]?"
-        if not re.fullmatch(release_pattern, source.get("release", ""), re.IGNORECASE):
-            raise SpecError(f"{field}.release must identify a versioned {provider} release")
+        if "release" not in source:
+            _keys(source, (*base, "release"), field)
+        release = _string(source["release"], f"{field}.release")
+        if provider == "gencode":
+            _keys(source, (*base, "release"), field)
+            if not re.fullmatch(r"[Mm]?[0-9]+[A-Za-z]?", release):
+                raise SpecError(f"{field}.release must identify a versioned gencode release")
+            normalized["release"] = release[:1].upper() + release[1:].lower()
+        elif re.fullmatch(r"[0-9]+", release):
+            _keys(source, (*base, "release", "species", "assembly"), field)
+            species = _string(source["species"], f"{field}.species")
+            if not re.fullmatch(r"[A-Za-z0-9_]+", species):
+                raise SpecError(f"{field}.species must be an Ensembl species key")
+            normalized.update(release=release, species=species, assembly=_string(source["assembly"], f"{field}.assembly"))
+        elif re.fullmatch(rf"[0-9]{{4}}-{_CALENDAR_MONTH}", release):
+            _keys(source, (*base, "release", "assembly", "annotation_provider", "build"), field)
+            assembly = _assembly_accession(source["assembly"], f"{field}.assembly", None)
+            annotation_provider = _path(source["annotation_provider"], f"{field}.annotation_provider", component=True)
+            build = _string(source["build"], f"{field}.build")
+            if not re.fullmatch(rf"[0-9]{{4}}_{_CALENDAR_MONTH}", build):
+                raise SpecError(f"{field}.build must be an Ensembl integrated build in YYYY_MM form")
+            normalized.update(release=release, assembly=assembly, annotation_provider=annotation_provider, build=build)
+        else:
+            raise SpecError(f"{field}.release must identify a versioned ensembl release")
+    normalized["member"] = _path(source["member"], f"{field}.member")
+    return normalized
 
 
-def _validate_source(value, field):
+def normalize_source(value, field="source"):
+    """Validate one logical file source and return its canonical field order."""
     source = _table(value, field)
     if "kind" not in source:
         raise SpecError(f"{field} has missing required fields: kind")
     kind = _choice(source["kind"], tuple(_SOURCE_REQUIRED), f"{field}.kind")
-    required, optional = _SOURCE_REQUIRED[kind], _SOURCE_OPTIONAL[kind]
+    if kind == "reference":
+        return _normalize_reference(source, field)
+    required = _SOURCE_REQUIRED[kind]
+    optional = ("checksum",) if kind == "url" else ()
     _keys(source, required, field, optional)
-    if "url" in source:
-        _source_url(source["url"], f"{field}.url", archive=kind in ("reads", "reference"))
-    if kind == "url" and "checksum" in source:
-        normalize_checksum(source["checksum"], f"{field}.checksum")
-    if kind in ("reads", "reference"):
-        _path(source["member"], f"{field}.member", component=kind == "reads")
-    if kind == "reads":
+    normalized = {key: source[key] for key in required}
+    if kind == "url":
+        _source_url(source["url"], f"{field}.url")
+        if "checksum" in source:
+            normalized["checksum"] = normalize_checksum(source["checksum"], f"{field}.checksum")
+    elif kind == "reads":
         archive = _choice(source["archive"], ("ena", "ncbi"), f"{field}.archive")
         if not RUN.fullmatch(_string(source["run"], f"{field}.run")):
             raise SpecError(f"invalid {field}.run: {source['run']!r}")
-        formats = READ_FORMATS if archive == "ena" else ("submitted", "sra")
-        _choice(source["format"], formats, f"{field}.format")
-    if kind == "reference":
-        _validate_reference(source, field)
-    return {key: source[key] for key in (*required, *optional) if key in source}
+        distributions = READ_DISTRIBUTIONS if archive == "ena" else ("submitted", "sra")
+        _choice(source["distribution"], distributions, f"{field}.distribution")
+        _path(source["member"], f"{field}.member")
+    return normalized
 
 
 def validate_entries(entries, *, project=None):
@@ -283,8 +327,8 @@ def validate_entries(entries, *, project=None):
         out = _path(entry["out"], f"{field}.out")
         if out in sources:
             raise SpecError(f"duplicate destination path: {out!r}")
-        sources[out] = _validate_source(entry["source"], f"{field} ({out!r}).source")
-    _check_collisions(sources, project)
+        sources[out] = normalize_source(entry["source"], f"{field} ({out!r}).source")
+    validate_destinations(sources, project=project)
     return sources
 
 
@@ -318,14 +362,14 @@ def _validate_records(value, project=None):
         if type(size) is not int or size < 0:
             raise SpecError(f"{field}.size_bytes must be a nonnegative integer")
         sha256 = record["sha256"]
-        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
-            raise SpecError(f"{field}.sha256 must contain 64 lowercase hex digits")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            raise SpecError(f"{field}.sha256 must contain 64 hex digits")
         records[out] = {
-            "source": _validate_source(record["source"], f"{field}.source"),
+            "source": normalize_source(record["source"], f"{field}.source"),
             "size_bytes": size,
-            "sha256": sha256,
+            "sha256": sha256.lower(),
         }
-    _check_collisions(records, project)
+    validate_destinations(records, project=project)
     return {out: records[out] for out in sorted(records)}
 
 

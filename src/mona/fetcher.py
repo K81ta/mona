@@ -1,4 +1,4 @@
-"""Measure, check, and restore the bytes at declared input paths."""
+"""Measure project inputs and stream files from their declared sources."""
 
 import errno
 import ftplib
@@ -147,6 +147,12 @@ def _open_regular(directory, name):
         yield stream
 
 
+def _stat_regular(directory, name):
+    path, dir_fd = _at(directory, name)
+    if not stat.S_ISREG(os.stat(path, dir_fd=dir_fd, follow_symlinks=False).st_mode):
+        raise OSError(errno.EINVAL, "Not a regular file", path)
+
+
 class _Digests:
     def __init__(self, checksum=None):
         self.size = 0
@@ -168,25 +174,26 @@ class _Digests:
         return f"{digest.name}:{digest.hexdigest()}"
 
 
-def _read(directory, name, *, checksum=None, stop=None, hash_bytes=True):
+def _read(directory, name, *, checksum=None, stop=None):
     result = _Digests(checksum)
     with _open_regular(directory, name) as stream:
-        if hash_bytes:
-            while chunk := stream.read(_CHUNK):
-                _ensure_running(stop)
-                result.update(chunk)
+        while chunk := stream.read(_CHUNK):
+            _ensure_running(stop)
+            result.update(chunk)
     return result
 
 
-def measure(project, out):
-    """Return the byte count and SHA-256 of a regular project input."""
+def measure(project, out, *, checksum=None):
+    """Measure a regular input and verify its declared checksum in the same read."""
     project = Path(project).resolve()
-    return _measure_final(project, models.project_path(project, out))
+    return _measure_final(project, models.project_path(project, out), checksum=checksum)
 
 
-def _measure_final(project, final):
+def _measure_final(project, final, *, checksum=None):
     with _directory(project, final.parent) as parent:
-        return _read(parent, final.name).identity
+        measured = _read(parent, final.name, checksum=checksum)
+    _verify_checksum(measured, checksum)
+    return measured.identity
 
 
 def _expected(record):
@@ -276,7 +283,7 @@ def _ftp(parts, receive):
         raise DataError(f"Retrieval failed: FTP {type(exc).__name__}") from None
 
 
-def _retrieve(source, locate, stop, *, checksum=None, write=None):
+def _retrieve(source, locate, stop, *, checksum, write):
     _ensure_running(stop)
     url = _transfer_url(source, locate)
     parts = _validate_url(url)
@@ -284,11 +291,10 @@ def _retrieve(source, locate, stop, *, checksum=None, write=None):
 
     def receive(chunk):
         _ensure_running(stop)
-        if write is not None:
-            try:
-                write(chunk)
-            except OSError as exc:
-                raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
+        try:
+            write(chunk)
+        except OSError as exc:
+            raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
         measured.update(chunk)
 
     if parts.scheme == "ftp":
@@ -302,8 +308,8 @@ def _retrieve(source, locate, stop, *, checksum=None, write=None):
     return measured
 
 
-def _verify(measured, expected, checksum, *, existing=False):
-    if expected is not None and measured.identity != expected:
+def _verify_identity(measured, expected, *, existing=False):
+    if measured.identity != expected:
         expected_size, expected_sha = expected
         size, sha256 = measured.identity
         prefix = "Existing destination conflicts with expected bytes" if existing else "Source mismatch"
@@ -311,8 +317,11 @@ def _verify(measured, expected, checksum, *, existing=False):
             f"{prefix}: expected size {expected_size} bytes and SHA-256 {expected_sha}, "
             f"measured size {size} bytes and SHA-256 {sha256}"
         )
+
+
+def _verify_checksum(measured, checksum, *, transfer=False):
     if checksum is not None and (actual := measured.transfer_checksum()) != checksum.lower():
-        prefix = "Existing destination checksum mismatch" if existing else "Transfer checksum mismatch"
+        prefix = "Transfer checksum mismatch" if transfer else "Checksum mismatch"
         raise DataError(f"{prefix}: expected {checksum}, measured {actual}")
 
 
@@ -343,80 +352,73 @@ def _link(source, source_parent, target, target_parent):
         os.link(src, dst, src_dir_fd=source_fd, dst_dir_fd=target_fd, follow_symlinks=False)
 
 
-def _publish(project, out, final, stage, staging_parent, identity, checksum, stop):
+def _publish(project, out, final, stage, staging_parent, expected, stop):
     if models.project_path(project, out) != final:
-        raise DataError("Destination path changed during installation")
+        raise DataError("Destination path changed during transfer")
     with _directory(project, final.parent, create=True) as parent:
+        _ensure_running(stop)
         try:
             _link(stage, staging_parent, final.name, parent)
         except FileExistsError:
-            measured = _read(parent, final.name, checksum=checksum, stop=stop)
-            _verify(measured, identity, checksum, existing=True)
+            _existing(parent, final.name, expected, stop)
+            return False
+    return True
 
 
-def _install_one(project, out, source, record, locate, stop, verify_source):
-    expected = _expected(record) if record is not None else None
-    checksum = source.get("checksum") if record is None else None
-    if verify_source:
-        _verify(_retrieve(record["source"], locate, stop), expected, checksum)
-        return
+def _existing(parent, name, expected, stop):
+    if expected is None:
+        _stat_regular(parent, name)
+    else:
+        _verify_identity(_read(parent, name, stop=stop), expected, existing=True)
 
-    _ensure_running(stop)
-    final = models.project_path(project, out)
+
+def _is_present(project, final, source, expected, stop):
     try:
         with _directory(project, final.parent) as parent:
-            measured = _read(parent, final.name, checksum=checksum, stop=stop,
-                             hash_bytes=expected is not None or checksum is not None)
+            _existing(parent, final.name, expected, stop)
     except FileNotFoundError:
         if source["kind"] == "local":
             raise DataError("Missing local input: supply the file at this path") from None
-    else:
-        _verify(measured, expected, checksum, existing=True)
-        return
+        return False
+    return True
 
+
+def _download(project, out, final, source, expected, locate, stop):
+    if models.project_path(project, out) != final:
+        raise DataError("Destination path changed before transfer")
+    checksum = source.get("checksum") if expected is None else None
     # Stage in the deepest existing destination directory. For nested missing
     # directories, wait for a verified transfer before creating the rest.
     with _directory(project, final.parent, nearest=True) as parent, _stage(parent) as (stage, stream):
         measured = _retrieve(source, locate, stop, checksum=checksum, write=stream.write)
-        _verify(measured, expected, checksum)
+        if expected is not None:
+            _verify_identity(measured, expected)
+        _verify_checksum(measured, checksum, transfer=True)
         stream.close()
         _ensure_running(stop)
-        _publish(project, out, final, stage, parent, measured.identity, checksum, stop)
+        return _publish(project, out, final, stage, parent, expected, stop)
 
 
-def install(project, entries, locked, *, locate, verify_source=False, jobs=4):
-    """Verify and install the selected entries or stream their locked sources."""
-    project = Path(project).resolve()
+def _parallel(items, action, jobs):
     if jobs < 1:
         raise SpecError("jobs must be positive")
-    items = sorted(entries.items())
     stop = Event()
 
-    if verify_source:
-        errors = []
-        for out, source in items:
-            record = locked.get(out)
-            if record is None or record["source"] != source:
-                errors.append(f"{out}: source verification requires a matching lock record")
-            elif source["kind"] == "local":
-                errors.append(f"{out}: local input has no remote source to verify")
-        if errors:
-            raise DataError("\n".join(errors))
-
-    def run(out, source):
+    def run(out, value):
+        _ensure_running(stop)
         try:
-            _install_one(project, out, source, locked.get(out), locate, stop, verify_source)
+            return action(out, value, stop), None
         except (DataError, OSError, SpecError) as exc:
-            return f"{out}: {exc}"
-        return None
+            return None, f"{out}: {exc}"
 
     if jobs == 1 or len(items) < 2:
-        failures = [run(out, source) for out, source in items]
+        results = [run(out, value) for out, value in items]
     else:
         with ThreadPoolExecutor(max_workers=min(jobs, len(items))) as pool:
             futures = []
             try:
-                futures = [pool.submit(run, out, source) for out, source in items]
+                for out, value in items:
+                    futures.append(pool.submit(run, out, value))
                 for future in as_completed(futures):
                     future.result()
             except BaseException:
@@ -424,6 +426,38 @@ def install(project, entries, locked, *, locate, verify_source=False, jobs=4):
                 for future in futures:
                     future.cancel()
                 raise
-            failures = [future.result() for future in futures]
-    if errors := [failure for failure in failures if failure is not None]:
+            results = [future.result() for future in futures]
+    if errors := [error for _, error in results if error is not None]:
         raise DataError("\n".join(errors))
+    return {out: result for (out, _), (result, _) in zip(items, results, strict=True)}
+
+
+def _transfer(project, entries, locked, *, locate, jobs):
+    project = Path(project).resolve()
+    items = sorted(entries.items())
+    paths = models.validate_destinations(entries, project=project)
+
+    def expected(out):
+        return _expected(locked[out]) if locked is not None else None
+
+    def inspect(out, source, stop):
+        return _is_present(project, paths[out], source, expected(out), stop)
+
+    def download(out, source, stop):
+        return _download(project, out, paths[out], source, expected(out), locate, stop)
+
+    present = _parallel(items, inspect, jobs)
+    published = _parallel([(out, source) for out, source in items if not present[out]], download, jobs)
+    downloaded = "restored" if locked is not None else "fetched"
+    return [{"out": out, "status": downloaded if published.get(out) else "present"} for out, _ in items]
+
+
+def fetch(project, entries, *, locate, jobs=4):
+    """Fetch missing remote inputs and report existing files without reading them."""
+    return _transfer(project, entries, None, locate=locate, jobs=jobs)
+
+
+def restore(project, records, *, locate, jobs=4):
+    """Reuse or restore files matching the selected locked records."""
+    return _transfer(project, {out: record["source"] for out, record in records.items()},
+                     records, locate=locate, jobs=jobs)

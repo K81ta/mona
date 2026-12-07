@@ -1,28 +1,27 @@
 # References and annotations
 
-Start with the assembly your analysis expects. For a gene annotation, also choose its provider and release. An assembly identifies the reference sequence, while the annotation release identifies the gene models distributed for that assembly. A release can offer several members, such as chromosome FASTAs, a complete FASTA, or basic and comprehensive GTFs.
+Search and register versioned genome assemblies, chromosome sequences, and gene annotations from NCBI, Ensembl, and GENCODE.
 
-Use `mona search reference` to identify the distribution and copy the exact `file` value into `mona add reference --file`. If you use patterns, quote them and repeat `--file` for multiple selections. Each pattern must match a member, and a registration selects one distribution. Use `--out` for one exact analysis path, or `--out-dir` to keep the member paths for a selection. [Supported reference sources](../reference/supported-data.md#get-reference-genomes-and-gene-annotations) · [Reference source fields](../reference/manifest.md#select-reference-files)
+## Supported reference providers
+
+| Provider | Key CLI filters | Notes |
+| --- | --- | --- |
+| `ncbi_refseq` | `--assembly GCF_...` | Supports `--annotation` to pin a specific RefSeq annotation release |
+| `ncbi_genbank` | `--assembly GCA_...` | Versioned GenBank assembly sequence and assembly-bundled annotations |
+| `ensembl` | `--release` (`116` or `YYYY-MM`), `--species`, `--assembly` | Omitting `--release` searches the latest calendar release |
+| `gencode` | `--species` (`human` or `mouse`), `--release` (`46`, `M36`) | Human and mouse gene annotations and reference sequences |
+
+Run `mona search reference` to inspect available distributions and copy the exact `file` value into `mona add reference --file` (repeatable for globs or multiple members). Use `--out` to map a single file to a custom path, or `--out-dir` to preserve member paths under a directory.
 
 ## Get a genome from an NCBI assembly
 
-Use RefSeq with a versioned `GCF_` accession or GenBank with a versioned `GCA_` accession. Keep the suffix after the dot to distinguish revisions. Search for FASTA members of the cattle assembly ARS-UCD2.0.
+Search RefSeq FASTA files for `GCF_002263795.3` (cattle ARS-UCD2.0):
 
 ```sh
-mona search reference --provider ncbi_refseq --assembly GCF_002263795.3 \
-  --format fasta | cut -f4,8
+mona search reference --provider ncbi_refseq --assembly GCF_002263795.3 --format fasta
 ```
 
-Select the genomic FASTA and copy its filename.
-
-<div class="mona-tsv" role="region" aria-label="Selected NCBI search row, assembly and file columns" tabindex="0" markdown="block">
-
-```text
-assembly	file
-GCF_002263795.3	GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz
-```
-
-</div>
+Copy the matching `file` value (`GCF_002263795.3_ARS-UCD2.0_genomic.fna.gz`) and register it at `refs/genome.fa.gz`:
 
 ```sh
 mona add reference --provider ncbi_refseq --assembly GCF_002263795.3 \
@@ -30,18 +29,18 @@ mona add reference --provider ncbi_refseq --assembly GCF_002263795.3 \
   --out refs/genome.fa.gz
 ```
 
-For a GenBank assembly, use `--provider ncbi_genbank` and copy the member from the corresponding `GCA_` distribution. To select an NCBI annotation, search the same assembly with `--format gtf` or `--format gff3`, then pass the selected row's `annotation` and `file` values to `--annotation` and `--file`.
+For a GenBank assembly, use `--provider ncbi_genbank` with a versioned `GCA_` accession. To pin a RefSeq gene annotation, search with `--format gtf` or `--format gff3` and pass the selected row's `annotation` and `file` values to `--annotation` and `--file`.
 
 ## Get a chromosome from an Ensembl release
 
-Choose the numbered or calendar release used by your analysis. This search lists human FASTA members in numbered release 116.
+Search human FASTA members in Ensembl numbered release `116`:
 
 ```sh
 mona search reference --provider ensembl --species homo_sapiens \
   --release 116 --format fasta
 ```
 
-Select the GRCh38 mitochondrial FASTA. The `file` value includes its directories within the distribution.
+Select the GRCh38 mitochondrial FASTA using the full `file` path within the distribution:
 
 <div class="mona-tsv" role="region" aria-label="Selected Ensembl mitochondrial search row, tab separated" tabindex="0" markdown="block">
 
@@ -59,25 +58,15 @@ mona add reference --provider ensembl --species homo_sapiens --assembly GRCh38 \
   --out refs/mt.fa.gz
 ```
 
-Installation supplies the compressed FASTA at `refs/mt.fa.gz`. The recipe keeps the original distribution member separately from that path.
-
 ## Get a GENCODE gene annotation
 
-Choose the human or mouse release that matches your reference assembly. For human release 46, choose GRCh38.p14. Pick the basic GTF for its reduced transcript set or select the comprehensive GTF when your analysis needs the complete annotation.
+Search GENCODE human release `46` (`GRCh38.p14`) for GTF files:
 
 ```sh
-mona search reference --provider gencode --species human --release 46 \
-  --format gtf | cut -f4,8
+mona search reference --provider gencode --species human --release 46 --format gtf
 ```
 
-<div class="mona-tsv" role="region" aria-label="Selected GENCODE search row, assembly and file columns" tabindex="0" markdown="block">
-
-```text
-assembly	file
-GRCh38.p14	gencode.v46.basic.annotation.gtf.gz
-```
-
-</div>
+Register the basic annotation under `refs/genes` (which places the file at `refs/genes/gencode.v46.basic.annotation.gtf.gz`):
 
 ```sh
 mona add reference --provider gencode --species human --assembly GRCh38.p14 \
@@ -85,6 +74,4 @@ mona add reference --provider gencode --species human --assembly GRCh38.p14 \
   --out-dir refs/genes
 ```
 
-With `--out-dir refs/genes`, the member keeps its filename at `refs/genes/gencode.v46.basic.annotation.gtf.gz`.
-
-After registering your selections, use `mona install` to obtain them and `mona lock` to record their sizes and SHA-256. For a compressed input, the lock describes the compressed bytes at `out`. [Work through the project workflow](update-inputs.md)
+After registering selections, run `mona fetch` and `mona lock` to download and pin them. See [Project file schemas](../reference/schemas.md) for the recorded reference fields.

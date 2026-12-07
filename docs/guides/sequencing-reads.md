@@ -1,74 +1,93 @@
 # Sequencing reads
 
-Choose the distribution your analysis reads. The same run can have several distributions, with different filenames and bytes.
+Search and register public sequencing runs from ENA, NCBI SRA, and linked GEO records.
 
-| Format | Choose it when you need |
+## Supported accessions and distributions
+
+`mona search reads` and `mona add reads` accept run, experiment, study, sample, BioProject, BioSample, and GEO accessions:
+
+| Accession type | Accepted prefixes |
 | --- | --- |
-| `ena_fastq` | The FASTQ files ENA distributes for the run. This is the default and fits analyses that read FASTQ directly. |
-| `submitted` | The original files supplied by the submitter, which can include FASTQ, BAM, or other formats. Use the reported filenames. |
-| `sra` | The normalized SRA file with full quality values, for tools that consume SRA data. mona excludes SRA Lite and does not convert SRA files into FASTQ. |
+| Run | `SRR`, `ERR`, `DRR` |
+| Experiment | `SRX`, `ERX`, `DRX` |
+| Study | `SRP`, `ERP`, `DRP` |
+| Archive sample | `SRS`, `ERS`, `DRS` |
+| BioProject | `PRJNA`, `PRJEB`, `PRJDB` |
+| BioSample | `SAMN`, `SAMEA`, `SAMD` |
+| GEO series or sample | `GSE`, `GSM` |
 
-If an analysis already expects particular compressed files, choose the distribution that supplies those bytes. Files from the same run can differ even when they contain the same reads. [Supported accessions and formats](../reference/supported-data.md#choose-a-sequencing-read-distribution)
+Select the archive representation with `--distribution`:
+
+| Distribution | Source | Choose when you need |
+| --- | --- | --- |
+| `ena_fastq` | ENA | ENA-distributed FASTQ files, including extra unpaired files when present (default). |
+| `submitted` | ENA, then NCBI SRA | Original submitter files (FASTQ, BAM, or other formats) when directly retrievable. |
+| `sra` | ENA, then NCBI SRA | Normalized `.sra` archives with full quality scores. Excludes SRA Lite, controlled-access, and requester-paid transfers. |
+
+!!! note
+
+    ENA-distributed FASTQs (`ena_fastq`) and original `submitted` files for the same run can differ in compressed bytes even when they contain the same reads.
 
 ## Get FASTQ files from a run
 
-Search for the ENA FASTQ distribution of `SRR1039508`. Search works outside a project.
+Search the `ena_fastq` distribution for run `SRR1039508` first (`search` works outside a project):
 
 ```sh
-mona search reads SRR1039508 --format ena_fastq
+mona search reads SRR1039508 --distribution ena_fastq
 ```
 
-Read `file` and `status` to identify each available member. For a large download, use the reported `size_bytes` to estimate storage. An empty size indicates that the archive supplied no byte count.
-
-In your project, register the available files under `fastq/rnaseq`.
+Register both mates under `fastq/rnaseq`:
 
 ```sh
-mona add reads SRR1039508 --format ena_fastq --out-dir fastq/rnaseq
+mona add reads SRR1039508 --distribution ena_fastq --out-dir fastq/rnaseq
 ```
 
-The command prints the full paths and writes them to `mona.toml`. Each mate has its own entry. The analysis can use these paths after installation.
+`mona add reads` writes one `[[input]]` entry per file to `mona.toml` and prints the output paths:
 
 ```text
+out
 fastq/rnaseq/SRR1039508/SRR1039508_1.fastq.gz
 fastq/rnaseq/SRR1039508/SRR1039508_2.fastq.gz
 ```
 
-If a distribution includes an extra unpaired file, registration gives it a separate entry as well. [Install and lock the registered files](update-inputs.md)
-
-### Keep the paths your analysis already uses
-
-Suppose the analysis already reads two separately supplied FASTQs, and you want to share the same bytes through a public archive. Keep both `out` values in `mona.toml` and replace each `source` with the matching mate. Match the files by the archive member names.
-
-```toml
-[[input]]
-out = "fastq/sample_R1.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
-
-[[input]]
-out = "fastq/sample_R2.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", format = "ena_fastq", member = "SRR1039508_2.fastq.gz" }
-```
-
-With the original files still in place, lock their bytes under the edited sources. Test both archive members before sharing.
+Download the registered files and record their sizes and SHA-256 digests in `mona.lock`:
 
 ```sh
+mona fetch
 mona lock
-mona install --verify-source \
-  --only fastq/sample_R1.fastq.gz \
-  --only fastq/sample_R2.fastq.gz
 ```
-
-Verification leaves both mates in place. A different gzip representation fails the size or SHA-256 comparison. Keep a source of the original bytes if you need to reproduce that analysis, or adopt the replacement bytes in a new revision. [Update a source](update-inputs.md) · [Reads source fields](../reference/manifest.md#select-sequencing-reads)
 
 ## Find sequencing runs from GEO
 
-Use `mona search reads` on a GEO series (`GSE`) or sample (`GSM`) that links to public sequencing runs. For example, series `GSE132901` includes sample `GSM3895924`. [GEO series record](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132901)
+Pass a GEO series (`GSE`) or sample (`GSM`) accession to `mona search reads` to list its linked runs (for example, [GSE132901](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132901) / `GSM3895924`):
 
 ```sh
-mona search reads GSE132901 --format ena_fastq > series.tsv
-cut -f2,5,8,11 series.tsv
+mona search reads GSE132901 --distribution ena_fastq
 ```
 
-The columns show the run, GEO sample, filename, and availability. For one run, pass a `run` value from an `ok` row to `mona add reads`. For a whole sample or series, pass its GEO accession directly. Registration requires every selected run to offer the requested format. If a run has an `unavailable` row, search a different distribution or select the available runs individually.
+Inspect `run`, `geo_sample`, `file`, and `status` in the TSV output:
 
-GEO can also list supplementary files such as a count table. To register a supplementary file, use its shareable download link with `mona add url`. The GEO read search lists linked sequencing runs. [Register a direct URL](local-and-urls.md#download-a-file-from-a-direct-url)
+- **Single run**: pass a `run` accession from an `ok` row to `mona add reads`.
+- **Whole sample or series**: pass the `GSM` or `GSE` accession directly to `mona add reads`. Every selected run must offer the requested `--distribution`; if any row reports `unavailable`, switch distributions or add the `ok` runs individually.
+
+!!! note
+
+    `mona add reads` resolves sequencing runs linked from GEO. For GEO supplementary files such as count matrices or peak tables, use `mona add url` with the file's download link as shown in [Local files and direct URLs](local-and-urls.md).
+
+## Keep the paths your analysis already uses
+
+For a single-file selection (such as a single-end run or `.sra` archive), map directly with `--out PATH`. For paired-end reads that must keep custom paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz`, declare each mate in `mona.toml` using the `archive`, `run`, `distribution`, and `file` (`member`) values reported by `mona search reads`:
+
+```toml title="mona.toml"
+version = 5
+
+[[input]]
+out = "fastq/sample_R1.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
+
+[[input]]
+out = "fastq/sample_R2.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_2.fastq.gz" }
+```
+
+Then run `mona fetch` and `mona lock` to place and lock both mates. To switch existing private `local` FASTQs to published archive entries while verifying byte-for-byte identity against your original files, see [Updating and publishing](updating-and-publishing.md#publish-local-files-without-changing-pipeline-paths).

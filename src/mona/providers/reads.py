@@ -7,14 +7,14 @@ from xml.etree import ElementTree
 
 import httpx
 
-from ..models import ACCESSION, RUN, DataError, SpecError, stable_archive_url
-from . import private_get, private_head
+from ..models import ACCESSION, RUN, DataError, SpecError
+from . import private_get, private_head, safe_relative
 
 GEO = "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi"
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
 EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 SDL = "https://locate.ncbi.nlm.nih.gov/sdl/2/retrieve"
-FORMATS = {"ena_fastq": "fastq", "submitted": "submitted", "sra": "sra"}
+DISTRIBUTIONS = {"ena_fastq": "fastq", "submitted": "submitted", "sra": "sra"}
 IDS = ("run_accession", "experiment_accession", "sample_accession")
 EXPERIMENT = re.compile(r"\b[SED]RX[0-9]+\b")
 SRA_RELATION = re.compile(r"\b[SED]R[RX][0-9]+\b")
@@ -33,7 +33,10 @@ def _geo_records(client, accession, target):
     response = client.get(
         GEO, params={"acc": accession, "targ": target, "form": "text", "view": "brief"}
     )
-    return response.text.splitlines()
+    document = response.text
+    if document.lstrip().startswith(("<", "{", "[")):
+        raise DataError(f"Invalid GEO record for {accession}")
+    return document.splitlines()
 
 
 def _geo_experiments(client, accession):
@@ -82,7 +85,7 @@ def _geo_experiments(client, accession):
     return experiments
 
 
-def _catalogue(client, accession, format):
+def _catalogue(client, accession, distribution):
     if not isinstance(accession, str) or not ACCESSION.fullmatch(accession):
         raise SpecError(f"Unsupported reads accession: {accession}")
     sources = (
@@ -93,7 +96,7 @@ def _catalogue(client, accession, format):
     runs = {}
     unresolved = []
     for target, sample in sorted(sources.items()):
-        rows = _ena_report(client, target, format)
+        rows = _ena_report(client, target, distribution)
         # The NCBI catalog can contain publicly available runs missing from ENA.
         if not rows and RUN.fullmatch(target):
             rows = [{"run_accession": target}]
@@ -111,17 +114,12 @@ def _catalogue(client, accession, format):
     return runs, unresolved
 
 
-def _ena_report(client, target, format, *, fresh=False):
-    fields = (*IDS, *(f"{FORMATS[format]}_{field}" for field in ("ftp", "md5", "bytes")))
-    try:
-        response = private_get(client, ENA, {
-            "accession": target, "result": "read_run", "fields": ",".join(fields),
-            "format": "json", "limit": 0,
-        }, fresh=fresh)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code in (404, 410):
-            return []
-        raise
+def _ena_report(client, target, distribution, *, fresh=False):
+    fields = (*IDS, *(f"{DISTRIBUTIONS[distribution]}_{field}" for field in ("ftp", "md5", "bytes")))
+    response = private_get(client, ENA, {
+        "accession": target, "result": "read_run", "fields": ",".join(fields),
+        "format": "json", "limit": 0,
+    }, fresh=fresh)
     rows = _json(response, "ENA")
     if not isinstance(rows, list):
         raise DataError(f"Invalid ENA file report for {target}")
@@ -202,25 +200,20 @@ def _expired(url, explicit=None):
     return False
 
 
+def _normalized_name(run, name):
+    return isinstance(name, str) and name.rsplit("/", 1)[-1] in (run, run + ".sra")
+
+
 def _normalized_member(run, name, url):
-    return (name in (run, run + ".sra") and not re.search(
+    return (_normalized_name(run, name) and not re.search(
         r"sra[-_]?lite|no[-_]?qual|(?:^|[/_.-])lite(?:[/_.-]|$)",
         unquote(_url_parts(url).netloc + _url_parts(url).path), re.IGNORECASE))
 
 
-def _file(filename, url, size, md5, *, sha256=None, temporary=False):
-    if (
-        not isinstance(filename, str)
-        or not filename
-        or filename in {".", ".."}
-        or re.search(r"[/\\\x00-\x1f\x7f]", filename)
-    ):
-        raise DataError("Invalid archive filename")
-    entry = {"member": filename}
+def _file(filename, url, size, md5, *, sha256=None):
+    entry = {"member": safe_relative(filename)}
     if url is not None:
         entry["transfer_url"] = url
-        if not temporary and stable_archive_url(url):
-            entry["url"] = url
     if size not in (None, ""):
         if not re.fullmatch(r"[0-9]+", str(size)):
             raise DataError(f"Invalid byte count for {filename}")
@@ -236,8 +229,18 @@ def _file(filename, url, size, md5, *, sha256=None, temporary=False):
     return entry
 
 
-def _ena_files(row, format, *, member=None):
-    prefix = FORMATS[format]
+def _ena_member(run, url):
+    # ENA submitted files can carry subdirectories after the run directory.
+    # Keep those directories but omit the archive's storage hierarchy.
+    parts = [unquote(part) for part in _url_parts(url).path.split("/")[1:]]
+    if any("/" in part for part in parts):
+        raise DataError(f"Invalid archive filename for {run}")
+    start = max((i + 1 for i, part in enumerate(parts[:-1]) if part == run), default=len(parts) - 1)
+    return safe_relative("/".join(parts[start:]))
+
+
+def _ena_files(row, distribution, *, member=None):
+    prefix = DISTRIBUTIONS[distribution]
     values = []
     for key in ("ftp", "md5", "bytes"):
         field = f"{prefix}_{key}"
@@ -257,16 +260,16 @@ def _ena_files(row, format, *, member=None):
     if not values[2]:
         sizes = [""] * len(urls)
     if not all(urls) or not (len(urls) == len(md5s) == len(sizes)):
-        raise DataError(f"Incomplete ENA {format} metadata for {row['run_accession']}")
+        raise DataError(f"Incomplete ENA {distribution} metadata for {row['run_accession']}")
     files = []
     for url, md5, size in zip(urls, md5s, sizes, strict=True):
         url = _https(url)
-        filename = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        filename = _ena_member(row["run_accession"], url)
         if member is not None and filename != member:
             continue
         # The normalized ENA fields must also identify the requested run's SRA
         # member. Never accept a Lite path or a filename for another run.
-        if format == "sra" and not _normalized_member(row["run_accession"], filename, url):
+        if distribution == "sra" and not _normalized_member(row["run_accession"], filename, url):
             continue
         if _expired(url):
             return []
@@ -312,23 +315,21 @@ def _public_original(client, node, *, fresh=False):
 
 
 def _submitted(client, run, *, member=None, fresh=False):
-    try:
-        response = private_get(client, EFETCH, {"db": "sra", "id": run, "retmode": "xml"}, fresh=fresh)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code in UNAVAILABLE:
-            return []
-        raise
+    response = private_get(client, EFETCH, {"db": "sra", "id": run, "retmode": "xml"}, fresh=fresh)
     try:
         root = ElementTree.fromstring(response.content)
     except ElementTree.ParseError as exc:
         raise DataError(f"Invalid NCBI run record for {run}") from exc
     if next(root.iter("ERROR"), None) is not None:
         raise DataError(f"NCBI run lookup failed for {run}")
+    if root.tag not in ("EXPERIMENT_PACKAGE_SET", "EXPERIMENT_PACKAGE"):
+        raise DataError(f"Invalid NCBI run record for {run}")
     files = []
     for package in root.findall(".//EXPERIMENT_PACKAGE") or [root]:
         for node in package.findall(f".//RUN[@accession='{run}']/SRAFiles/SRAFile[@supertype='Original']"):
             if member is not None and node.get("filename") != member:
                 continue
+            safe_relative(node.get("filename"))
             file = _public_original(client, node, fresh=fresh)
             if file is None:
                 return []
@@ -363,13 +364,7 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
     params = {"acc": run, "capability": "zqa:r", "filetype": "sra", "accept-alternate-locations": "yes"}
     if metadata_only:
         params["meta-only"] = "yes"
-    try:
-        response = private_get(client, SDL, params, fresh=fresh)
-        response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code in UNAVAILABLE:
-            return []
-        raise
+    response = private_get(client, SDL, params, fresh=fresh)
     payload = _json(response, "SDL")
     if not isinstance(payload, dict):
         raise DataError(f"Invalid SDL response for {run}")
@@ -392,7 +387,7 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
         for node in _sdl_records(result, "files", run):
             if (
                 node.get("type") != "sra"
-                or node.get("name") not in (run, run + ".sra")
+                or not _normalized_name(run, node.get("name"))
                 or _lite(node)
                 or node.get("accession", run) != run
                 or (member is not None and node.get("name") != member)
@@ -431,14 +426,13 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
                 )
                 links.append((signed, url))
             if links:
-                signed, url = min(links)
+                _, url = min(links)
                 file = _file(
                     node["name"],
                     url,
                     node.get("size"),
                     node.get("md5"),
                     sha256=node.get("sha256"),
-                    temporary=signed,
                 )
                 files.append(file)
     if len(files) > 1:
@@ -461,38 +455,43 @@ def _sdl_selection(client, run):
     return [location | file]
 
 
-def _distribution(client, row, format):
-    files = _ena_files(row, format)
+def _distribution(client, row, distribution):
+    files = _ena_files(row, distribution)
     if files:
         return "ena", files
     run = row["run_accession"]
-    if format == "submitted":
+    if distribution == "submitted":
         return "ncbi", _submitted(client, run)
-    if format == "sra":
+    if distribution == "sra":
         return "ncbi", _sdl_selection(client, run)
     return "ena", []
 
 
-def _format(format):
-    if format is None:
+def _distribution_name(distribution):
+    if distribution is None:
         return "ena_fastq"
-    if format not in FORMATS:
-        raise SpecError(f"Unsupported reads format: {format}")
-    return format
+    if distribution not in DISTRIBUTIONS:
+        raise SpecError(f"Unsupported reads distribution: {distribution}")
+    return distribution
 
 
-def _discover(client, accession, format):
-    runs, unresolved = _catalogue(client, accession, format)
+def _discover(client, accession, distribution):
+    runs, unresolved = _catalogue(client, accession, distribution)
     available = []
     missing = {}
     for run, (row, sample) in sorted(runs.items()):
         try:
-            archive, entries = _distribution(client, row, format)
+            archive, entries = _distribution(client, row, distribution)
         except DataError as exc:
             raise DataError(f"{run}: {exc}") from exc
         if not entries:
             missing[run] = _ids(row, sample)
+        members = set()
         for entry in sorted(entries, key=lambda file: file["member"]):
+            member = entry["member"]
+            if member in members:
+                raise DataError(f"Conflicting reads members: {run}/{member}")
+            members.add(member)
             identity = dict(run=run, archive=archive, **_ids(row, sample, entry))
             available.append((identity, entry))
 
@@ -500,7 +499,7 @@ def _discover(client, accession, format):
     if unresolved:
         diagnostics.append(f"No public runs for: {', '.join(unresolved)}")
     if missing:
-        diagnostics.append(f"No public {format} files for: {', '.join(missing)}")
+        diagnostics.append(f"No public {distribution} files for: {', '.join(missing)}")
     if not runs:
         raise SpecError("\n".join(diagnostics))
     return available, missing, diagnostics
@@ -515,51 +514,47 @@ def _ids(row, geo_sample, file=None):
     ) if value}
 
 
-def search_reads(client, accession, format=None):
-    format = _format(format)
-    available, missing, diagnostics = _discover(client, accession, format)
+def search_reads(client, accession, distribution=None):
+    distribution = _distribution_name(distribution)
+    available, missing, diagnostics = _discover(client, accession, distribution)
     rows = [
-        dict(accession=accession, format=format, file=file["member"], size_bytes=file.get("size_bytes"),
+        dict(accession=accession, distribution=distribution, file=file["member"], size_bytes=file.get("size_bytes"),
              checksum=file.get("checksum"), status="ok", **identity)
         for identity, file in available
     ]
-    rows.extend(dict(accession=accession, run=run, format=format, status="unavailable", **ids)
+    rows.extend(dict(accession=accession, run=run, distribution=distribution, status="unavailable", **ids)
                 for run, ids in missing.items())
     return sorted(rows, key=lambda row: row["run"]), diagnostics, bool(diagnostics)
 
 
-def resolve_reads(client, name, spec):
-    available, _, errors = _discover(client, spec["accession"], _format(spec.get("format")))
+def resolve_reads(client, _name, spec):
+    distribution = _distribution_name(spec.get("distribution"))
+    available, _, errors = _discover(client, spec["accession"], distribution)
     if errors:
         raise SpecError("\n".join(errors))
-    seen = set()
-    files = []
-    for identity, entry in available:
-        run, member = identity["run"], entry["member"]
-        if (run, member) in seen:
-            raise SpecError(f"Conflicting reads members: {name}/{run}/{member}")
-        seen.add((run, member))
-        file = {key: entry[key] for key in ("member", "url") if key in entry}
-        files.append(file | {key: identity[key] for key in ("run", "archive")})
-    return {"files": files}
+    return {"files": [
+        {"kind": "reads", "archive": identity["archive"], "run": identity["run"],
+         "distribution": distribution, "member": entry["member"]}
+        for identity, entry in available
+    ]}
 
 
 def locate_read(client, source):
-    run, member, archive, format = (source[key] for key in ("run", "member", "archive", "format"))
+    run, member, archive, distribution = (source[key] for key in ("run", "member", "archive", "distribution"))
     if not RUN.fullmatch(run):
         raise DataError("Invalid run identity")
     if archive == "ena":
-        rows = _ena_report(client, run, format, fresh=True)
+        rows = _ena_report(client, run, distribution, fresh=True)
         if rows and any(row != rows[0] for row in rows[1:]):
             raise DataError(f"Conflicting ENA records for {run}")
-        files = _ena_files(rows[0], format, member=member) if rows else []
-    elif archive == "ncbi" and format == "submitted":
+        files = _ena_files(rows[0], distribution, member=member) if rows else []
+    elif archive == "ncbi" and distribution == "submitted":
         files = _submitted(client, run, member=member, fresh=True)
-    elif archive == "ncbi" and format == "sra":
+    elif archive == "ncbi" and distribution == "sra":
         files = _sdl(client, run, member=member, fresh=True)
     else:
         files = []
-    urls = {entry["transfer_url"] for entry in files if entry["member"] == member and "transfer_url" in entry}
+    urls = [entry["transfer_url"] for entry in files if entry["member"] == member and "transfer_url" in entry]
     if len(urls) == 1:
-        return urls.pop()
-    raise DataError(f"{archive} {format} file {run}/{member} has no unique public location")
+        return urls[0]
+    raise DataError(f"{archive} {distribution} file {run}/{member} has no unique public location")

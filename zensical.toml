@@ -9,33 +9,25 @@ extra_css = ["stylesheets/mona.css?v=3"]
 
 nav = [
   { "Home" = "index.md" },
-  { "Quickstart" = [
-    { "Install mona" = "quickstart/install.md" },
-    { "Start a new project" = "quickstart/new-project.md" },
-    { "Reproduce a checkout" = "quickstart/restore.md" },
-  ] },
-  { "Core Concepts" = [
-    { "Input contract" = "concepts/input-contract.md" },
+  { "Getting Started" = [
+    { "Getting started" = "getting-started/index.md" },
+    { "How mona works" = "getting-started/how-mona-works.md" },
   ] },
   { "Guides" = [
-    { "Project workflow" = [
-      { "Working on a project" = "guides/update-inputs.md" },
-    ] },
-    { "Data sources" = [
-      { "Sequencing reads" = "guides/sequencing-reads.md" },
-      { "References and annotations" = "guides/reference-data.md" },
-      { "Local files and direct URLs" = "guides/local-and-urls.md" },
-    ] },
+    { "Sequencing reads" = "guides/sequencing-reads.md" },
+    { "References and annotations" = "guides/reference-data.md" },
+    { "Local files and direct URLs" = "guides/local-and-urls.md" },
+    { "Restoring and verifying" = "guides/restoring-and-verifying.md" },
+    { "Updating and publishing" = "guides/updating-and-publishing.md" },
   ] },
   { "Reference" = [
-    { "CLI commands and exit codes" = "reference/commands.md" },
-    { "Project file schemas" = "reference/manifest.md" },
-    { "Supported archives and formats" = "reference/supported-data.md" },
+    { "CLI reference" = "reference/cli.md" },
+    { "Project file schemas" = "reference/schemas.md" },
   ] },
   { "Project" = [
     { "Changelog" = "project/changelog.md" },
-    { "Contribute" = "project/contributing.md" },
-    { "Cite mona" = "project/citation.md" },
+    { "Citation" = "project/citation.md" },
+    { "Contributing" = "project/contributing.md" },
   ] },
 ]
 
@@ -47,7 +39,7 @@ generator = false
 language = "en"
 logo = "assets/mona-hat.png"
 favicon = "assets/favicon.ico"
-features = ["navigation.tabs", "navigation.footer", "content.code.copy", "content.tabs.link"]
+features = ["navigation.tabs", "navigation.tabs.sticky", "navigation.footer", "navigation.top", "toc.follow", "search.highlight", "content.code.copy", "content.tabs.link"]
 
 [[project.theme.palette]]
 scheme = "default"
@@ -69,9 +61,14 @@ code = "IBM Plex Mono"
 [project.markdown_extensions.pymdownx.magiclink]
 [project.markdown_extensions.md_in_html]
 [project.markdown_extensions.tables]
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.pymdownx.details]
 [project.markdown_extensions.pymdownx.highlight]
 [project.markdown_extensions.pymdownx.superfences]
 preserve_tabs = true
+custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 [project.markdown_extensions.pymdownx.tabbed]
 alternate_style = true
 [project.markdown_extensions.toc]

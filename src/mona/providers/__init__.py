@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..models import DataError, SpecError, stable_archive_url
+from ..models import DataError, SpecError
 
 
 def catalog_text(client, url):
@@ -124,6 +124,25 @@ def _distribution_label(row):
     return " / ".join(map(str, fields)) + f" [{row['unit']}]"
 
 
+def _reference_source(row):
+    provider = row["provider"]
+    source = {"kind": "reference", "provider": provider}
+    if provider == "gencode":
+        source["release"] = row["release"]
+    elif provider == "ensembl":
+        source["release"] = row["release"]
+        if row["release"].isdecimal():
+            source.update(species=row["species"], assembly=row["assembly"])
+        else:
+            source.update(assembly=row["assembly_accession"], annotation_provider=row["annotation_provider"],
+                          build=row["build"])
+    else:
+        source["assembly"] = row["assembly"]
+        if row.get("annotation"):
+            source["annotation"] = row["annotation"]
+    return dict(source, member=safe_relative(row["relative_path"]))
+
+
 def resolve_reference(client, name, spec):
     rows = search_reference(client, spec)
     patterns = spec.get("files", [])
@@ -143,26 +162,16 @@ def resolve_reference(client, name, spec):
         member = safe_relative(row["relative_path"])
         if by_member.setdefault(member, row) != row:
             raise DataError(f"{name}: conflicting catalogue entries for {member}")
-    first = rows[0]
-    resolved = {key: first[key] for key in ("provider", "release", "taxon", "species", "assembly", "annotation")
-                if first.get(key) not in (None, "") and all(row.get(key) == first[key] for row in rows)}
-    resolved["distribution"] = first["unit"]
-    files = []
-    for member, row in by_member.items():
-        entry = {"member": member}
-        if not row.get("transient_url") and stable_archive_url(row["url"]):
-            entry["url"] = row["url"]
-        files.append(entry)
-    return {"resolved": resolved, "files": files}
+    return {"files": [_reference_source(row) for row in by_member.values()]}
 
 
-def inventory_member_url(client, checksum_url, inventory_member, *, bsd=False):
+def inventory_member_url(client, checksum_url, inventory_member, *, bsd=False, unavailable=None):
     """Look up a released member and follow a redirected inventory to its new directory."""
     try:
         response = private_get(client, checksum_url, fresh=True)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (404, 410):
-            return None
+            return unavailable
         raise
     if inventory_member not in checksums(response.text, checksum_url, bsd=bsd):
         return None
@@ -188,17 +197,17 @@ class ProviderClient:
         return [dict({key: row.get(key) for key in columns}, file=row["relative_path"])
                 for row in search_reference(self.metadata, spec, query)]
 
-    def search_reads(self, accession, format=None):
+    def search_reads(self, accession, distribution=None):
         from .reads import search_reads
 
-        return search_reads(self.metadata, accession, format)
+        return search_reads(self.metadata, accession, distribution)
 
     def locate_source(self, source):
         from .reads import locate_read
 
-        if "url" in source:
-            return source["url"]
         kind = source["kind"]
+        if kind == "url":
+            return source["url"]
         if kind == "reads":
             return locate_read(self.metadata, source)
         if kind == "reference":
@@ -207,5 +216,8 @@ class ProviderClient:
             url = provider.locate(self.metadata, source, member) if provider is not None else None
             if url is not None:
                 return url
-            raise DataError(f"Reference file {source['distribution']}/{member} has no public location")
+            identity = " / ".join(source[key] for key in (
+                "provider", "release", "species", "assembly", "annotation", "annotation_provider", "build"
+            ) if key in source)
+            raise DataError(f"Reference file {member} ({identity}) has no public location")
         raise DataError(f"No remote location for {kind} input")

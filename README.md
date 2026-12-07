@@ -9,14 +9,14 @@
 
 ## Overview
 
-`mona` is a command-line tool that pins bioinformatics input datasets to project-relative paths using two Git-tracked files: `mona.toml` declares where each file comes from and where it belongs, and `mona.lock` records its byte size and SHA-256 digest. Large sequence and reference files stay outside Git while Snakemake, Nextflow, and custom scripts read the exact same paths across environments—without hosting a data mirror or synchronizing a global cache.
+`mona` is a command-line tool that pins bioinformatics input datasets to project-relative paths using two plain-text files: `mona.toml` declares where each file comes from and where it belongs, and `mona.lock` records its byte size and SHA-256 digest. Large sequence and reference files stay separate from your code while Snakemake, Nextflow, and custom scripts read the exact same paths across environments—without hosting a data mirror or synchronizing a global cache.
 
 ## Highlights
 
-- 📦 **Unified manifest for public and private data** — Declare ENA/SRA reads, GEO-linked runs, Ensembl/GENCODE/RefSeq references, direct URLs, and unpublished `local` files in a single `mona.toml`.
-- 🔄 **Zero pipeline edits after publication** — Switch a FASTQ’s `source` from `local` to its archive entry while keeping `out` unchanged, and verify byte-for-byte identity against your original files.
-- 🔒 **Offline byte-level verification** — Run `mona check` to verify file sizes and SHA-256 digests on disk without network access, including compressed `.gz` archives.
-- 🧩 **Fits existing workflows** — Pair `mona.toml` and `mona.lock` with Git and Pixi or Conda so code, software, and input data are versioned in the same revision.
+- 📦 **Unified manifest for public and private data** — Search and declare ENA/SRA reads, GEO-linked runs, Ensembl/GENCODE/RefSeq references, direct URLs, and unpublished `local` files in a single `mona.toml`.
+- 🔄 **Zero pipeline edits after publication** — Switch a FASTQ's `source` from `local` to its archive entry while keeping `out` unchanged, and verify byte-for-byte identity against your original files.
+- 🔒 **Offline byte-level verification** — Run `mona check` to verify file sizes and SHA-256 digests on disk without network access, hashing compressed `.gz` files directly without decompressing.
+- 🧩 **Fits existing workflows** — Pair `mona.toml` and `mona.lock` with Git and Pixi or Conda so code, software, and input data travel together.
 
 ## Status
 
@@ -26,19 +26,18 @@
 
 Requires Python 3.11 or later.
 
-| Environment | Command |
+| Tool | Command |
 | --- | --- |
-| Pixi workspace | `pixi add --pypi mona-biodata` |
-| `uv` (user-wide CLI) | `uv tool install mona-biodata` |
-| `pip` (active venv or Conda env) | `pip install mona-biodata` |
-
-To install the latest development build from GitHub, run `uv tool install git+https://github.com/K81ta/mona.git`. See the [installation guide](https://k81ta.github.io/mona/quickstart/install.html) for virtual environment setup.
+| Pixi | `pixi add --pypi mona-biodata` |
+| uv | `uv tool install mona-biodata` |
+| pip | `pip install mona-biodata` |
+| From GitHub | `uv tool install git+https://github.com/K81ta/mona.git` |
 
 ## Usage
 
 ### 1. Declare and lock public and local inputs
 
-Initialize a project, register public archives alongside unpublished local files at the paths your pipeline reads, and lock their sizes and SHA-256 digests:
+Initialize a project, register public archives alongside unpublished local files already at the paths your pipeline reads, fetch missing remote files, and lock their sizes and SHA-256 digests:
 
 ```sh
 mona init
@@ -52,32 +51,44 @@ mona add reads SRR1039508 --out-dir fastq/public
 mona add local fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
 
 # Fetch public files and record measured sizes + SHA-256 in mona.lock
-mona install
+mona fetch
 mona lock
-
 ```
 
 ### 2. Restore and verify in another environment
 
-Commit `mona.toml` and `mona.lock` to Git. In a fresh checkout, place any private files at their recorded paths, restore public inputs, and verify everything offline:
+Place `mona.toml`, `mona.lock`, and any `local` inputs in another environment, then restore remote files and verify offline:
 
 ```sh
-mona install
+mona restore
 mona check
-
 ```
 
 ### 3. Switch to published archives without changing pipeline paths
 
-Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml`, update each `source` from `local` to `reads`, and verify that the archive serves the exact same bytes as your original files:
+Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml` and update each `source` from `local` to `reads`:
+
+```toml
+[[input]]
+out = "fastq/sample_R1.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_1.fastq.gz" }
+
+[[input]]
+out = "fastq/sample_R2.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
+```
+
+With the original FASTQs in place, re-lock both paths:
 
 ```sh
-mona lock
-mona install --verify-source --only fastq/sample_R1.fastq.gz --only fastq/sample_R2.fastq.gz
-
+mona lock fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
 ```
+
+In another environment without the original files, `mona restore` verifies each downloaded FASTQ against the original file's size and SHA-256 digest before placing it at the same path your pipeline already uses.
+
+See [Getting started](https://k81ta.github.io/mona/getting-started/index.html) for a 5.4 KB end-to-end walkthrough and [Guides](https://k81ta.github.io/mona/guides/sequencing-reads.html) for full workflows.
 
 ## Repository
 
-* 📋 **Specifications & Releases:** [Product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
+* 📋 **Reference & Releases:** [CLI reference](https://k81ta.github.io/mona/reference/cli.html) · [Project file schemas](https://k81ta.github.io/mona/reference/schemas.html) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
 * 🤝 **Contributing:** [Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Contributing guide](https://github.com/K81ta/mona/blob/main/CONTRIBUTING.md)

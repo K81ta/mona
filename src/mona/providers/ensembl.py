@@ -18,7 +18,6 @@ from . import (
 )
 
 FTP = "https://ftp.ensembl.org/pub"
-REST = "https://rest.ensembl.org"
 ORGANISMS = "https://ftp.ebi.ac.uk/pub/ensemblorganisms"
 INTEGRATED = ORGANISMS + "/CHANGELOG/integrated_releases"
 LEGACY_TYPES = {
@@ -40,28 +39,19 @@ def _json(client, url, expected, params=None):
     return result
 
 
-def _legacy_genomes(client, release):
-    url = REST + "/info/species"
-    payload = _json(client, url, dict, {"content-type": "application/json"})
-    records = payload.get("species")
-    if not isinstance(records, list) or not records:
-        raise DataError(f"No species catalogue in {url}")
-    if any(str(record["release"]) == release for record in records):
-        for record in records:
-            if str(record["release"]) == release:
-                yield (record["name"], record["taxon_id"], record["assembly"], record.get("accession"),
-                       [record.get("display_name"), record.get("common_name"), *record.get("aliases", [])])
-    else:
-        url = f"{FTP}/release-{release}/species_EnsemblVertebrates.txt"
-        document = catalog_text(client, url)
-        if document is None:
-            return
-        reader = csv.DictReader(document.lstrip("#").splitlines(), delimiter="\t")
-        if not {"species", "taxonomy_id", "assembly"} <= set(reader.fieldnames or ()):
-            raise DataError(f"Invalid species catalogue at {url}")
-        for record in reader:
-            yield (record["species"], record["taxonomy_id"], record["assembly"],
-                   record.get("assembly_accession"), [record.get("name")])
+def _archived_genomes(client, release):
+    url = f"{FTP}/release-{release}/species_EnsemblVertebrates.txt"
+    document = catalog_text(client, url)
+    if document is None:
+        return
+    reader = csv.DictReader(document.lstrip("#").splitlines(), delimiter="\t")
+    if not {"species", "taxonomy_id", "assembly"} <= set(reader.fieldnames or ()):
+        raise DataError(f"Invalid species catalogue at {url}")
+    for record in reader:
+        if not all(record[k] for k in ("species", "taxonomy_id", "assembly")):
+            raise DataError(f"Incomplete species catalogue at {url}")
+        yield (record["species"], record["taxonomy_id"], record["assembly"],
+               record.get("assembly_accession"), [record.get("name")])
 
 
 def _legacy(client, spec, release, query):
@@ -69,7 +59,7 @@ def _legacy(client, spec, release, query):
     directories = LEGACY_TYPES.get(requested_format, []) if requested_format else [
         directory for paths in LEGACY_TYPES.values() for directory in paths]
     rows = []
-    genomes = list(_legacy_genomes(client, release))
+    genomes = list(_archived_genomes(client, release))
     if query:
         named = [g for g in genomes if normalized(query) in
                  {normalized(v) for v in (*g[:4], *g[4]) if v}]
@@ -80,7 +70,8 @@ def _legacy(client, spec, release, query):
         unit = _numbered_unit(release, species, assembly)
         metadata = {"provider": "ensembl", "species": species, "taxon": int(taxon), "assembly": assembly,
                     "release": release, "annotation": release, "unit": unit}
-        aliases = {"species": names, "assembly": [accession], "annotation": [f"Ensembl {release}"]}
+        aliases = {"species": names, "assembly": [accession, assembly.split(".p")[0]],
+                   "annotation": [f"Ensembl {release}"]}
         if not metadata_matches(metadata, {k: v for k, v in spec.items() if k != "format"}, aliases):
             continue
         terms = [species, taxon, assembly, accession, *names, release]
@@ -118,7 +109,7 @@ def _file_paths(node):
         yield node
 
 
-def _indexed_assembly(client, spec, release, query):
+def _indexed_assembly(client, spec, release, query, *, identity=None, member=None):
     """Use an exact, release-labelled FTP root when the search index has it."""
     url = "https://www.ensembl.org/api/search/genomes/v3"
     page = 1
@@ -131,7 +122,8 @@ def _indexed_assembly(client, spec, release, query):
             assembly = hit["assembly"]
             alias = [assembly["accession_id"], assembly["name"].split(".p")[0]]
             if (hit["release"]["name"] != release or
-                    normalized(spec["assembly"]) not in map(normalized, [assembly["name"], *alias])):
+                    normalized(spec["assembly"]) not in map(normalized, [assembly["name"], *alias]) or
+                    (identity is not None and assembly["accession_id"] != identity["assembly"])):
                 continue
             root = hit["ftp_url"].replace("http://", "https://", 1).rstrip("/")
             if not root.startswith(ORGANISMS + "/"):
@@ -143,9 +135,12 @@ def _indexed_assembly(client, spec, release, query):
             accession = f"{source}_{first}{second}{third}.{revision}"
             if accession != assembly["accession_id"]:
                 raise DataError(f"Ensembl FTP root does not match assembly {assembly['accession_id']}")
+            if identity is not None and (provider, version) != (identity["annotation_provider"], identity["build"]):
+                continue
             metadata = {"provider": "ensembl", "release": release, "assembly": assembly["name"],
                         "species": hit["scientific_name"], "taxon": int(hit["taxonomy_id"]),
-                        "annotation": version, "unit": _integrated_unit(release, accession, provider, version)}
+                        "annotation": version, "unit": _integrated_unit(release, accession, provider, version),
+                        "assembly_accession": accession, "annotation_provider": provider, "build": version}
             aliases = {"species": [hit.get("common_name")], "assembly": alias,
                        "taxon": [hit.get("species_taxonomy_id")],
                        "annotation": [hit.get("annotation_provider"), provider, version.replace("_", "-")]}
@@ -159,6 +154,8 @@ def _indexed_assembly(client, spec, release, query):
                 if not directory.startswith(root + "/"):
                     continue
                 folder = directory[len(root) + 1:]
+                if member is not None and not member.startswith(folder + "/"):
+                    continue
                 globs = spec.get("files", [])
                 if globs and all("/" in glob and not any(c in glob.split("/")[0] for c in "*?[")
                                  and glob.split("/")[0] != folder.split("/")[0] for glob in globs):
@@ -168,6 +165,8 @@ def _indexed_assembly(client, spec, release, query):
                 if document is None:
                     continue
                 for filename, digest in checksums(document, checksum_url).items():
+                    if member is not None and f"{folder}/{filename}" != member:
+                        continue
                     row = make_row(metadata, root, f"{folder}/{filename}", digest)
                     row.update(checksum_url=checksum_url, checksum_member=filename)
                     if "format" in spec and row["format"] != file_format("f." + str(spec["format"])):
@@ -182,9 +181,9 @@ def _indexed_assembly(client, spec, release, query):
         page += 1
 
 
-def _calendar(client, spec, release, query):
+def _calendar(client, spec, release, query, *, identity=None, member=None):
     if "assembly" in spec:
-        indexed = _indexed_assembly(client, spec, release, query)
+        indexed = _indexed_assembly(client, spec, release, query, identity=identity, member=member)
         if indexed:
             return indexed
     # An integrated changelog lists the assembly/provider pair and the publication
@@ -201,11 +200,14 @@ def _calendar(client, spec, release, query):
         if item.get("status", "").lower() in {"removed", "suppressed"}:
             continue
         accession = item["assembly_accession"]
+        provider = item["annotation_provider"].lower()
+        if identity is not None and (accession, provider) != (identity["assembly"], identity["annotation_provider"]):
+            continue
         assembly_names = (accession, item.get("assembly_name", ""),
                           item.get("assembly_name", "").split(".p")[0])
         if "assembly" in spec and normalized(spec["assembly"]) not in map(normalized, assembly_names):
             continue
-        released[accession, item["annotation_provider"].lower()] = item
+        released[accession, provider] = item
     if not released:
         return []
     index = _json(client, ORGANISMS + "/species.json", dict).get("species")
@@ -223,10 +225,13 @@ def _calendar(client, spec, release, query):
                 if not versions:
                     continue
                 version = max(versions)
+                if identity is not None and version != identity["build"]:
+                    continue
                 metadata = {"provider": "ensembl", "release": release,
                             "taxon": int(organism["taxid"]), "species": organism["scientific_name"],
                             "assembly": assembly["name"], "annotation": version,
-                            "unit": _integrated_unit(release, accession, provider, version)}
+                            "unit": _integrated_unit(release, accession, provider, version),
+                            "assembly_accession": accession, "annotation_provider": provider, "build": version}
                 aliases = {"species": [key, organism.get("common_name"), item.get("scientific_name")],
                            "assembly": [accession, assembly["name"].split(".p")[0]],
                            "annotation": [provider, version.replace("_", "-"), f"{provider}/{version}"],
@@ -238,6 +243,9 @@ def _calendar(client, spec, release, query):
                 for path in sorted(paths):
                     parts = PurePosixPath(path).parts
                     if len(parts) < 9 or parts[5:7] != (provider, version):
+                        continue
+                    if identity is not None and (f"{parts[0]}_{''.join(parts[1:4])}.{parts[4]}" != accession
+                                                 or "/".join(parts[7:]) != member):
                         continue
                     # Dated datasets such as variation can have their own revisions.
                     # The changelog pins those independently of the geneset date.
@@ -294,38 +302,25 @@ class _FreshCatalogue:
 
 def locate(client, source, member):
     release = source["release"]
-    distribution = source["distribution"]
+    fresh = _FreshCatalogue(client)
     if release.isdecimal():
-        parts = distribution.split(":", 3)
-        if len(parts) != 4 or parts[:2] != ["numbered", release]:
-            return None
-        species, assembly = parts[2:]
-        if (not re.fullmatch(r"[A-Za-z0-9_]+", species) or not assembly
-                or source.get("species", species) != species or source.get("assembly", assembly) != assembly):
-            return None
+        species, assembly = source["species"], source["assembly"]
         for directory in (entry.format(species=species) for paths in LEGACY_TYPES.values() for entry in paths):
             if member.startswith(directory + "/"):
-                return inventory_member_url(client, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
+                assemblies = {record[2] for record in _archived_genomes(fresh, release) if record[0] == species}
+                if assemblies != {assembly}:
+                    return None
+                return inventory_member_url(fresh, f"{FTP}/release-{release}/{directory}/CHECKSUMS",
                                             member.removeprefix(directory + "/"), bsd=True)
         return None
-    parts = distribution.split(":")
-    if (len(parts) != 5 or parts[:2] != ["integrated", release]
-            or not re.fullmatch(r"\d{4}-\d{2}", release)
-            or not re.fullmatch(r"GC[AF]_\d{9}\.\d+", parts[2])
-            or not re.fullmatch(r"\d{4}_\d{2}", parts[4])
-            or source.get("annotation", parts[4]) != parts[4]):
+    try:
+        matches = _calendar(fresh, {"assembly": source["assembly"]}, release, None, identity=source, member=member)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise DataError(f"Invalid Ensembl catalogue for release {release}: {exc}") from exc
+    if not matches:
         return None
-    _, _, accession, _, build = parts
-    # The token identifies the exact accession and build even in a manually
-    # written recipe that omits the descriptive metadata.
-    spec = {"assembly": accession, "annotation": build, "release": release, "files": [member]}
-    fresh = _FreshCatalogue(client)
-    matches = [row for row in search(fresh, spec) if row["unit"] == distribution and row["relative_path"] == member]
-    if len(matches) == 1:
-        row = matches[0]
-        if "checksum_url" in row:
-            url = inventory_member_url(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]))
-            if url is not None:
-                return url
-        return row["url"]
-    return None
+    if len(matches) != 1:
+        raise DataError(f"Ambiguous Ensembl member {member} in release {release}")
+    row = matches[0]
+    return inventory_member_url(fresh, row["checksum_url"], row.get("checksum_member", row["filename"]),
+                                unavailable=row["url"] if "checksum_member" not in row else None)
