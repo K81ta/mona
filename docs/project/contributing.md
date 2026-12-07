@@ -22,7 +22,7 @@ zensical build --clean --strict
 zensical serve
 ```
 
-Follow both Quickstart guides. Start a new project, lock its inputs, and restore the committed revision in a second checkout. Compare the restored paths, byte sizes, and SHA-256 digests with the committed lock. Check the command tables and the input contract diagram at a narrow viewport.
+Follow the [Quickstart](../getting-started/quickstart.md) guide. Start a new project, lock its inputs, and restore the committed revision in a second checkout. Compare the restored paths, byte sizes, and SHA-256 digests with the committed lock. Check the command tables and diagram in [How mona works](../getting-started/how-mona-works.md) at a narrow viewport.
 
 ## Publish a release
 
@@ -34,6 +34,6 @@ After the tag's tests pass and the GitHub release is available, open **Actions â
 
 To test the published release, run `uvx --refresh --from 'mona-biodata==VERSION' mona --version`, replacing `VERSION` with the tag's version without the leading `v`. Compare the output with the release tag.
 
-Keep the [installation instructions](../quickstart/install.md) and the [software citation](citation.md) in sync with the release.
+Keep the [installation instructions](../getting-started/installation.md) and the [software citation](citation.md) in sync with the release.
 
 [Report an issue](https://github.com/K81ta/mona/issues/new/choose) Â· [Report a suspected vulnerability privately](https://github.com/K81ta/mona/blob/main/SECURITY.md)

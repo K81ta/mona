@@ -9,29 +9,48 @@ hide:
 
 <div class="mona-intro" markdown="block">
 
-Keep large inputs outside Git and commit their recipes alongside your code and environment definition. In a fresh checkout, mona restores the files at the same relative paths and verifies their SHA-256 digests.
+Keep large bioinformatics inputs outside Git and commit their sources, sizes, and SHA-256 digests alongside your code and environment definition. In a fresh checkout, `mona` restores each file to the exact project-relative path your pipeline expects.
 
-```sh
-python -m pip install 'mona-biodata==0.5.0'
-```
+=== "Pixi"
 
-<p class="mona-actions" markdown="span">[Quickstart](quickstart/new-project.md){ .md-button .md-button--primary } [GitHub](https://github.com/K81ta/mona){ .md-button }</p>
+    ```sh
+    pixi add --pypi mona-biodata
+    ```
+
+=== "uv"
+
+    ```sh
+    uv tool install mona-biodata
+    ```
+
+=== "pip"
+
+    ```sh
+    pip install mona-biodata
+    ```
+
+<p class="mona-actions" markdown="span">[Get started](getting-started/quickstart.md){ .md-button .md-button--primary } [Installation](getting-started/installation.md){ .md-button } [GitHub](https://github.com/K81ta/mona){ .md-button }</p>
 
 </div>
 
 ## Lock and restore inputs
 
-From an initialized Git repository, lock the two ENA FASTQs for run `SRR1039508` (about 2.47 GB per checkout) and restore them in a fresh clone.
+Declare public references or sequencing reads in `mona.toml`, fetch them into the project, and record their measured sizes and SHA-256 digests in `mona.lock`:
 
 ```sh
 mona init
+mona add reference --provider ensembl --species homo_sapiens --release 116 \
+  --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
 mona add reads SRR1039508 --out-dir fastq
-mona install
+mona fetch
 mona lock
-git add mona.toml mona.lock && git commit -m "Lock sequencing reads"
+git add mona.toml mona.lock && git commit -m "Lock project inputs"
+```
 
-git clone . ../analysis-copy && cd ../analysis-copy
-mona install
+In a fresh checkout of that commit, restore every declared file and verify its integrity offline:
+
+```sh
+mona restore
 mona check
 ```
 
@@ -41,25 +60,25 @@ mona check
 
 - **Keep analysis paths fixed**
 
-    Keep the path your script opens when you switch from a local file to the same bytes on ENA, RefSeq, or a direct URL.
+    Switch a FASTQ's `source` from `local` to a published ENA or SRA entry while keeping its `out` path unchanged across your pipeline scripts.
 
-- **Two files, no hidden state**
+- **Two Git-tracked files**
 
-    Share `mona.toml` and `mona.lock` with a checkout. The inputs live at their declared paths, with no hidden project directory or shared cache to copy.
+    Commit `mona.toml` (where files come from) and `mona.lock` (measured byte sizes and SHA-256 digests) without storing raw sequence data in Git.
 
-- **Offline byte-level verification**
+- **Offline integrity checks**
 
-    Run `mona check` to compare file sizes and SHA-256 digests on disk. For a `.gz` file, it checks the compressed bytes, including the gzip wrapper.
+    Run `mona check` to verify every locked file on disk against its recorded size and SHA-256 digest without network access.
 
-- **Fits Git, Pixi, and Conda**
+- **Built for scientific workflows**
 
-    Commit your input contract in the same Git revision as your analysis scripts and your Pixi or Conda environment definition.
+    Pair `mona.toml` and `mona.lock` with Git, Pixi or Conda, and Snakemake or Nextflow so code, software, and data travel in the same revision.
 
 </div>
 
 ## Next steps
 
-- **Quickstart** · [Start a new project](quickstart/new-project.md) or [reproduce a checkout](quickstart/restore.md).
-- **Core Concepts** · [How the input contract connects a path to its source and bytes](concepts/input-contract.md).
-- **Guides** · [Update a project](guides/update-inputs.md) or register [sequencing reads](guides/sequencing-reads.md), [references](guides/reference-data.md), and [local files or URLs](guides/local-and-urls.md).
-- **Reference** · [CLI commands and exit codes](reference/commands.md) · [Project file schemas](reference/manifest.md).
+- **New to mona?** — Follow the [Quickstart](getting-started/quickstart.md) to lock and restore your first input, or read [How mona works](getting-started/how-mona-works.md).
+- **Registering inputs** — Declare [sequencing reads](guides/sequencing-reads.md), [references and annotations](guides/reference-data.md), or [local files and direct URLs](guides/local-and-urls.md).
+- **Switching to published archives** — Replace private `local` inputs with public archive entries in [Updating and publishing inputs](guides/updating-and-publishing.md).
+- **Restoring a received analysis** — Rebuild and verify a project checkout in [Restoring and verifying checkouts](guides/restoring-and-verifying.md).

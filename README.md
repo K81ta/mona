@@ -32,13 +32,13 @@ Requires Python 3.11 or later.
 | `uv` (user-wide CLI) | `uv tool install mona-biodata` |
 | `pip` (active venv or Conda env) | `pip install mona-biodata` |
 
-To install the latest development build from GitHub, run `uv tool install git+https://github.com/K81ta/mona.git`. See the [installation guide](https://k81ta.github.io/mona/quickstart/install.html) for virtual environment setup.
+To install the latest development build from GitHub, run `uv tool install git+https://github.com/K81ta/mona.git`. See the [installation guide](https://k81ta.github.io/mona/getting-started/installation.html) for virtual environment setup.
 
 ## Usage
 
 ### 1. Declare and lock public and local inputs
 
-Initialize a project, register public archives alongside unpublished local files at the paths your pipeline reads, and lock their sizes and SHA-256 digests:
+Initialize a project, register public archives alongside unpublished local files at the paths your pipeline reads, fetch missing remote files, and lock their sizes and SHA-256 digests:
 
 ```sh
 mona init
@@ -52,9 +52,8 @@ mona add reads SRR1039508 --out-dir fastq/public
 mona add local fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
 
 # Fetch public files and record measured sizes + SHA-256 in mona.lock
-mona install
+mona fetch
 mona lock
-
 ```
 
 ### 2. Restore and verify in another environment
@@ -62,20 +61,31 @@ mona lock
 Commit `mona.toml` and `mona.lock` to Git. In a fresh checkout, place any private files at their recorded paths, restore public inputs, and verify everything offline:
 
 ```sh
-mona install
+mona restore
 mona check
-
 ```
 
 ### 3. Switch to published archives without changing pipeline paths
 
-Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml`, update each `source` from `local` to `reads`, and verify that the archive serves the exact same bytes as your original files:
+Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml` and update each `source` from `local` to `reads`:
+
+```toml
+[[input]]
+out = "fastq/sample_R1.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "ena_fastq", member = "SRR1039509_1.fastq.gz" }
+
+[[input]]
+out = "fastq/sample_R2.fastq.gz"
+source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "ena_fastq", member = "SRR1039509_2.fastq.gz" }
+```
+
+With the original FASTQs in place, re-lock both paths and commit the updated `mona.toml` and `mona.lock` together:
 
 ```sh
-mona lock
-mona install --verify-source --only fastq/sample_R1.fastq.gz --only fastq/sample_R2.fastq.gz
-
+mona lock fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
 ```
+
+In a fresh checkout, `mona restore` verifies each downloaded FASTQ against the original file's size and SHA-256 digest before placing it at the same path your pipeline already uses.
 
 ## Repository
 
