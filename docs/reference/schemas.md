@@ -9,7 +9,7 @@ version = 6
 
 [[input]]
 out = "refs/mt.fa.gz"
-source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
+source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38.p14", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
 ```
 
 ```json title="mona.lock"
@@ -24,7 +24,7 @@ source = { kind = "reference", provider = "ensembl", release = "116", species = 
 }
 ```
 
-??? example "Empty project files (`mona init` / empty `mona lock`)"
+??? example "Empty project files (`mona init` / empty `mona sync`)"
 
     ```toml title="mona.toml"
     version = 6
@@ -161,7 +161,7 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
 
     [[input]]
     out = "refs/mt.fa.gz"
-    source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
+    source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38.p14", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
     ```
 
 === "`ensembl` (integrated)"
@@ -206,7 +206,7 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
 
 ### `kind = "zenodo"`
 
-Declares one file from a specific published Zenodo record version. `mona add zenodo` resolves a concept DOI to a version-specific record ID before writing the declaration.
+Declares one file from a specific published Zenodo record version. `mona add` resolves a `zenodo:` concept DOI to a version-specific record ID before writing the declaration.
 
 | Key | Type | Required | Constraints |
 | --- | --- | --- | --- |
@@ -242,11 +242,11 @@ Each record in `files` contains exactly these two keys. A `source` key or any ot
 | Key | Type | Required | Constraints |
 | --- | --- | --- | --- |
 | `size_bytes` | integer | Yes | Nonnegative integer (`>= 0`; booleans rejected). |
-| `sha256` | string | Yes | 64 hexadecimal digits (`^[0-9a-fA-F]{64}$`), serialized in lowercase without a `sha256:` prefix. |
+| `sha256` | string | Yes | 64 lowercase hexadecimal digits (`^[0-9a-f]{64}$`), without a `sha256:` prefix. |
 
 ### Deterministic serialization
 
-`mona lock` serializes `mona.lock` deterministically so reordering identical declarations in `mona.toml` produces identical lock bytes:
+`mona sync` serializes `mona.lock` deterministically so reordering identical declarations in `mona.toml` produces identical lock bytes:
 
 - Records in `files` are sorted lexicographically by `out`.
 - Record keys follow the fixed order `size_bytes`, `sha256`.
@@ -272,7 +272,7 @@ Destination paths (`out`) are additionally checked against the project root and 
 
 - **Confinement**: When resolved (including symlinks), `out` must stay strictly inside the project root; it cannot equal or escape the project directory, and symlink loops are rejected.
 - **Reserved names**: `out` cannot use `mona.toml`, `mona.lock`, `.mona.toml.*`, or `.mona.lock.*` at the project root (case-insensitive), or contain any path component starting with `.mona-stage-`.
-- **Collisions**: Within `mona.toml`, within `mona.lock`, and across carried + newly selected entries during `mona lock OUT ...`, no two `out` paths may be duplicates or ancestor-descendant paths under `os.path.normcase` (both lexically and after symlink resolution).
+- **Collisions**: Within `mona.toml`, within `mona.lock`, and across carried + newly selected entries during `mona sync OUT ...`, no two `out` paths may be duplicates or ancestor-descendant paths under `os.path.normcase` (both lexically and after symlink resolution).
 
 ### Shareable URL rules
 
@@ -281,7 +281,7 @@ Destination paths (`out`) are additionally checked against the project root and 
 - Scheme must be `http`, `https`, or `ftp`, with a non-empty hostname and non-zero port.
 - Cannot contain userinfo (`user@` or `user:pass@`), URL fragments (`#...`), whitespace, control characters, or backslashes.
 - Query parameter keys (split on `&` or `;`, case-insensitive with `-` normalized to `_`) cannot match credential or signature keys (`access_key`, `access_token`, `accesskey`, `accesstoken`, `apikey`, `api_key`, `auth`, `authorization`, `awsaccesskeyid`, `client_secret`, `credential`, `credentials`, `expires`, `googleaccessid`, `jwt`, `key_pair_id`, `oauth_token`, `password`, `policy`, `refresh_token`, `sas`, `security_token`, `sig`, `signature`, `token`) or start with `x_amz_`, `x_goog_`, or `x_ms_`.
-- NCBI Sequence Data Locator transfer links under `locate.ncbi.nlm.nih.gov/sdlr/` are temporary. Declare the sequencing run with `mona add reads`.
+- NCBI Sequence Data Locator transfer links under `locate.ncbi.nlm.nih.gov/sdlr/` are temporary. Declare the sequencing run with `mona add reads:<RUN>`.
 
 ### Checksum normalization
 
@@ -289,4 +289,4 @@ Destination paths (`out`) are additionally checked against the project root and 
 
 ### Format compatibility
 
-Format 6 (`version = 6` in `mona.toml`, `"lock_version": 6` in `mona.lock`) is strictly required. When reading either file, `mona` validates the version field and full schema and rejects format 5 and earlier with exit `2`. Full `mona lock` rebuilds from a format-6 manifest without reading the previous lock.
+Format 6 (`version = 6` in `mona.toml`, `"lock_version": 6` in `mona.lock`) is strictly required. When reading either file, `mona` validates the version field and full schema and rejects format 5 and earlier with exit `2`.

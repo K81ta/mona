@@ -371,11 +371,11 @@ def _validate_records(value, project=None):
         if type(size) is not int or size < 0:
             raise SpecError(f"{field}.size_bytes must be a nonnegative integer")
         sha256 = record["sha256"]
-        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
-            raise SpecError(f"{field}.sha256 must contain 64 hex digits")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise SpecError(f"{field}.sha256 must contain 64 lowercase hex digits")
         records[out] = {
             "size_bytes": size,
-            "sha256": sha256.lower(),
+            "sha256": sha256,
         }
     validate_destinations(records, project=project)
     return {out: records[out] for out in sorted(records)}

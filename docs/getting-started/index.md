@@ -45,37 +45,33 @@ Requires Python 3.11 or later. The PyPI package is `mona-biodata` and provides t
 When you do not know the exact filename or distribution layout yet, query the catalog with `mona search` (works anywhere without a project):
 
 ```sh
-mona search reference --provider ensembl --species homo_sapiens --release 116 --format fasta
+mona search ensembl:116/homo_sapiens --glob '*.fa.gz'
 ```
 
-`mona search` prints a TSV table of available files. Pick the `file` path you want—here, the GRCh38 mitochondrial FASTA:
+`mona search` prints a TSV table of available files. Pick the `source` and `file` values you want—here, the GRCh38 mitochondrial FASTA:
 
 <div class="mona-tsv" role="region" aria-label="Selected Ensembl search row" tabindex="0" markdown="block">
 
 ```text
-provider	species	taxon	assembly	release	annotation	format	file
-ensembl	homo_sapiens	9606	GRCh38	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz
+provider	species	taxon	assembly	release	annotation	format	file	source
+ensembl	homo_sapiens	9606	GRCh38.p14	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz	ensembl:116/homo_sapiens/GRCh38.p14
 ```
 
 </div>
 
 ## 3. Declare, fetch, and lock
 
-Initialize the project, pass the `file` value from the search output to `mona add reference`, fetch it, and record its size and SHA-256 digest in `mona.lock`:
+Initialize the project, pass the `source` and `file` values from the search output to `mona add`, fetch the file, and record its size and SHA-256 digest in `mona.lock`:
 
 ```sh
 mona init
-mona add reference \
-  --provider ensembl \
-  --species homo_sapiens \
-  --release 116 \
-  --format fasta \
+mona add ensembl:116/homo_sapiens/GRCh38.p14 \
   --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
   --out refs/mt.fa.gz
-mona lock --fetch
+mona sync
 ```
 
-`mona add` writes the concrete recipe to `mona.toml` without downloading data. `mona lock --fetch` hashes the bytes as they download and records the results in `mona.lock`.
+`mona add` writes the concrete recipe to `mona.toml` without downloading data. `mona sync` hashes the bytes as they download and records the results in `mona.lock`.
 
 ## 4. Restore and verify in another directory
 
@@ -83,13 +79,11 @@ Place only `mona.toml` and `mona.lock` in a clean directory, then restore and ve
 
 ```sh
 mkdir ../mt-restored && cp mona.toml mona.lock ../mt-restored/
-cd ../mt-restored
-
-mona restore
-mona check
+mona --project ../mt-restored sync --locked refs/mt.fa.gz
+mona --project ../mt-restored check
 ```
 
-`mona restore` checks that the paths match between `mona.toml` and `mona.lock`, downloads `refs/mt.fa.gz`, and checks its size and SHA-256 digest before placing it on disk. `mona check` verifies every locked file offline:
+`mona sync --locked` requires `refs/mt.fa.gz` in both `mona.toml` and `mona.lock`, downloads it, and checks its size and SHA-256 digest before placing it on disk. `mona check` verifies every locked file offline:
 
 <div class="mona-tsv" role="region" aria-label="mona check output" tabindex="0" markdown="block">
 
@@ -107,7 +101,7 @@ version = 6
 
 [[input]]
 out = "refs/mt.fa.gz"
-source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
+source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38.p14", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
 ```
 
 ```json title="mona.lock"

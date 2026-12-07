@@ -280,16 +280,13 @@ def test_registration_rejects_incompatible_filesystem_placement(tmp_path):
         validate_placement(tmp_path, "file/missing")
 
 
-def test_normalization_preserves_literal_url_and_path_and_lowercases_digests():
+def test_manifest_preserves_literal_url_and_path_and_lowercases_url_checksum():
     url = "HTTPS://example.org/FILE%2Ex?file=Data"
     raw = f'''version = 6
     input = [{{out = "Data", source = {{checksum = "md5:{"A" * 32}", url = "{url}", kind = "url"}}}}]
     '''
     source = {"kind": "url", "url": url, "checksum": "md5:" + "a" * 32}
     assert loads_manifest(raw) == {"Data": source}
-    raw_record = record(sha256=SHA256.upper())
-    assert loads_lock(lock_json({"Data": raw_record})) == {"Data": record()}
-    assert serialize_lock({"Data": raw_record}) == serialize_lock({"Data": record()})
 
 
 def test_deterministic_json_round_trip(tmp_path):
@@ -349,9 +346,10 @@ def test_lock_json_and_schema_errors(lock, message):
     ("size_bytes", True, "nonnegative integer"),
     ("size_bytes", -1, "nonnegative integer"),
     ("size_bytes", 1.5, "nonnegative integer"),
-    ("sha256", "a" * 63, "64 hex digits"),
-    ("sha256", "sha256:" + SHA256, "64 hex digits"),
-    ("sha256", None, "64 hex digits"),
+    ("sha256", "a" * 63, "64 lowercase hex digits"),
+    ("sha256", "sha256:" + SHA256, "64 lowercase hex digits"),
+    ("sha256", SHA256.upper(), "64 lowercase hex digits"),
+    ("sha256", None, "64 lowercase hex digits"),
     ("path", "data/file", "unknown keys: path"),
     ("checksum", "md5:" + "a" * 32, "unknown keys: checksum"),
     ("source", LOCAL, "unknown keys: source"),

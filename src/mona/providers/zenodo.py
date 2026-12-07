@@ -98,7 +98,7 @@ def _record(client, requested, *, pinned=False):
     return identity, doi if isinstance(doi, str) and re.fullmatch(r"10\.[0-9]{4,}/\S+", doi) else None
 
 
-def _files(client, record):
+def _files(client, record, *, diagnostic=None, skip_invalid_keys=False):
     label = f"Zenodo record {record}"
     entries = _get(client, record, files=True).get("entries")
     if not entries:
@@ -113,7 +113,12 @@ def _files(client, record):
         try:
             normalize_source({"kind": "zenodo", "record": record, "member": member})
         except SpecError:
-            raise ZenodoError(f"{label}: invalid file key") from None
+            if not isinstance(member, str) or (diagnostic is None and not skip_invalid_keys):
+                raise ZenodoError(f"{label}: invalid file key") from None
+            if diagnostic is not None:
+                detail = "" if "://" in member else f" {member!r}"
+                diagnostic(f"{label}: ignoring unregistrable file key{detail}")
+            continue
         if member in files:
             raise ZenodoError(f"{label}: duplicate file key {member!r}")
         if entry.get("status") != _COMPLETED:
@@ -137,12 +142,12 @@ def _files(client, record):
     return files
 
 
-def _select(spec, client, *, require_matches=False):
+def _select(spec, client, *, require_matches=False, diagnostic=None):
     record, doi = _record(client, _target_id(spec.get("target")))
     patterns = spec.get("files", ())
     rows = []
     matched = set()
-    for member, located in sorted(_files(client, record).items()):
+    for member, located in sorted(_files(client, record, diagnostic=diagnostic).items()):
         path = {"relative_path": member, "filename": member.rsplit("/", 1)[-1]}
         matches = {pattern for pattern in patterns if _matches_pattern(path, pattern)}
         matched.update(matches)
@@ -154,8 +159,13 @@ def _select(spec, client, *, require_matches=False):
     return rows
 
 
-def search(client, spec):
-    return _select(spec, client)
+def search(client, spec, *, diagnostic=None):
+    try:
+        return _select(spec, client, diagnostic=diagnostic)
+    except _Unavailable as exc:
+        if diagnostic is None:
+            raise
+        raise SpecError(str(exc)) from None
 
 
 def resolve(client, spec):
@@ -169,7 +179,7 @@ def resolve(client, spec):
 def locate(client, source):
     record, _ = _record(client, source["record"], pinned=True)
     member = source["member"]
-    files = _files(client, record)
+    files = _files(client, record, skip_invalid_keys=True)
     if member not in files:
         raise ZenodoError(f"Zenodo record {record}: file {member!r} is missing")
     return files[member]

@@ -4,15 +4,14 @@ Update declarations in `mona.toml`, refresh or prune `mona.lock` without re-hash
 
 ## Add or update one input without re-hashing the rest
 
-Register a new input (for example, preview with `mona add --dry-run reference ...`), inspect drift with `mona status`, and fetch and lock only the new path:
+Register a new input (for example, preview with `mona add ensembl:116/homo_sapiens --dry-run ...`), inspect drift with `mona check --manifest`, and fetch and lock only the new path:
 
 ```sh
-mona add reference --provider ensembl --species homo_sapiens \
-  --assembly GRCh38 --release 116 --format fasta \
+mona add ensembl:116/homo_sapiens/GRCh38.p14 \
   --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
   --out refs/mt.fa.gz
 
-mona status
+mona check --manifest
 ```
 
 <div class="mona-tsv" role="region" aria-label="Status table showing locked and unlocked inputs" tabindex="0" markdown="block">
@@ -27,49 +26,48 @@ refs/mt.fa.gz	unlocked
 </div>
 
 ```sh
-mona lock --fetch refs/mt.fa.gz
+mona sync refs/mt.fa.gz
 ```
 
-Passing explicit `OUT` arguments to `mona lock` hashes only the named paths and updates their records while carrying every unselected record forward—even if unselected files are absent on disk.
+Passing explicit `OUT` arguments to `mona sync` hashes only the named paths and carries every unselected record forward—even if unselected files are absent on disk. Use `mona sync --update OUT ...` to update existing records.
 
 ## Remove inputs and prune the lock
 
-Delete the obsolete `[[input]]` entries from `mona.toml` and check `mona status`:
+Delete the obsolete `[[input]]` entries from `mona.toml` and run `mona check --manifest`:
 
 ```sh
-mona status
+mona check --manifest
 ```
 
 Any path still in `mona.lock` but absent from `mona.toml` appears as `removed`. Drop those stale records with `--prune`:
 
 ```sh
-mona lock --prune
+mona sync --prune
 ```
 
 !!! note
-    `mona lock --prune` drops undeclared records from `mona.lock` without opening any data files and leaves existing files on disk untouched. Running `mona lock` with no arguments also drops undeclared records by rebuilding the snapshot from every currently declared file.
+    `mona sync --prune` drops undeclared records from `mona.lock` without opening any data files and leaves existing files on disk untouched. Running `mona sync` with no arguments also drops undeclared records after syncing all declared files.
 
 ## Publish local files without changing pipeline paths
 
 Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zero edits. Switch each `source` from `local` to its public archive location, then use the original `mona.lock` to verify the published bytes.
 
-=== "Single file (add --replace)"
+=== "Single file (replace)"
 
-    Update a single-file `out` (a direct URL, one-file reference, or one Zenodo file) with `mona add --replace` (preview with `mona add --dry-run --replace url ...`), then verify the published source in a clean directory:
+    Update a single-file `out` (a direct URL, one-file reference, or one Zenodo file) with `mona replace` (preview with `mona replace OUT SOURCE --dry-run`), then verify the published source in a clean directory:
 
     ```sh
-    mona add --replace url \
+    mona replace refs/hg38.chrom.sizes \
       https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes \
-      --checksum md5:c42e9f75fff906c6a7143cb2fac86602 \
-      --out refs/hg38.chrom.sizes
+      --checksum md5:c42e9f75fff906c6a7143cb2fac86602
 
     # After copying the updated mona.toml and original mona.lock into an empty directory:
-    mona --project /path/to/clean-dir restore refs/hg38.chrom.sizes
+    mona --project /path/to/clean-dir sync --locked refs/hg38.chrom.sizes
     ```
 
 === "Paired-end reads (edit mona.toml)"
 
-    Because `mona add reads` places files under `DIR/RUN/MEMBER`, keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by looking up the run with `mona search reads SRR1039509 --distribution submitted` and editing each `source` in `mona.toml`:
+    Keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by looking up the run with `mona search reads:SRR1039509@submitted` and editing each `source` in `mona.toml`:
 
     ```toml title="mona.toml"
     version = 6
@@ -86,22 +84,22 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
     Copy the updated `mona.toml` and the original `mona.lock` into an empty directory, then verify both files against the archive:
 
     ```sh
-    mona --project /path/to/clean-dir restore \
+    mona --project /path/to/clean-dir sync --locked \
       fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
     ```
 
 !!! note "Why verify in a clean directory?"
-    `mona restore` reuses an existing matching file on disk without contacting the remote archive, so verifying against the archive requires running `restore` where those target files are absent.
+    `mona sync --locked` reuses an existing matching file on disk without contacting the remote archive, so verifying against the archive requires running it where those target files are absent.
 
 !!! warning "Recompressed archive files"
-    Archives often recompress generated FASTQs (such as `ena_fastq`), changing their compressed size or SHA-256 and causing `mona restore` to fail with a mismatch while leaving existing files untouched. Prefer `submitted` when matching original local files, or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
+    Archives often recompress generated FASTQs (such as `ena_fastq`), changing their compressed size or SHA-256 and causing `mona sync --locked` to fail with a mismatch while leaving existing files untouched. Prefer `submitted` when matching original local files, or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
 
 ## Adopt replacement bytes in a new revision
 
-Update the `source` in `mona.toml` (`mona add --replace` or direct edit), move or remove the existing file at `OUT` (since `mona lock --fetch` reads files already on disk), then fetch and lock the replacement:
+Update the `source` in `mona.toml` (`mona replace` or direct edit), move or remove the existing file at `OUT` (since `mona sync --update` reads files already on disk), then fetch and lock the replacement:
 
 ```sh
-mona lock --fetch refs/mt.fa.gz
+mona sync --update refs/mt.fa.gz
 ```
 
 For more on configuring reads, references, and direct URLs, see [Sequencing reads](sequencing-reads.md), [References and annotations](reference-data.md), and [Local files and direct URLs](local-and-urls.md). Once your changes are locked, verify reproduction with [Restoring and verifying](restoring-and-verifying.md).

@@ -229,6 +229,16 @@ def _file(filename, url, size, md5, *, sha256=None):
     return entry
 
 
+def _catalogue_member(filename, run, diagnostic):
+    try:
+        return safe_relative(filename)
+    except DataError:
+        if diagnostic is None:
+            raise
+        diagnostic(f"{run}: ignoring an unsafe reads catalogue path")
+        return None
+
+
 def _ena_member(run, url):
     # ENA submitted files can carry subdirectories after the run directory.
     # Keep those directories but omit the archive's storage hierarchy.
@@ -236,10 +246,10 @@ def _ena_member(run, url):
     if any("/" in part for part in parts):
         raise DataError(f"Invalid archive filename for {run}")
     start = max((i + 1 for i, part in enumerate(parts[:-1]) if part == run), default=len(parts) - 1)
-    return safe_relative("/".join(parts[start:]))
+    return "/".join(parts[start:])
 
 
-def _ena_files(row, distribution, *, member=None):
+def _ena_files(row, distribution, *, member=None, diagnostic=None):
     prefix = DISTRIBUTIONS[distribution]
     values = []
     for key in ("ftp", "md5", "bytes"):
@@ -262,14 +272,24 @@ def _ena_files(row, distribution, *, member=None):
     if not all(urls) or not (len(urls) == len(md5s) == len(sizes)):
         raise DataError(f"Incomplete ENA {distribution} metadata for {row['run_accession']}")
     files = []
+    run = row["run_accession"]
     for url, md5, size in zip(urls, md5s, sizes, strict=True):
         url = _https(url)
-        filename = _ena_member(row["run_accession"], url)
+        try:
+            filename = _ena_member(run, url)
+        except DataError:
+            if diagnostic is None and member is None:
+                raise
+            if diagnostic is not None:
+                diagnostic(f"{run}: ignoring an unsafe reads catalogue path")
+            continue
         if member is not None and filename != member:
+            continue
+        if _catalogue_member(filename, run, diagnostic) is None:
             continue
         # The normalized ENA fields must also identify the requested run's SRA
         # member. Never accept a Lite path or a filename for another run.
-        if distribution == "sra" and not _normalized_member(row["run_accession"], filename, url):
+        if distribution == "sra" and not _normalized_member(run, filename, url):
             continue
         if _expired(url):
             return []
@@ -314,7 +334,7 @@ def _public_original(client, node, *, fresh=False):
     return None
 
 
-def _submitted(client, run, *, member=None, fresh=False):
+def _submitted(client, run, *, member=None, fresh=False, diagnostic=None):
     response = private_get(client, EFETCH, {"db": "sra", "id": run, "retmode": "xml"}, fresh=fresh)
     try:
         root = ElementTree.fromstring(response.content)
@@ -329,7 +349,8 @@ def _submitted(client, run, *, member=None, fresh=False):
         for node in package.findall(f".//RUN[@accession='{run}']/SRAFiles/SRAFile[@supertype='Original']"):
             if member is not None and node.get("filename") != member:
                 continue
-            safe_relative(node.get("filename"))
+            if _catalogue_member(node.get("filename"), run, diagnostic) is None:
+                continue
             file = _public_original(client, node, fresh=fresh)
             if file is None:
                 return []
@@ -360,7 +381,7 @@ def _lite(record):
             or str(record.get("quality", "")).casefold() in {"lite", "noqual", "simplified", "reduced"})
 
 
-def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
+def _sdl(client, run, *, member=None, fresh=False, metadata_only=False, diagnostic=None):
     params = {"acc": run, "capability": "zqa:r", "filetype": "sra", "accept-alternate-locations": "yes"}
     if metadata_only:
         params["meta-only"] = "yes"
@@ -393,6 +414,8 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
                 or (member is not None and node.get("name") != member)
                 or str(node.get("object", "")).startswith(("sragap|", "sragap_files|"))
             ):
+                continue
+            if _catalogue_member(node["name"], run, diagnostic) is None:
                 continue
             if metadata_only and ("locations" not in node or node["locations"] == []):
                 files.append(_file(node["name"], None, node.get("size"), node.get("md5"),
@@ -440,8 +463,8 @@ def _sdl(client, run, *, member=None, fresh=False, metadata_only=False):
     return files
 
 
-def _sdl_selection(client, run):
-    files = _sdl(client, run, metadata_only=True)
+def _sdl_selection(client, run, *, diagnostic=None):
+    files = _sdl(client, run, metadata_only=True, diagnostic=diagnostic)
     if not files or "transfer_url" in files[0]:
         return files
     # The SDL metadata-only response can include files that require dbGaP
@@ -455,15 +478,15 @@ def _sdl_selection(client, run):
     return [location | file]
 
 
-def _distribution(client, row, distribution):
-    files = _ena_files(row, distribution)
+def _distribution(client, row, distribution, *, diagnostic=None):
+    files = _ena_files(row, distribution, diagnostic=diagnostic)
     if files:
         return "ena", files
     run = row["run_accession"]
     if distribution == "submitted":
-        return "ncbi", _submitted(client, run)
+        return "ncbi", _submitted(client, run, diagnostic=diagnostic)
     if distribution == "sra":
-        return "ncbi", _sdl_selection(client, run)
+        return "ncbi", _sdl_selection(client, run, diagnostic=diagnostic)
     return "ena", []
 
 
@@ -475,13 +498,13 @@ def _distribution_name(distribution):
     return distribution
 
 
-def _discover(client, accession, distribution):
+def _discover(client, accession, distribution, *, diagnostic=None):
     runs, unresolved = _catalogue(client, accession, distribution)
     available = []
     missing = {}
     for run, (row, sample) in sorted(runs.items()):
         try:
-            archive, entries = _distribution(client, row, distribution)
+            archive, entries = _distribution(client, row, distribution, diagnostic=diagnostic)
         except DataError as exc:
             raise DataError(f"{run}: {exc}") from exc
         if not entries:
@@ -514,9 +537,9 @@ def _ids(row, geo_sample, file=None):
     ) if value}
 
 
-def search_reads(client, accession, distribution=None):
+def search_reads(client, accession, distribution=None, *, diagnostic=None):
     distribution = _distribution_name(distribution)
-    available, missing, diagnostics = _discover(client, accession, distribution)
+    available, missing, diagnostics = _discover(client, accession, distribution, diagnostic=diagnostic)
     rows = [
         dict(accession=accession, distribution=distribution, file=file["member"], size_bytes=file.get("size_bytes"),
              checksum=file.get("checksum"), status="ok", **identity)

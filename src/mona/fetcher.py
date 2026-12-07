@@ -499,7 +499,7 @@ def _link(source, source_parent, target, target_parent):
 
 @dataclass(frozen=True)
 class _FileResult:
-    identity: tuple[int, str] | None = None
+    identity: tuple[int, str]
     published: bool = False
 
 
@@ -517,13 +517,18 @@ def _publish(project, out, final, stage, staging_parent, identity, stop):
     return _FileResult(identity, published=True)
 
 
-def _inspect(project, final, source, expected, stop, *, measure):
+def _require_local(project, final):
     try:
         with _directory(project, final.parent) as parent:
-            if expected is None and not measure:
-                _stat_regular(parent, final.name)
-                return _FileResult()
-            checksum = source.get("checksum") if measure else None
+            _stat_regular(parent, final.name)
+    except FileNotFoundError:
+        raise DataError("Missing local input: supply the file at this path") from None
+
+
+def _inspect(project, final, source, expected, stop):
+    try:
+        with _directory(project, final.parent) as parent:
+            checksum = source.get("checksum") if expected is None else None
             measured = _read(parent, final.name, checksum=checksum, stop=stop, expected=expected)
             if expected is not None:
                 _verify_identity(measured, expected, existing=True)
@@ -581,56 +586,34 @@ def _parallel(items, action, jobs, retry):
     return {out: result for (out, _), (result, _) in zip(items, results, strict=True)}
 
 
-def _transfer(project, entries, *, locate, jobs, retry, locked=None, measure=False):
+def sync(project, entries, *, locate, jobs=4, retry=None, expected=None, carried=()):
+    """Verify or measure selected entries, then retrieve all missing remote files."""
     project = Path(project).resolve()
     items = sorted(entries.items())
-    paths = models.validate_destinations(entries, project=project)
+    paths = models.validate_destinations(sorted(entries.keys() | set(carried)), project=project)
+    digests = {out: _expected(record) for out, record in (expected or {}).items()}
     if retry is None:
         retry = RetryPolicy()
 
-    def expected(out):
-        return _expected(locked[out]) if locked is not None else None
-
     def inspect(out, source, stop):
-        return _inspect(project, paths[out], source, expected(out), stop, measure=measure)
+        return _inspect(project, paths[out], source, digests.get(out), stop)
 
     def download(out, source, stop):
-        return _download(project, out, paths[out], source, expected(out), locate, stop, retry)
+        return _download(project, out, paths[out], source, digests.get(out), locate, stop, retry)
 
-    if measure:
-        local = [(out, source) for out, source in items if source["kind"] == "local"]
-        _parallel(local, lambda out, source, stop: _inspect(
-            project, paths[out], source, None, stop, measure=False,
-        ), jobs, retry)
+    local = [(out, source) for out, source in items if source["kind"] == "local"]
+    _parallel(local, lambda out, _source, _stop: _require_local(project, paths[out]), jobs, retry)
     present = _parallel(items, inspect, jobs, retry)
     missing = [(out, source) for out, source in items if present[out] is None]
     downloaded = _parallel(missing, download, jobs, retry)
-    return {out: present[out] or downloaded[out] for out, _ in items}
-
-
-def _transfer_rows(results, status):
-    return [{"out": out, "status": status if result.published else "present"}
-            for out, result in results.items()]
-
-
-def fetch(project, entries, *, locate, jobs=4, retry=None):
-    """Fetch missing remote inputs without reading files present at preflight."""
-    return _transfer_rows(_transfer(project, entries, locate=locate, jobs=jobs, retry=retry), "fetched")
-
-
-def restore(project, records, *, locate, jobs=4, retry=None):
-    """Reuse or restore files matching the selected locked records."""
-    entries = {out: record["source"] for out, record in records.items()}
-    return _transfer_rows(
-        _transfer(project, entries, locate=locate, jobs=jobs, retry=retry, locked=records), "restored",
-    )
-
-
-def lock_fetch(project, entries, *, locate, jobs=4, retry=None):
-    """Measure existing inputs and acquire missing remote inputs in one pass."""
-    results = _transfer(project, entries, locate=locate, jobs=jobs, retry=retry, measure=True)
     records = {}
-    for out, result in results.items():
+    rows = []
+    for out, _ in items:
+        result = present[out] or downloaded[out]
         size, digest = result.identity
         records[out] = {"size_bytes": size, "sha256": digest}
-    return records
+        status = "present"
+        if result.published:
+            status = "restored" if out in digests else "fetched"
+        rows.append({"out": out, "status": status})
+    return records, rows

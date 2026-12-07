@@ -50,8 +50,9 @@ def safe_relative(path):
     return path
 
 
-def checksums(document, source, bsd=False):
+def checksums(document, source, bsd=False, *, algorithm="md5", diagnostic=None, member=None):
     inventory = PurePosixPath(source.split("?", 1)[0].split("#", 1)[0]).name
+    digits = {"md5": 32, "sha256": 64}[algorithm]
     entries = {}
     for number, line in enumerate(document.splitlines(), 1):
         if not line.strip() or line.startswith("#"):
@@ -65,12 +66,22 @@ def checksums(document, source, bsd=False):
                 raise DataError(f"Invalid BSD checksum in {inventory} at line {number}")
             checksum = f"bsd:{int(value)}:{int(blocks)}"
         else:
-            match = re.fullmatch(r"([0-9a-fA-F]{32})\s+\*?(.+?)\s*", line)
+            match = re.fullmatch(rf"([0-9a-fA-F]{{{digits}}})\s+\*?(.+?)\s*", line)
             if not match:
-                raise DataError(f"Invalid MD5 in {inventory} at line {number}")
+                name = "MD5" if algorithm == "md5" else "SHA-256"
+                raise DataError(f"Invalid {name} in {inventory} at line {number}")
             value, path = match.groups()
-            checksum = f"md5:{value.lower()}"
-        path = safe_relative(path.removeprefix("./"))
+            checksum = f"{algorithm}:{value.lower()}"
+        path = path.removeprefix("./")
+        if member is not None and path != member:
+            continue
+        try:
+            safe_relative(path)
+        except DataError:
+            if diagnostic is None:
+                raise
+            diagnostic(f"ignoring unsafe catalogue path in {inventory} at line {number}")
+            continue
         if path in entries and entries[path] != checksum:
             raise DataError(f"Conflicting checksums in {inventory} at line {number}")
         entries[path] = checksum
@@ -176,7 +187,7 @@ def resolve_reference(client, name, spec):
     return {"files": [_reference_source(row) for row in by_member.values()]}
 
 
-def inventory_member_location(client, checksum_url, inventory_member, *, bsd=False, unavailable=None):
+def inventory_member_location(client, checksum_url, inventory_member, *, bsd=False, algorithm="md5", unavailable=None):
     """Look up a released member and follow a redirected inventory to its new directory."""
     try:
         response = private_get(client, checksum_url, fresh=True)
@@ -184,7 +195,8 @@ def inventory_member_location(client, checksum_url, inventory_member, *, bsd=Fal
         if exc.response.status_code in (404, 410):
             return LocatedSource(unavailable) if unavailable is not None else None
         raise
-    checksum = checksums(response.text, checksum_url, bsd=bsd).get(inventory_member)
+    checksum = checksums(response.text, checksum_url, bsd=bsd, algorithm=algorithm,
+                         member=inventory_member).get(inventory_member)
     if checksum is None:
         return None
     directory = str(response.url).split("?", 1)[0].rsplit("/", 1)[0]
@@ -212,15 +224,20 @@ class ProviderClient:
         return [dict({key: row.get(key) for key in columns}, file=row["relative_path"])
                 for row in search_reference(self.metadata, spec, query)]
 
-    def search_reads(self, accession, distribution=None):
+    def reference_inventory(self, spec, *, diagnostic):
+        """Retain the inventory identity used to construct reproducible sources."""
+        rows = search_reference(self.metadata, dict(spec, diagnostic=diagnostic))
+        return [(dict(row, file=row["relative_path"]), _reference_source(row)) for row in rows]
+
+    def search_reads(self, accession, distribution=None, *, diagnostic=None):
         from .reads import search_reads
 
-        return search_reads(self.metadata, accession, distribution)
+        return search_reads(self.metadata, accession, distribution, diagnostic=diagnostic)
 
-    def search_zenodo(self, spec):
+    def search_zenodo(self, spec, *, diagnostic=None):
         from . import zenodo
 
-        return zenodo.search(self.metadata, spec)
+        return zenodo.search(self.metadata, spec, diagnostic=diagnostic)
 
     def locate_source(self, source):
         from . import zenodo

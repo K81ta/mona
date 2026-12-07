@@ -46,13 +46,13 @@ def client_for(monkeypatch, handler):
     monkeypatch.setattr(httpx, "Client", make_client)
 
 
-def lock_command(project, wire, *, checksum=True):
+def sync_command(project, wire, *, checksum=True):
     content = f'version = 6\n\n[[input]]\nout = "{OUT}"\n[input.source]\nkind = "url"\nurl = "{URL}"\n'
     if checksum:
         md5 = hashlib.md5(wire, usedforsecurity=False).hexdigest()
         content += f'checksum = "md5:{md5}"\n'
     (project / "mona.toml").write_text(content, encoding="utf-8")
-    return ["--project", str(project), "lock", "--fetch"]
+    return ["--project", str(project), "sync"]
 
 
 def assert_locked(project, wire, capsys):
@@ -76,7 +76,7 @@ def reply(body, *, status=200, headers=None):
     "oversized", "changed-etag", "missing-etag-on-206", "changed-encoding", "unsatisfiable", "unsatisfiable-at-size",
     "weak", "no-etag",
 ])
-def test_lock_range_resume(tmp_path, monkeypatch, capsys, clock, case):
+def test_sync_range_resume(tmp_path, monkeypatch, capsys, clock, case):
     wire = gzip.compress(b"first", mtime=0) + gzip.compress(b"second", mtime=0)
     offset = len(wire) if case == "unsatisfiable-at-size" else 6
     start, end, total = offset, len(wire) - 1, len(wire)
@@ -147,7 +147,7 @@ def test_lock_range_resume(tmp_path, monkeypatch, capsys, clock, case):
         return responses.pop(0)
 
     client_for(monkeypatch, respond)
-    assert cli.main(lock_command(tmp_path, wire)) == 0
+    assert cli.main(sync_command(tmp_path, wire)) == 0
     assert requests == expected and not responses
     if case == "multiple-slices":
         assert len(requests) > http.RETRIES + 1
@@ -173,7 +173,7 @@ def test_range_restarts_on_changed_redirect_url(tmp_path, monkeypatch, capsys, c
         return reply(wire)
 
     client_for(monkeypatch, respond)
-    assert cli.main(lock_command(tmp_path, wire, checksum=False)) == 0
+    assert cli.main(sync_command(tmp_path, wire, checksum=False)) == 0
     assert redirects == [None, "bytes=6-", None]
     assert received == [f"{secret}-{i}" for i in range(1, 4)]
     assert secret not in (tmp_path / "mona.toml").read_text()
@@ -197,14 +197,14 @@ def test_retry_status_recovers_or_exhausts_without_leaking_redirect(tmp_path, mo
         return reply(b"", status=status, headers={"Retry-After": "2"})
 
     client_for(monkeypatch, respond)
-    args = lock_command(tmp_path, wire)
+    args = sync_command(tmp_path, wire)
     if success:
         assert cli.main(args) == 0
         assert_locked(tmp_path, wire, capsys)
         assert len(requests) == 2
         assert clock.delays == [2.0]
     else:
-        old_lock = b"previous lock"
+        old_lock = b'{"lock_version": 6, "files": {}}\n'
         (tmp_path / "mona.lock").write_bytes(old_lock)
         assert cli.main(args) == 1
         stdout, stderr = capsys.readouterr()
@@ -229,7 +229,7 @@ def test_permanent_status_does_not_retry(tmp_path, monkeypatch, capsys, clock, s
         return reply(b"", status=status)
 
     client_for(monkeypatch, respond)
-    assert cli.main(lock_command(tmp_path, b"")) == 1
+    assert cli.main(sync_command(tmp_path, b"")) == 1
     assert f"HTTP status {status}" in capsys.readouterr().err
     assert len(requests) == 1 and not clock.delays
     assert list(tmp_path.iterdir()) == [tmp_path / "mona.toml"]

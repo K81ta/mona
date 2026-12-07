@@ -82,7 +82,7 @@ def search(client, spec, query=None):
             document = catalog_text(client, url)
             if document is None:
                 continue
-            for path, checksum in checksums(document, url).items():
+            for path, checksum in checksums(document, url, diagnostic=spec.get("diagnostic")).items():
                 result = make_row(metadata, directory, path, checksum)
                 if spec.get("format") and file_format("f." + str(spec["format"])) != result["format"]:
                     continue

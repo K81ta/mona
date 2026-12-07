@@ -1,12 +1,15 @@
 import hashlib
 import json
 from collections import Counter
+from csv import DictReader
 from threading import Barrier
 
 import httpx
 import pytest
 
 from mona import cli, models
+from mona.http import MetadataClient
+from mona.providers import zenodo as provider
 
 RECORDS = "https://zenodo.org/api/records"
 SECRET = "test-zenodo-transfer-token"
@@ -74,20 +77,36 @@ def declare(project, *, version=VERSION, member=MEMBER):
     (project / "mona.toml").write_text(f'version = 6\n\n[[input]]\nout = "file.tsv"\nsource = {source}\n')
 
 
-@pytest.mark.parametrize("target", [
-    "123", "10.5281/zenodo.123", "doi:10.5281/zenodo.123", "https://doi.org/10.5281/zenodo.123",
-    "https://zenodo.org/records/123", "https://zenodo.org/record/123",
-])
-def test_search_resolves_targets_to_versioned_tsv(tmp_path, capsys, zenodo, target):
-    _, requests = zenodo
-    assert run(tmp_path, "search", "zenodo", target, "--file", "*.tsv") == 0
+@pytest.mark.parametrize("target", ["123", "10.5281/zenodo.123"])
+@pytest.mark.parametrize("member", [MEMBER, "--draft.tsv"])
+def test_search_resolves_targets_to_versioned_tsv(tmp_path, capsys, zenodo, target, member):
+    routes, requests = zenodo
+    routes[f"{RECORDS}/{VERSION}/files"] = (200, {"entries": [file(member=member)]})
+    assert run(tmp_path, "search", f"zenodo:{target}", "--glob", "*.tsv") == 0
     result = capsys.readouterr()
     assert result.err == ""
-    assert result.out == (
-        "record\tdoi\tfile\tsize_bytes\tchecksum\tstatus\n"
-        f"{VERSION}\t10.5281/zenodo.{VERSION}\t{MEMBER}\t{len(PAYLOAD)}\tmd5:{md5(PAYLOAD)}\tcompleted\n"
-    )
+    item, = DictReader(result.out.splitlines(), delimiter="\t")
+    assert item == {"record": VERSION, "doi": f"10.5281/zenodo.{VERSION}", "file": member,
+                    "size_bytes": str(len(PAYLOAD)), "checksum": f"md5:{md5(PAYLOAD)}",
+                    "status": "completed", "source": f"zenodo:{VERSION}"}
     assert requests == [f"{RECORDS}/123", f"{RECORDS}/{VERSION}", f"{RECORDS}/{VERSION}/files"]
+    selection = [item["source"], "--file", item["file"]]
+    expected = {"kind": "zenodo", "record": VERSION, "member": member}
+    assert run(tmp_path, "add", *selection, "--out", "added.tsv") == 0
+    assert run(tmp_path, "add", "replaced.tsv") == 0
+    assert run(tmp_path, "replace", "replaced.tsv", *selection) == 0
+    assert models.read_manifest(tmp_path / "mona.toml") == {"added.tsv": expected, "replaced.tsv": expected}
+    assert requests.count(f"{RECORDS}/123") == 1
+
+
+@pytest.mark.parametrize("target", [
+    "doi:10.5281/zenodo.123", "https://doi.org/10.5281/zenodo.123",
+    "https://zenodo.org/records/123", "https://zenodo.org/record/123",
+])
+def test_provider_resolves_record_aliases(zenodo, target):
+    with MetadataClient() as client:
+        row, = provider.search(client, {"target": target})
+    assert (row["record"], row["file"]) == (VERSION, MEMBER)
 
 
 @pytest.mark.parametrize("target", [
@@ -96,7 +115,7 @@ def test_search_resolves_targets_to_versioned_tsv(tmp_path, capsys, zenodo, targ
 ])
 def test_bad_targets_fail_before_metadata_request(tmp_path, capsys, zenodo, target):
     _, requests = zenodo
-    assert run(tmp_path, "search", "zenodo", target) == 2
+    assert run(tmp_path, "search", f"zenodo:{target}") == 2
     assert requests == []
     assert SECRET not in capsys.readouterr().err
 
@@ -108,7 +127,7 @@ def test_bad_targets_fail_before_metadata_request(tmp_path, capsys, zenodo, targ
     (["--out", "custom.tsv"], "custom.tsv"),
 ])
 def test_add_resolves_and_places_literal_member(tmp_path, capsys, zenodo, options, out):
-    assert run(tmp_path, "add", "zenodo", "doi:10.5281/zenodo.123", "--file", "*.tsv",
+    assert run(tmp_path, "add", "zenodo:10.5281/zenodo.123", "--glob", "*.tsv",
                "--file", MEMBER, *options) == 0
     manifest = tmp_path / "mona.toml"
     assert models.read_manifest(manifest) == {out: {"kind": "zenodo", "record": VERSION, "member": MEMBER}}
@@ -119,16 +138,59 @@ def test_add_resolves_and_places_literal_member(tmp_path, capsys, zenodo, option
 def test_add_requires_every_glob_and_single_file_for_out(tmp_path, capsys, zenodo):
     routes, requests = zenodo
     routes[f"{RECORDS}/{VERSION}/files"][1]["entries"].append(file(member="other/second.tsv"))
-    assert run(tmp_path, "add", "zenodo", "123", "--out", "file.tsv") == 2
-    assert "--out requires one file" in capsys.readouterr().err
-    assert run(tmp_path, "add", "zenodo", "123", "--file", "*.tsv", "--file", "*.csv") == 2
-    assert "no file matches '*.csv'" in capsys.readouterr().err
+    assert run(tmp_path, "add", "zenodo:123", "--out", "file.tsv") == 2
+    assert "--out" in capsys.readouterr().err
+    assert run(tmp_path, "add", "zenodo:123", "--glob", "*.tsv", "--glob", "*.csv") == 2
+    assert "*.csv" in capsys.readouterr().err
     assert CONTENT not in requests
     assert not (tmp_path / "mona.toml").exists()
 
 
-@pytest.mark.parametrize("target", ["doi:10.5281/zenodo.123", VERSION])
-def test_parallel_fetch_uses_pinned_id_shared_catalog_and_content_links(tmp_path, capsys, zenodo, target):
+@pytest.mark.parametrize(("selectors", "members"), [
+    (["--file", "sample[1].tsv"], ["sample[1].tsv"]),
+    (["--glob", "sample[1].tsv"], ["sample1.tsv"]),
+    (["--file", "right/shared.tsv"], ["right/shared.tsv"]),
+    (["--glob", "shared.tsv"], ["left/shared.tsv", "right/shared.tsv"]),
+    (["--glob", "left/*.tsv"], ["left/shared.tsv"]),
+    (["--file", "sample[1].tsv", "--file", "right/shared.tsv", "--glob", "*.tsv", "--glob", "shared.tsv"],
+     ["left/shared.tsv", "right/shared.tsv", "sample1.tsv", "sample[1].tsv"]),
+])
+def test_search_and_add_apply_literal_and_glob_selectors(tmp_path, capsys, zenodo, selectors, members):
+    routes, _ = zenodo
+    routes[f"{RECORDS}/{VERSION}/files"] = (200, {"entries": [
+        file(member=member) for member in (
+            "sample[1].tsv", "sample1.tsv", "left/shared.tsv", "right/shared.tsv", "sample2.TSV",
+        )
+    ]})
+    target = f"zenodo:{VERSION}"
+    assert run(tmp_path, "search", target, *selectors) == 0
+    rows = list(DictReader(capsys.readouterr().out.splitlines(), delimiter="\t"))
+    assert sorted(row["file"] for row in rows) == sorted(members)
+    assert {row["source"] for row in rows} == {target}
+    assert run(tmp_path, "add", target, "--out-dir", ".", *selectors) == 0
+    assert models.read_manifest(tmp_path / "mona.toml") == {
+        member: {"kind": "zenodo", "record": VERSION, "member": member} for member in members
+    }
+
+
+def test_search_omits_unregistrable_zenodo_keys_without_hiding_valid_files(tmp_path, capsys, zenodo):
+    routes, _ = zenodo
+    routes[f"{RECORDS}/{VERSION}/files"][1]["entries"].append(file(member="part:name.tsv"))
+    target = f"zenodo:{VERSION}"
+    assert run(tmp_path, "search", target) == 0
+    output = capsys.readouterr()
+    row, = DictReader(output.out.splitlines(), delimiter="\t")
+    assert (row["source"], row["file"]) == (target, MEMBER)
+    assert "part:name.tsv" in output.err
+    assert run(tmp_path, "add", target, "--file", "part:name.tsv", "--out", "file.tsv") == 2
+    assert not (tmp_path / "mona.toml").exists()
+    assert run(tmp_path, "add", row["source"], "--file", row["file"], "--out", "file.tsv") == 0
+    assert run(tmp_path, "sync") == 0
+    assert (tmp_path / "file.tsv").read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize("target", ["10.5281/zenodo.123", VERSION])
+def test_parallel_sync_uses_pinned_id_shared_catalog_and_content_links(tmp_path, capsys, zenodo, target):
     routes, requests = zenodo
     second = "another/values.csv"
     second_content = f"https://downloads.example/second?token={SECRET}"
@@ -141,7 +203,7 @@ def test_parallel_fetch_uses_pinned_id_shared_catalog_and_content_links(tmp_path
 
     routes[CONTENT] = (200, download)
     routes[second_content] = (200, download)
-    assert run(tmp_path, "add", "zenodo", target, "--out-dir", ".") == 0
+    assert run(tmp_path, "add", f"zenodo:{target}", "--out-dir", ".") == 0
     manifest = (tmp_path / "mona.toml").read_text()
     assert SECRET not in manifest
     calls = Counter(requests)
@@ -152,7 +214,7 @@ def test_parallel_fetch_uses_pinned_id_shared_catalog_and_content_links(tmp_path
     routes[f"{RECORDS}/125"] = (200, record("125"))
     routes[f"{RECORDS}/{VERSION}"][1]["links"] = {"latest": f"{RECORDS}/125"}
     requests.clear()
-    assert run(tmp_path, "fetch", "--jobs", "2") == 0
+    assert run(tmp_path, "sync", "--jobs", "2") == 0
     assert Counter(requests) == Counter([f"{RECORDS}/{VERSION}", f"{RECORDS}/{VERSION}/files", CONTENT, second_content])
     for member in (MEMBER, second):
         assert (tmp_path / member).read_bytes() == PAYLOAD
@@ -161,13 +223,13 @@ def test_parallel_fetch_uses_pinned_id_shared_catalog_and_content_links(tmp_path
     assert not list(tmp_path.rglob(".mona-stage-*"))
 
 
-@pytest.mark.parametrize("command", [("fetch",), ("lock", "--fetch"), ("restore",)])
+@pytest.mark.parametrize("command", [("sync",), ("sync", "--update"), ("sync", "--locked")])
 def test_hand_edited_concept_id_fails_before_file_listing(tmp_path, capsys, zenodo, command):
     _, requests = zenodo
     declare(tmp_path, version="123")
     output = tmp_path / "file.tsv"
     output.write_bytes(PAYLOAD)
-    assert run(tmp_path, "lock") == 0
+    assert run(tmp_path, "sync") == 0
     output.unlink()
     assert run(tmp_path, *command) == 1
     assert "Zenodo record 123 resolved to 124" in capsys.readouterr().err
@@ -188,10 +250,10 @@ def test_hand_edited_concept_id_fails_before_file_listing(tmp_path, capsys, zeno
 def test_unavailable_records_and_files_fail_without_fallback(tmp_path, capsys, zenodo, section, response, diagnostic):
     routes, requests = zenodo
     routes[f"{RECORDS}/{VERSION}{section}"] = response
-    assert run(tmp_path, "add", "zenodo", VERSION) == 2
+    assert run(tmp_path, "add", f"zenodo:{VERSION}") == 2
     assert not (tmp_path / "mona.toml").exists()
     declare(tmp_path)
-    assert run(tmp_path, "fetch") == 1
+    assert run(tmp_path, "sync") == 1
     assert not (tmp_path / "file.tsv").exists()
     result = capsys.readouterr()
     assert result.err.count(diagnostic) == 2
@@ -206,9 +268,9 @@ def test_mismatched_key_or_malformed_metadata_prevents_transfer(tmp_path, capsys
     routes, requests = zenodo
     if member == MEMBER:
         routes[f"{RECORDS}/{VERSION}/files"][1]["entries"][0]["checksum"] = f"md5:{SECRET}"
-        assert run(tmp_path, "add", "zenodo", VERSION) == 1
+        assert run(tmp_path, "add", f"zenodo:{VERSION}") == 1
     declare(tmp_path, member=member)
-    assert run(tmp_path, "fetch") == 1
+    assert run(tmp_path, "sync") == 1
     result = capsys.readouterr()
     assert diagnostic in result.err
     assert SECRET not in result.out + result.err
@@ -217,7 +279,7 @@ def test_mismatched_key_or_malformed_metadata_prevents_transfer(tmp_path, capsys
 
 
 @pytest.mark.parametrize("payload", [b"wrong length", b"too long for the published file"])
-@pytest.mark.parametrize("command", [("fetch",), ("lock", "--fetch")])
+@pytest.mark.parametrize("command", [("sync",), ("sync", "--update")])
 def test_initial_download_verifies_zenodo_checksum_and_size(tmp_path, capsys, zenodo, payload, command):
     routes, requests = zenodo
     routes[CONTENT] = (200, payload)
@@ -235,7 +297,7 @@ def test_failed_transfer_diagnostic_hides_signed_zenodo_content_link(tmp_path, c
     routes, requests = zenodo
     routes[CONTENT] = (403, b"")
     declare(tmp_path)
-    assert run(tmp_path, "fetch") == 1
+    assert run(tmp_path, "sync") == 1
     result = capsys.readouterr()
     assert requests.count(CONTENT) == 1
     assert "HTTP status 403" in result.err
@@ -244,18 +306,18 @@ def test_failed_transfer_diagnostic_hides_signed_zenodo_content_link(tmp_path, c
     assert not list(tmp_path.rglob(".mona-stage-*"))
 
 
-def test_restore_uses_unchanged_local_lock_after_switching_to_zenodo(tmp_path, capsys, zenodo):
+def test_locked_sync_uses_unchanged_local_lock_after_switching_to_zenodo(tmp_path, capsys, zenodo):
     routes, requests = zenodo
     destination = "file.tsv"
     origin = tmp_path / "local"
     origin.mkdir()
     output = origin / destination
     output.write_bytes(PAYLOAD)
-    assert run(origin, "add", "local", destination) == 0
-    assert run(origin, "lock") == 0
+    assert run(origin, "add", destination) == 0
+    assert run(origin, "sync") == 0
     lock = (origin / "mona.lock").read_bytes()
-    assert run(origin, "add", "--replace", "zenodo", "123", "--out", destination) == 0
-    assert run(origin, "status", "--check") == 0
+    assert run(origin, "replace", destination, "zenodo:123") == 0
+    assert run(origin, "check", "--manifest") == 0
     assert (origin / "mona.lock").read_bytes() == lock
     manifest = (origin / "mona.toml").read_bytes()
     assert SECRET.encode() not in lock + manifest
@@ -268,7 +330,7 @@ def test_restore_uses_unchanged_local_lock_after_switching_to_zenodo(tmp_path, c
         (clean / "mona.toml").write_bytes(manifest)
         (clean / "mona.lock").write_bytes(lock)
         routes[CONTENT] = (200, body)
-        assert run(clean, "restore", destination) == code
+        assert run(clean, "sync", "--locked", destination) == code
         assert (clean / "mona.lock").read_bytes() == lock
         if code == 0:
             assert (clean / destination).read_bytes() == PAYLOAD

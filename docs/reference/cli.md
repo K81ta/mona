@@ -8,12 +8,10 @@
 | --- | --- | --- | --- |
 | [`mona init`](#mona-init) | Create an empty `mona.toml` | No | None |
 | [`mona search`](#mona-search) | Search reference catalogs, read archives, or Zenodo records | Yes | None |
-| [`mona add`](#mona-add) | Resolve sources and write `[[input]]` entries to `mona.toml` | Remote archives (`reference`, `reads`, `zenodo`) | None |
-| [`mona fetch`](#mona-fetch) | Download missing remote files declared in `mona.toml` | Missing remote sources | Stats existing; writes missing remote files |
-| [`mona lock`](#mona-lock) | Measure declared files into `mona.lock` or prune undeclared records | Missing remote sources with `--fetch` | Hashes selected files and downloads missing remote files with `--fetch` (none with `--prune`) |
-| [`mona restore`](#mona-restore) | Restore and verify files against matching `mona.toml` and `mona.lock` | Missing remote sources | Verifies existing; writes missing remote files |
-| [`mona status`](#mona-status) | Compare `mona.toml` with `mona.lock` | No | None |
-| [`mona check`](#mona-check) | Verify files recorded in `mona.lock` offline | No | Reads and hashes selected files |
+| [`mona add`](#mona-add) | Register new `[[input]]` entries in `mona.toml` | Remote archives | None |
+| [`mona replace`](#mona-replace) | Replace the `source` of an existing entry in `mona.toml` | Remote archives | None |
+| [`mona sync`](#mona-sync) | Download missing remote files and verify or record their digests | Missing remote sources | Reads selected files and writes missing remote files (none with `--prune`) |
+| [`mona check`](#mona-check) | Verify locked files or compare manifest and lock paths offline | No | Reads and hashes selected files (none with `--manifest`) |
 
 ## Global options and project discovery
 
@@ -23,13 +21,13 @@ mona [--project DIR] [-V | --version] [-h | --help] COMMAND ...
 
 | Option | Description |
 | --- | --- |
-| `--project DIR` | Use `DIR` as the project root. Skips parent discovery; `DIR` must exist and be a directory (exits `2` otherwise). All `out` paths and `add local` paths are resolved relative to `DIR`. |
+| `--project DIR` | Use `DIR` as the project root. Accepts the option before or after any command. Skips parent discovery; `DIR` must exist and be a directory (exits `2` otherwise). All `out` and local input paths are relative to `DIR`. |
 | `-V`, `--version` | Print `mona <version>` to stdout and exit `0`. |
-| `-h`, `--help` | Show command or subcommand help and exit `0`. |
+| `-h`, `--help` | Show help and exit `0`. |
 
 ### Environment variables
 
-- `NCBI_API_KEY`: Optional API key sent to HTTPS NCBI Datasets and E-utilities endpoints to raise rate limits during `search`, `add`, `fetch`, `lock --fetch`, and `restore`.
+- `NCBI_API_KEY`: Optional API key sent to HTTPS NCBI Datasets and E-utilities endpoints to raise rate limits during `search`, `add`, `replace`, and `sync`.
 
 ### Project root discovery
 
@@ -37,10 +35,10 @@ When `--project` is omitted, `mona` determines the project root by command:
 
 - **`search`**: Runs anywhere without a project.
 - **`init`**: Uses the current working directory.
-- **`add`, `fetch`, `lock`, `restore`, `status`, `check`**: Walk upward from the current working directory through its parent directories checking for `mona.toml` or `mona.lock`:
+- **`add`, `replace`, `sync`, `check`**: Walk upward from the current working directory through its parent directories checking for `mona.toml` or `mona.lock`:
   - The first directory containing `mona.toml` becomes the project root.
-  - If a directory contains `mona.lock` without `mona.toml`, `add` uses the current working directory (so a new project can start there), whereas `fetch`, `lock`, `restore`, `status`, and `check` select that directory (and commands that require `mona.toml` then exit `2`).
-  - If neither file exists in the current working directory or any ancestor, `add` uses the current working directory, while `fetch`, `lock`, `restore`, `status`, and `check` exit `2`.
+  - If a directory contains `mona.lock` without `mona.toml`, `add` uses the current working directory (so a new project can start there), whereas `replace`, `sync`, and `check` select that directory (and commands that require `mona.toml` then exit `2`).
+  - If neither file exists in the current working directory or any ancestor, `add` uses the current working directory, while `replace`, `sync`, and `check` exit `2`.
 
 !!! note "Concurrency and TSV formatting"
     Project commands serialize concurrent writes to the same project directory automatically.
@@ -49,13 +47,13 @@ When `--project` is omitted, `mona` determines the project root by command:
 
 ### `OUT` operands
 
-Commands that accept `[OUT ...]` (`fetch`, `lock`, `restore`, `status`, `check`) require exact project-relative destination paths. `mona` deduplicates and sorts operands lexicographically, then validates the entire selection before opening data files, resolving remote locations, transferring bytes, or writing project files.
+Commands that accept `OUT` operands (`replace`, `sync`, `check`) require exact project-relative destination paths. `mona` deduplicates and sorts operands lexicographically, then validates the entire selection before opening data files, resolving remote locations, transferring bytes, or writing project files.
 
 | Command | Valid `OUT` input set |
 | --- | --- |
-| `fetch`, selective `lock`, selective `restore` | Paths declared in `mona.toml` |
+| `replace`, `sync` | Paths declared in `mona.toml` |
 | `check` | Paths recorded in `mona.lock` |
-| `status` | Union of paths in `mona.toml` and `mona.lock` (or `mona.toml` alone if `mona.lock` is absent) |
+| `check --manifest` | Union of paths in `mona.toml` and `mona.lock` (or `mona.toml` alone if `mona.lock` is absent) |
 
 Passing any `OUT` operand outside the command's input set fails immediately with exit `2`.
 
@@ -81,68 +79,64 @@ mona init
 
 ## `mona search`
 
-Search reference catalogs, inspect public read distributions, or list files in a Zenodo record without requiring a project.
+Search reference catalogs, inspect public read distributions, or list files in a Zenodo record without requiring a project. Pass a row's `source` and `file` values to `mona add SOURCE --file PATH` or `mona replace OUT SOURCE --file PATH` to select that file.
 
-### `mona search reference`
+### Search reference catalogs
 
 ```sh
-mona search reference [QUERY] [OPTIONS]
+mona search ARCHIVE [--file PATH ...] [--glob PATTERN ...]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
-| `QUERY` | Optional free-text catalog query matched against species, taxon, assembly, release, annotation, format, and member path. |
-| `--provider PROVIDER` | Limit search to one provider: `ncbi_refseq`, `ncbi_genbank`, `ensembl`, or `gencode`. |
-| `--assembly TEXT` | Filter by assembly label or accession (for example, `GRCh38` or `GCF_000001405.40`). |
-| `--species TEXT` | Filter by species key, scientific name, or common name (for example, `homo_sapiens`). |
-| `--taxon N` | Filter by positive integer NCBI taxonomy ID (for example, `9606`). |
-| `--release TEXT` | Filter by provider release identifier (for example, `46`, `M36`, `116`, or `2025-07`). |
-| `--annotation TEXT` | Filter by annotation label or release. |
-| `--format EXT` | Filter by normalized file format (for example, `fasta`, `gtf`, `gff3`). |
-| `--file GLOB` | Match distribution-relative member paths (or basenames if `GLOB` has no `/`) using case-sensitive globbing. Repeatable; matches any supplied pattern. |
+| `gencode:<REL>` | GENCODE release (for example, `46` or `M36`). |
+| `ensembl:<REL>/<SPECIES>[/<ASM>]` | Ensembl numbered release and species (for example, `ensembl:116/homo_sapiens/GRCh38.p14`). |
+| `ensembl:<YYYY-MM>/<ACC>[/<PROV>/<BUILD>]` | Ensembl integrated release and assembly (for example, `ensembl:2025-07/GCA_000001405.29/ensembl/2025_07`). |
+| `refseq:<GCF>[@<ANNOTATION>]` | RefSeq assembly, with an optional annotation release. |
+| `genbank:<GCA>` | GenBank assembly. |
+| `--file PATH` | Match the literal `file` path. Repeatable. |
+| `--glob PATTERN` | Match the `file` path, or the basename when the pattern has no `/`. Case-sensitive and repeatable. |
 
-Queries the selected provider (or all four providers if `--provider` is omitted) and prints matching members. Empty results print the header row and exit `0`.
+The selectors apply to all archives. When both are supplied, each matching file appears once.
 
-<div class="mona-tsv" role="region" aria-label="mona search reference TSV output" tabindex="0" markdown="block">
+<div class="mona-tsv" role="region" aria-label="mona search TSV output for references" tabindex="0" markdown="block">
 
 ```text
-provider	species	taxon	assembly	release	annotation	format	file
-ensembl	homo_sapiens	9606	GRCh38	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz
+provider	species	taxon	assembly	release	annotation	format	file	source
+ensembl	homo_sapiens	9606	GRCh38.p14	116	116	fasta	fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz	ensembl:116/homo_sapiens/GRCh38.p14
 ```
 
 </div>
 
-### `mona search reads`
+### Search sequencing reads
 
 ```sh
-mona search reads ACCESSION [--distribution {ena_fastq,submitted,sra}]
+mona search 'reads:<ACCESSION>[@<DIST>]' [--file PATH ...] [--glob PATTERN ...]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
 | `ACCESSION` | Required accession (`GSE`, `GSM`, `PRJNA`, `PRJEB`, `PRJDB`, `[SED]RP`, `[SED]RX`, `[SED]RS`, `[SED]RR`, `SAMN`, `SAMEA`, or `SAMD` followed by digits). Unrecognized accessions exit `2`. |
-| `--distribution VALUE` | Archive distribution to inspect: `ena_fastq` (default), `submitted`, or `sra`. |
+| `DIST` | Archive distribution to inspect: `ena_fastq` (default), `submitted`, or `sra`. |
 
-Expands study, sample, experiment, run, or GEO accessions to sequencing runs, prints one row per available file (`status = ok`) sorted by `run`, and one row (`status = unavailable`) for any run lacking public files in that distribution. Writes diagnostics to stderr when targets or runs lack public files; exits `2` if no runs exist for the accession.
+Expands accessions to sequencing runs and prints one row per available file (`status = ok`). For multiple runs, `file` includes the `<run>/` prefix. Reports unavailable runs on stderr.
 
-<div class="mona-tsv" role="region" aria-label="mona search reads TSV output" tabindex="0" markdown="block">
+<div class="mona-tsv" role="region" aria-label="mona search TSV output for reads" tabindex="0" markdown="block">
 
 ```text
-accession	run	experiment	sample	geo_sample	archive	distribution	file	size_bytes	checksum	status
-SRR1039508	SRR1039508	SRX384345	SAMN02422669		ena	ena_fastq	SRR1039508_1.fastq.gz	1850861369	md5:1b11d6b66f26149334bc152398e0f105	ok
+accession	run	experiment	sample	geo_sample	archive	distribution	file	size_bytes	checksum	status	source
+SRR1039508	SRR1039508	SRX384345	SAMN02422669		ena	ena_fastq	SRR1039508_1.fastq.gz	1850861369	md5:1b11d6b66f26149334bc152398e0f105	ok	reads:SRR1039508@ena_fastq
 ```
 
 </div>
 
-### `mona search zenodo`
+### Search Zenodo records
 
 ```sh
-mona search zenodo TARGET [--file GLOB ...]
+mona search 'zenodo:<ID-or-DOI>' [--file PATH ...] [--glob PATTERN ...]
 ```
 
-Accepts a numeric record ID, a Zenodo DOI (optionally prefixed with `doi:`), or a Zenodo record or DOI URL. Resolves a concept DOI to a specific published version and prints `record`, `doi`, `file`, `size_bytes`, `checksum`, and `status` as TSV. The `record` column gives the version-specific ID.
-
-Repeat `--file GLOB` to select files matching any supplied pattern. Globs match full file keys, or also basenames if the pattern has no `/`.
+Accepts a numeric record ID or a Zenodo DOI. Resolves a concept DOI to a specific published version and prints `record`, `doi`, `file`, `size_bytes`, `checksum`, `status`, and `source` as TSV. The `source` column gives the version-specific `zenodo:<ID>`.
 
 ---
 
@@ -151,53 +145,48 @@ Repeat `--file GLOB` to select files matching any supplied pattern. Globs match 
 Resolve concrete input sources and write `[[input]]` entries to `mona.toml` without downloading or hashing data files. If `mona.toml` does not exist yet in the target project root, `mona add` creates it (unless `--dry-run` is given).
 
 ```sh
-mona add [--dry-run] [--replace] reference [FILTERS] [--out PATH | --out-dir DIR]
-mona add [--dry-run] [--replace] reads ACCESSION [--distribution VALUE] [--out PATH | --out-dir DIR]
-mona add [--dry-run] [--replace] zenodo TARGET [--file GLOB ...] [--out PATH | --out-dir DIR]
-mona add [--dry-run] [--replace] url URL [--checksum ALGORITHM:HEX] [--out PATH | --out-dir DIR]
-mona add [--dry-run] [--replace] local PATH [PATH ...]
+mona add SOURCE [SOURCE ...] [--file PATH ...] [--glob PATTERN ...] \
+  [--out PATH | --out-dir DIR] [--checksum ALGORITHM:HEX] [--dry-run]
 ```
-
-Parent options appear before the subcommand (`reference`, `reads`, `zenodo`, `url`, or `local`):
 
 | Option | Description |
 | --- | --- |
-| `--dry-run` | Resolve metadata, validate paths, and print planned actions (`out`, `action`, `changes`) without creating or modifying `mona.toml` or any data files. |
-| `--replace` | Allow replacing the `source` of an existing `out` in `mona.toml` when the normalized source differs. Leaves `mona.lock` and data files untouched. |
+| `--dry-run` | Resolve metadata, validate paths, and print `out`, `action`, `source`, and `changes` without creating or modifying `mona.toml` or any data files. |
+| `--file PATH`, `--glob PATTERN` | Select files from a single archive source using the same rules as `search`. Every selector must match at least one file. |
 
-### `mona add reference`
+### Add reference files
 
-Accepts the same filter options as [`mona search reference`](#mona-search-reference) (`--provider`, `--assembly`, `--species`, `--taxon`, `--release`, `--annotation`, `--format`, repeatable `--file GLOB`), plus `--out PATH` or `--out-dir DIR`. Selection must match exactly one distribution (exit `2` if zero or multiple distributions match) and every `--file` glob must match at least one member.
+Accepts the same source forms as [reference searches](#search-reference-catalogs), plus `--out PATH` or `--out-dir DIR`.
 
 - Default placement: `data/<provider>/<member>` (or `DIR/<member>` with `--out-dir DIR`).
 
-### `mona add reads`
+### Add sequencing reads
 
-Accepts `ACCESSION`, `--distribution {ena_fastq,submitted,sra}` (default `ena_fastq`), plus `--out PATH` or `--out-dir DIR`. Every resolved run must have public files in the requested distribution (exit `2` if any target or run is unavailable).
+Accepts `reads:<ACCESSION>[@<DIST>]`, plus `--out PATH` or `--out-dir DIR`. With no selectors, every resolved run must have public files in the requested distribution (exit `2` otherwise).
 
 - Default placement: `data/<run>/<member>` when `ACCESSION` is a single run; `data/<accession>/<run>/<member>` when expanding a study, sample, or GEO accession (or `DIR/<run>/<member>` with `--out-dir DIR`).
 
-### `mona add zenodo`
+### Add Zenodo files
 
-Accepts the same `TARGET` and repeatable `--file GLOB` as [`mona search zenodo`](#mona-search-zenodo), plus `--out PATH` or `--out-dir DIR`. Every supplied glob must match at least one file (exit `2` otherwise). The declaration pins the published record version and exact file key.
+Accepts `zenodo:<ID-or-DOI>`, plus `--out PATH` or `--out-dir DIR`. The declaration pins the published record version and exact file key.
 
 - Default placement: `data/zenodo/<record>/<member>` (or `DIR/<member>` with `--out-dir DIR`).
 
 To register the version you inspected and lock its TSV files, use the ID from the `record` column in the second command:
 
 ```sh
-mona search zenodo "$ZENODO_DOI" --file '*.tsv'
-mona add zenodo "$ZENODO_RECORD_ID" --file '*.tsv' --out-dir data/tables
-mona lock --fetch
+mona search "zenodo:$ZENODO_DOI" --glob '*.tsv'
+mona add "zenodo:$ZENODO_RECORD_ID" --glob '*.tsv' --out-dir data/tables
+mona sync
 ```
 
-### `mona add url`
+### Add direct URLs
 
-Accepts a shareable `http`, `https`, or `ftp` `URL` (see [URL rules](schemas.md#shareable-url-rules)), optional `--checksum ALGORITHM:HEX` (`md5:<32 hex>` or `sha256:<64 hex>`), plus `--out PATH` or `--out-dir DIR`.
+Accepts a shareable `http`, `https`, or `ftp` `URL` (see [URL rules](schemas.md#shareable-url-rules)), plus `--out PATH` or `--out-dir DIR`. `--checksum ALGORITHM:HEX` (`md5:<32 hex>` or `sha256:<64 hex>`) requires a single direct URL operand.
 
 - Default placement: `data/<basename>` (or `DIR/<basename>` with `--out-dir DIR`), falling back to `download` when the URL path has no usable filename.
 
-### `mona add local`
+### Add local files
 
 Accepts one or more project-relative `PATH` operands. Does not accept `--out` or `--out-dir`; each supplied `PATH` becomes its own `out`.
 
@@ -205,7 +194,7 @@ Accepts one or more project-relative `PATH` operands. Does not accept `--out` or
 
 - `--out PATH` and `--out-dir DIR` are mutually exclusive; `--out` requires a single-file selection, and `--out-dir .` places files relative to the project root.
 - Validates all `out` paths, project confinement, destination collisions, and on-disk placement (existing non-regular files or non-directory parents at `out` exit `2`).
-- Reuses identical existing declarations without rewriting `mona.toml`; rejects differing sources at an occupied `out` with exit `2` unless `--replace` is given.
+- Rejects any `out` already declared in `mona.toml` with exit `2`. Use [`mona replace`](#mona-replace) for existing paths.
 
 === "Normal output"
 
@@ -220,80 +209,76 @@ Accepts one or more project-relative `PATH` operands. Does not accept `--out` or
 
 === "`--dry-run` output"
 
-    `action` is `add`, `reuse`, or `replace`. `changes` lists `key: 'old' -> 'new'` differences (using `(not declared)` for added or removed keys) when `action` is `replace`.
+    `action` is `add`. The `source` cell contains the normalized source as JSON after TSV unescaping.
 
     <div class="mona-tsv" role="region" aria-label="mona add dry-run TSV output" tabindex="0" markdown="block">
 
-    ```text
-    out	action	changes
-    refs/mt.fa.gz	add	
-    ```
+    <code style="white-space: pre">out&#9;action&#9;source&#9;changes&#10;refs/mt.fa.gz&#9;add&#9;{"kind": "local"}&#9;</code>
 
     </div>
 
 ---
 
-## `mona fetch`
+## `mona replace`
 
-Acquire missing remote files declared in `mona.toml` without reading or writing `mona.lock`.
+Replace the `source` of an existing `out` in `mona.toml`. Leaves `mona.lock` and data files untouched.
 
 ```sh
-mona fetch [--jobs N] [OUT ...]
+mona replace OUT SOURCE [--file PATH] [--glob PATTERN] [--checksum ALGORITHM:HEX] [--dry-run]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
-| `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). |
-| `OUT ...` | Optional project-relative paths declared in `mona.toml`. Defaults to all declared inputs. |
+| `OUT` | An existing path declared in `mona.toml`. |
+| `SOURCE` | A local source, direct URL, or archive source resolving to exactly one file. |
+| `--file PATH`, `--glob PATTERN` | Select a file from an archive source. |
+| `--checksum ALGORITHM:HEX` | Declare an MD5 or SHA-256 checksum for a direct URL. |
+| `--dry-run` | Print the proposed change without writing `mona.toml`. |
 
-- Validates all `OUT` operands against `mona.toml` and checks destination collisions upfront.
-- Reports any regular file already at `out` before transfer as `present` without opening or hashing it.
-- Fails with exit `1` if a missing `out` has `kind = "local"`.
-- Downloads missing remote files into temporary staging files, verifies available upstream sizes and checksums and any declared `url` `checksum` during transfer, and publishes atomically per file. If another process creates the destination during transfer, verifies that its bytes match the downloaded file. On failure, discards incomplete staging files and preserves existing destinations.
+- Use `local` or the exact `OUT` path to set `kind = "local"`. A different local path exits `2`.
 
-<div class="mona-tsv" role="region" aria-label="mona fetch TSV output" tabindex="0" markdown="block">
+<div class="mona-tsv" role="region" aria-label="mona replace TSV output" tabindex="0" markdown="block">
 
 ```text
-out	status
-fastq/sample_R1.fastq.gz	present
-refs/mt.fa.gz	fetched
+out
+refs/mt.fa.gz
 ```
 
 </div>
 
-`status` is `present` or `fetched`, sorted by `out`.
+With `--dry-run`, output has the same columns as `mona add --dry-run`. `action` is `replace` and `changes` lists the source fields that differ.
 
 ---
 
-## `mona lock`
+## `mona sync`
 
-Record measured byte sizes and SHA-256 digests in `mona.lock`, or prune records for paths removed from `mona.toml`.
+Download missing remote files and verify or record their byte sizes and SHA-256 digests in `mona.lock`.
 
 ```sh
-mona lock [--fetch] [--jobs N] [OUT ...]
-mona lock --prune
+mona sync [--locked | --update | --prune] [--jobs N] [OUT ...]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
-| `--fetch` | Download any missing remote inputs and compute their digests during the transfer. Requires every selected local input to be present. Cannot be combined with `--prune` (exits `2`). |
-| `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). Requires `--fetch` (exits `2` otherwise). |
-| `--prune` | Drop records from `mona.lock` whose `out` paths are absent from `mona.toml`, without opening any data files. Cannot be combined with `OUT` operands (exits `2`). |
+| `--locked` | Require and verify existing lock records. See [`mona sync --locked`](#mona-sync-locked). |
+| `--update` | Measure selected files and record their digests, replacing existing records if their digests differ. |
+| `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). |
+| `--prune` | Drop records whose `out` paths are absent from `mona.toml` without opening data files. Cannot be combined with `--jobs` or `OUT` operands. |
 | `OUT ...` | Optional project-relative paths declared in `mona.toml` (only valid without `--prune`). |
 
-`mona lock` operates in three modes:
+`--locked`, `--update`, and `--prune` are mutually exclusive.
 
-1. **Full snapshot (`mona lock`)**: Starts from an empty record set without reading the previous lock, measures every declared file in `mona.toml`, and writes a complete `mona.lock` atomically (dropping any previously locked paths no longer in `mona.toml`).
-2. **Selective update (`mona lock OUT ...`)**: Starts from the existing `mona.lock` (or an empty record set if absent), measures only the selected `OUT` files, updates their `size_bytes` and `sha256`, and carries all unselected records forward verbatim (even undeclared paths; unselected data files need not exist on disk). Rejects destination collisions between carried records and newly selected declarations.
-3. **Prune (`mona lock --prune`)**: Drops records whose `out` is no longer declared in `mona.toml` in one atomic write without opening data files. Preserves every surviving record verbatim. If `mona.lock` does not exist or has nothing to prune, writes nothing.
+1. **Default** — Verify selected files that have lock records and measure selected files without records. A digest mismatch fails before mismatching bytes can replace the recorded content.
+2. **Update** — Measure existing files in place and download missing remote files. `--update` can adopt different bytes downloaded for a missing file, subject to any declared URL checksum.
+3. **Prune** — Preserve records for declared paths. If `mona.lock` does not exist or has nothing to prune, write nothing.
 
-Full and selective lock run offline by default. Both read existing files once to compute SHA-256 and verify any declared `url` `checksum`. With `--fetch`, they validate all selected destinations and local inputs before downloading, then measure missing remote files during transfer and verify any available upstream size or checksum. A failure preserves the previous `mona.lock` byte-for-byte. Successfully downloaded files may remain on disk.
+Default sync and `--update` drop undeclared records when run without operands and carry unselected records forward when run with `OUT` operands. Both modes read existing files once and measure missing remote files during transfer. For paths being measured, both verify available upstream sizes and checksums and any declared URL checksum. A failure preserves the previous `mona.lock` byte-for-byte. Successfully downloaded files may remain on disk.
 
-=== "Full or selective (`mona lock [OUT ...]`)"
+=== "Full or selective (`mona sync [OUT ...]`)"
 
-    Lists each newly measured record sorted by `out`.
+    Lists each selected record sorted by `out` for default sync and `--update`.
 
-    <div class="mona-tsv" role="region" aria-label="mona lock TSV output" tabindex="0" markdown="block">
+    <div class="mona-tsv" role="region" aria-label="mona sync TSV output" tabindex="0" markdown="block">
 
     ```text
     out	size_bytes	sha256
@@ -302,11 +287,11 @@ Full and selective lock run offline by default. Both read existing files once to
 
     </div>
 
-=== "Prune (`mona lock --prune`)"
+=== "Prune (`mona sync --prune`)"
 
     Lists each pruned `out` path sorted by `out` (header only if no records were pruned).
 
-    <div class="mona-tsv" role="region" aria-label="mona lock --prune TSV output" tabindex="0" markdown="block">
+    <div class="mona-tsv" role="region" aria-label="mona sync --prune TSV output" tabindex="0" markdown="block">
 
     ```text
     out
@@ -317,12 +302,12 @@ Full and selective lock run offline by default. Both read existing files once to
 
 ---
 
-## `mona restore`
+## `mona sync --locked`
 
 Restore missing files using the sources in `mona.toml` and verify all selected files using the sizes and SHA-256 digests in `mona.lock`.
 
 ```sh
-mona restore [--jobs N] [OUT ...]
+mona sync --locked [--jobs N] [OUT ...]
 ```
 
 | Argument / Option | Description |
@@ -332,14 +317,14 @@ mona restore [--jobs N] [OUT ...]
 
 - Requires both `mona.toml` and `mona.lock` (exits `2` if either is missing).
 - Validates the entire requested scope upfront before resolving archive locations, transferring bytes, or creating files:
-  - In a full restore (no `OUT` operands), the scope is the union of `mona.toml` and `mona.lock`. Any `removed` or `unlocked` entry aborts with exit `1`.
-  - In a selective restore (`OUT ...`), operands are validated against `mona.toml` first (so an undeclared path exits `2`, even if present in `mona.lock`), and any `unlocked` selection aborts with exit `1`.
+  - Without `OUT` operands, the scope is the union of `mona.toml` and `mona.lock`. Any `removed` or `unlocked` entry aborts with exit `1`.
+  - With `OUT` operands, an undeclared path exits `2` even if present in `mona.lock`, and any `unlocked` selection aborts with exit `1`.
 - For each valid (`locked`) path:
   - If a regular file already exists at `out`, verifies its `size_bytes` and `sha256` against `mona.lock`. Matching files are reported as `present` without network access; differing bytes or non-regular files fail with exit `1` without overwriting the destination.
   - If missing and `kind = "local"`, fails with exit `1` (`Missing local input: supply the file at this path`).
   - If missing and remote, locates the file (`url` literally, or fresh archive lookup for `reads`, `reference`, or `zenodo`), downloads to a staging file, verifies both `size_bytes` and `sha256` against `mona.lock`, and publishes atomically to `out`.
 
-<div class="mona-tsv" role="region" aria-label="mona restore TSV output" tabindex="0" markdown="block">
+<div class="mona-tsv" role="region" aria-label="mona sync --locked TSV output" tabindex="0" markdown="block">
 
 ```text
 out	status
@@ -353,26 +338,25 @@ refs/mt.fa.gz	restored
 
 ---
 
-## `mona status`
+## `mona check --manifest`
 
 Compare `out` paths in `mona.toml` and `mona.lock` offline without opening data files.
 
 ```sh
-mona status [--check] [OUT ...]
+mona check --manifest [OUT ...]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
-| `--check` | Exit `1` if `mona.lock` is missing or any selected path has a status other than `locked`. |
 | `OUT ...` | Optional project-relative paths in the union of `mona.toml` and `mona.lock` (or `mona.toml` alone when `mona.lock` does not exist). |
 
 - Assigns one status per selected `out`:
   - `locked`: Present in both `mona.toml` and `mona.lock`.
   - `unlocked`: Present in `mona.toml`, absent from `mona.lock` (all declarations are `unlocked` when `mona.lock` does not exist).
   - `removed`: Present in `mona.lock`, absent from `mona.toml`.
-- Without `--check`, exits `0` after printing all statuses. With `--check`, exits `1` if `mona.lock` is missing or any reported row is not `locked`.
+- Exits `1` if `mona.lock` is missing or any reported row is `unlocked` or `removed`, and `0` otherwise.
 
-<div class="mona-tsv" role="region" aria-label="mona status TSV output" tabindex="0" markdown="block">
+<div class="mona-tsv" role="region" aria-label="mona check --manifest TSV output" tabindex="0" markdown="block">
 
 ```text
 out	status
@@ -422,7 +406,7 @@ refs/mt.fa.gz	ok	f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd157
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success (including `mona init` when `mona.toml` exists, and `mona status` without `--check` when differences are present). |
-| `1` | Data, consistency, verification, or transfer failure: missing local input, HTTP/FTP/OS I/O error, checksum or digest mismatch, `restore` conflict with `mona.lock` (`removed`, `unlocked`), `lock` missing/unreadable file, `status --check` missing lock or non-`locked` entry, `check` any non-`ok` entry, or concurrent project metadata modification. |
-| `2` | Usage, configuration, or schema error: invalid CLI arguments (`argparse` errors, `lock --prune` with `OUT`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version, invalid/unknown `OUT` operand, unsafe or colliding destination path, or invalid/ambiguous `search`/`add` selection (or empty `add` selection). |
+| `0` | Success (including `mona init` when `mona.toml` exists and `mona sync --prune` when `mona.lock` is absent). |
+| `1` | Data, consistency, verification, or transfer failure: missing local input, HTTP/FTP/OS I/O error, checksum or digest mismatch, `sync --locked` path mismatch, `check --manifest` missing lock or non-`locked` entry, `check` any non-`ok` entry, or concurrent project metadata modification. |
+| `2` | Usage, configuration, or schema error: invalid CLI arguments (such as `sync --prune` with `OUT`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version, invalid `OUT` operand, unsafe or colliding destination path, or invalid source or file selection. |
 | `130` | Interrupted (`KeyboardInterrupt`). |

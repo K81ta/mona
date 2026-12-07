@@ -43,15 +43,15 @@ Initialize a project, register public archives alongside unpublished local files
 mona init
 
 # Register a versioned reference and public sequencing reads
-mona add reference --provider ensembl --species homo_sapiens --release 116 \
-  --format fasta --file '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
-mona add reads SRR1039508 --out-dir fastq/public
+mona add ensembl:116/homo_sapiens \
+  --glob '*.dna.chromosome.MT.fa.gz' --out refs/mt.fa.gz
+mona add reads:SRR1039508 --out-dir fastq/public
 
 # Register unpublished local FASTQs already in the project
-mona add local fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
+mona add fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
 
 # Fetch missing public files and record their sizes and SHA-256 digests in one pass
-mona lock --fetch
+mona sync
 ```
 
 ### 2. Restore and verify in another environment
@@ -59,7 +59,7 @@ mona lock --fetch
 Place `mona.toml`, `mona.lock`, and any `local` inputs in another environment, then restore remote files and verify offline:
 
 ```sh
-mona restore
+mona sync --locked
 mona check
 ```
 
@@ -77,7 +77,7 @@ out = "fastq/sample_R2.fastq.gz"
 source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
 ```
 
-Copy the updated `mona.toml` and the original `mona.lock` into an empty directory. There, `mona restore fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz` verifies each downloaded FASTQ against the original file's size and SHA-256 digest before placing it at the same path your pipeline already uses.
+Copy the updated `mona.toml` and the original `mona.lock` into an empty directory. Run `mona --project DIR sync --locked fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz` to verify each downloaded FASTQ against the original file's size and SHA-256 digest before placing it at the same path your pipeline already uses.
 
 See [Getting started](https://k81ta.github.io/mona/getting-started/index.html) for a 5.4 KB end-to-end walkthrough and [Guides](https://k81ta.github.io/mona/guides/sequencing-reads.html) for full workflows.
 

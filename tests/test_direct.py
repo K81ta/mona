@@ -46,7 +46,7 @@ def test_invalid_direct_recipe_fails_without_probing(source):
 def test_add_rejects_direct_credentials_without_echoing_them(url, tmp_path, capsys):
     from mona import cli
 
-    assert cli.main(["--project", str(tmp_path), "add", "url", url]) == 2
+    assert cli.main(["--project", str(tmp_path), "add", url]) == 2
     output = capsys.readouterr()
     assert "shareable" in output.err
     assert "private-credential" not in output.out + output.err
