@@ -89,5 +89,5 @@ In a fresh checkout, `mona restore` verifies each downloaded FASTQ against the o
 
 ## Repository
 
-* 📋 **Specifications & Releases:** [Product specification](https://github.com/K81ta/mona/blob/main/design/product-specification.md) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
+* 📋 **Reference & Releases:** [CLI reference](https://k81ta.github.io/mona/reference/cli.html) · [Project file schemas](https://k81ta.github.io/mona/reference/schemas.html) · [Changelog](https://k81ta.github.io/mona/project/changelog.html) · [GitHub releases](https://github.com/K81ta/mona/releases)
 * 🤝 **Contributing:** [Report an issue](https://github.com/K81ta/mona/issues/new/choose) · [Contributing guide](https://github.com/K81ta/mona/blob/main/CONTRIBUTING.md)
