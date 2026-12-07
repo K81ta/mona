@@ -79,7 +79,7 @@ Inspect `run`, `geo_sample`, `file`, and `status` in the TSV output:
 For a single-file selection (such as a single-end run or `.sra` archive), map directly with `--out PATH`. For paired-end reads that must keep custom paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz`, declare each mate in `mona.toml` using the `archive`, `run`, `distribution`, and `file` (`member`) values reported by `mona search reads`:
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "fastq/sample_R1.fastq.gz"

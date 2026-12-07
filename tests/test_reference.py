@@ -3,7 +3,14 @@ import pytest
 
 from mona.models import DataError, SpecError
 from mona.planner import expand
-from mona.providers import ProviderClient, checksums, ensembl, gencode, search_reference
+from mona.providers import (
+    LocatedSource,
+    ProviderClient,
+    checksums,
+    ensembl,
+    gencode,
+    search_reference,
+)
 
 
 class Catalogue:
@@ -122,7 +129,7 @@ def test_calendar_release_resolves_catalogued_build_without_probing_file_metadat
     assert inventory not in client.requests
     source = entry["source"]
     client.requests.clear()
-    assert ProviderClient(client).locate_source(source) == url
+    assert ProviderClient(client).locate_source(source) == LocatedSource(url, checksum="md5:" + "a" * 32)
     assert inventory in client.requests
     assert "https://www.ensembl.org/api/metadata/releases" not in client.requests
     with pytest.raises(DataError, match="has no public location"):
@@ -146,7 +153,9 @@ def test_gencode_releases_and_filtered_files():
     assert source == {"kind": "reference", "provider": "gencode", "release": "47",
                       "member": "gencode.v47.basic.annotation.gtf.gz"}
     client.requests.clear()
-    assert ProviderClient(client).locate_source(source) == root + "/" + source["member"]
+    assert ProviderClient(client).locate_source(source) == LocatedSource(
+        root + "/" + source["member"], checksum=f"md5:{checksum}",
+    )
     assert client.requests == [root + "/MD5SUMS"]
 
 
@@ -158,6 +167,12 @@ def test_malformed_and_unsafe_catalogues_are_runtime_errors():
     with pytest.raises(DataError):
         ensembl.search(Catalogue({species_catalogue(112): "malformed"}),
                        {"release": "112"})
+
+
+def test_malformed_inventory_diagnostic_omits_sensitive_urls():
+    with pytest.raises(DataError, match="Invalid MD5 in MD5SUMS at line 2") as error:
+        checksums("# description\nhttps://host/data?token=payload-secret", "https://host/MD5SUMS?token=inventory-secret")
+    assert "secret" not in str(error.value)
 
 
 def test_search_without_provider_uses_all_reference_providers(monkeypatch):
@@ -189,7 +204,9 @@ def test_indexed_assembly_uses_published_release_root_without_global_catalogue()
         "kind": "reference", "provider": "ensembl", "release": "2026-07", "assembly": "GCA_123456789.1",
         "annotation_provider": "ensembl", "build": "2026_03", "member": "geneset/genes.gtf.bgz",
     }
-    assert ProviderClient(client).locate_source(entry["source"]) == root + "/geneset/genes.gtf.bgz"
+    assert ProviderClient(client).locate_source(entry["source"]) == LocatedSource(
+        root + "/geneset/genes.gtf.bgz", checksum="md5:" + "a" * 32,
+    )
 
 
 def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legacy, monkeypatch):
@@ -209,7 +226,7 @@ def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legac
         return httpx.Response(200, text=legacy.documents[url], request=httpx.Request("GET", destination))
 
     monkeypatch.setattr(legacy, "get", moved)
-    assert ProviderClient(legacy).locate_source(source) == new_root + "/" + source["member"].split("/")[-1]
+    assert ProviderClient(legacy).locate_source(source) == LocatedSource(new_root + "/" + source["member"].split("/")[-1])
     assert requests == [species_catalogue(116), inventory]
     with pytest.raises(DataError, match="has no public location"):
         ProviderClient(legacy).locate_source(source | {"member": "fasta/felis_catus/dna/absent.fa.gz"})
@@ -217,3 +234,23 @@ def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legac
     with pytest.raises(DataError, match="has no public location"):
         ProviderClient(legacy).locate_source(source | {"assembly": "F.catus.p8"})
     assert requests == [species_catalogue(116)]
+
+
+def test_ensembl_bsd_inventory_is_not_a_transfer_checksum(legacy, tmp_path, monkeypatch):
+    from mona import fetcher
+
+    entry, = resolve(legacy, {"provider": "ensembl", "release": "116", "taxon": 9685,
+                             "files": ["*chromosome.B.fa.gz"]})
+    data = b"Reference fixture"
+
+    def transfer(request):
+        expected = f"{ensembl.FTP}/release-116/{entry['source']['member']}"
+        assert str(request.url) == expected
+        return httpx.Response(200, stream=httpx.ByteStream(data))
+
+    monkeypatch.setattr(fetcher, "_http_client", lambda *args, **kwargs: httpx.Client(
+        transport=httpx.MockTransport(transfer),
+    ))
+    rows = fetcher.fetch(tmp_path, {entry["out"]: entry["source"]}, locate=ProviderClient(legacy).locate_source)
+    assert rows == [{"out": entry["out"], "status": "fetched"}]
+    assert (tmp_path / entry["out"]).read_bytes() == data

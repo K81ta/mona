@@ -8,7 +8,14 @@ from urllib.parse import quote, unquote
 import httpx
 
 from ..models import DataError
-from . import checksums, file_format, inventory_member_url, make_row, private_get
+from . import (
+    LocatedSource,
+    checksums,
+    file_format,
+    inventory_member_location,
+    make_row,
+    private_get,
+)
 
 API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 FTP = "https://ftp.ncbi.nlm.nih.gov/genomes/all"
@@ -83,7 +90,7 @@ def _reports(client, resource, value, source, *, historical=False, text=None, fr
         if not isinstance(doc, dict):
             raise DataError(f"Invalid NCBI Datasets response at {url}")
         if "error" in doc:
-            raise DataError(f"NCBI Datasets: {doc.get('message', doc['error'])}")
+            raise DataError(f"NCBI Datasets reported an error at {url}")
         reports = doc.get("reports", [])
         if not isinstance(reports, list):
             raise DataError(f"Invalid NCBI Datasets reports at {url}")
@@ -275,12 +282,12 @@ def _locate_in_directories(client, directories, member):
         entries, final = _index_snapshot(client, url, fresh=True)
         listed = {name for name, directory in entries if not directory}
         if "md5checksums.txt" in listed:
-            member_url = inventory_member_url(client, final + "md5checksums.txt", member)
-            if member_url is not None:
-                locations.add(member_url)
+            location = inventory_member_location(client, final + "md5checksums.txt", member)
+            if location is not None:
+                locations.add(location)
                 continue
         if member in listed:
-            locations.add(final + quote(member))
+            locations.add(LocatedSource(final + quote(member)))
     if len(locations) > 1:
         raise DataError(f"Ambiguous NCBI member {member}")
     return next(iter(locations), None)
@@ -302,11 +309,11 @@ def locate(client, identity, member):
             raise DataError(f"Conflicting NCBI assembly records for {accession}")
         organism = reports[0].get("organism", {})
         taxon, species = organism.get("tax_id"), organism.get("organism_name", "")
-        url = _locate_in_directories(
+        location = _locate_in_directories(
             client, _directories(client, accession, taxon, species, annotation, fresh=True), member
         )
-        if url:
-            return url
+        if location is not None:
+            return location
         # Some files are present only in the current assembly directory. Reuse
         # that location only while it still belongs to the selected annotation.
         latest = reports[0].get("annotation_info", {}).get("name") or ""

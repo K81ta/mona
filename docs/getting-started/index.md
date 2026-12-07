@@ -72,11 +72,10 @@ mona add reference \
   --format fasta \
   --file 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz' \
   --out refs/mt.fa.gz
-mona fetch
-mona lock
+mona lock --fetch
 ```
 
-`mona add` writes the concrete recipe to `mona.toml` without downloading data. `mona fetch` downloads missing remote files, and `mona lock` hashes them on disk into `mona.lock`.
+`mona add` writes the concrete recipe to `mona.toml` without downloading data. `mona lock --fetch` hashes the bytes as they download and records the results in `mona.lock`.
 
 ## 4. Restore and verify in another directory
 
@@ -90,7 +89,7 @@ mona restore
 mona check
 ```
 
-`mona restore` verifies that `mona.toml` and `mona.lock` agree, downloads `refs/mt.fa.gz`, and checks its size and SHA-256 digest before placing it on disk. `mona check` confirms every locked file offline:
+`mona restore` checks that the paths match between `mona.toml` and `mona.lock`, downloads `refs/mt.fa.gz`, and checks its size and SHA-256 digest before placing it on disk. `mona check` verifies every locked file offline:
 
 <div class="mona-tsv" role="region" aria-label="mona check output" tabindex="0" markdown="block">
 
@@ -104,7 +103,7 @@ refs/mt.fa.gz	ok	f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd157
 ## 5. Generated project files
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "refs/mt.fa.gz"
@@ -113,17 +112,9 @@ source = { kind = "reference", provider = "ensembl", release = "116", species = 
 
 ```json title="mona.lock"
 {
-  "lock_version": 5,
+  "lock_version": 6,
   "files": {
     "refs/mt.fa.gz": {
-      "source": {
-        "kind": "reference",
-        "provider": "ensembl",
-        "release": "116",
-        "species": "homo_sapiens",
-        "assembly": "GRCh38",
-        "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
-      },
       "size_bytes": 5400,
       "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
     }

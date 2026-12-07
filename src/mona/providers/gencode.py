@@ -8,7 +8,7 @@ from . import (
     catalog_text,
     checksums,
     file_format,
-    inventory_member_url,
+    inventory_member_location,
     make_row,
     metadata_matches,
     normalized,
@@ -102,4 +102,4 @@ def locate(client, source, member):
     if not re.fullmatch(r"M?\d+[a-z]?", release, re.IGNORECASE):
         return None
     organism = "mouse" if release.upper().startswith("M") else "human"
-    return inventory_member_url(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)
+    return inventory_member_location(client, f"{FTP}/Gencode_{organism}/release_{release}/MD5SUMS", member)

@@ -14,12 +14,13 @@ import httpx
 import tomlkit
 
 from . import fetcher, models, planner, providers
-from .http import MetadataClient
+from .http import MetadataClient, RetryPolicy
 from .models import DataError, SpecError
 
 REFERENCE_COLUMNS = ("provider", "species", "taxon", "assembly", "release", "annotation", "format", "file")
 READ_COLUMNS = ("accession", "run", "experiment", "sample", "geo_sample", "archive", "distribution", "file",
                 "size_bytes", "checksum", "status")
+ZENODO_COLUMNS = ("record", "doi", "file", "size_bytes", "checksum", "status")
 STATUS_COLUMNS = ("out", "status")
 CHECK_COLUMNS = ("out", "status", "sha256")
 
@@ -49,6 +50,7 @@ def _parser():
         categories = command.add_subparsers(dest="category", required=True)
         ref = categories.add_parser("reference", help="reference distributions", allow_abbrev=False)
         seq = categories.add_parser("reads", help="sequencing read distributions", allow_abbrev=False)
+        zen = categories.add_parser("zenodo", help="published Zenodo files", allow_abbrev=False)
         if action == "search":
             ref.add_argument("query", nargs="?", help="catalog query")
         else:
@@ -57,7 +59,7 @@ def _parser():
             url.add_argument("--checksum", metavar="ALGORITHM:HEX", help="expected MD5 or SHA-256 of the downloaded bytes")
             local = categories.add_parser("local", help="declare independently supplied project files", allow_abbrev=False)
             local.add_argument("paths", nargs="+", metavar="PATH", help="path relative to the project directory")
-            for sub in (ref, seq, url):
+            for sub in (ref, seq, zen, url):
                 placement = sub.add_mutually_exclusive_group()
                 placement.add_argument("--out", metavar="PATH", help="exact output path for a one-file selection")
                 placement.add_argument("--out-dir", metavar="DIR", help="directory retaining member paths")
@@ -70,20 +72,25 @@ def _parser():
         seq.add_argument("accession")
         seq.add_argument("--distribution", choices=models.READ_DISTRIBUTIONS, default="ena_fastq",
                          help="archive distribution (default: ena_fastq)")
+        zen.add_argument("target", metavar="TARGET", help="Zenodo record ID, DOI or URL")
+        zen.add_argument("--file", dest="files", action="append", metavar="GLOB",
+                         help="match a record-relative member path (repeatable)")
     descriptions = {
         "fetch": "Acquire missing files declared in mona.toml.",
-        "lock": "Record declared files in mona.lock or prune old records.",
+        "lock": "Record declared files in mona.lock, optionally fetching missing files, or prune old records.",
         "restore": "Restore files from matching declarations and lock records.",
         "status": "Compare declarations with lock records without reading data files.",
         "check": "Verify the local files in mona.lock offline.",
     }
     for action, description in descriptions.items():
         command = commands.add_parser(action, help=description, description=description, allow_abbrev=False)
-        if action in ("fetch", "restore"):
-            command.add_argument("--jobs", type=_positive, default=4, metavar="N",
+        if action in ("fetch", "lock", "restore"):
+            command.add_argument("--jobs", type=_positive, default=None if action == "lock" else 4, metavar="N",
                                  help="maximum simultaneous transfers (default: 4)")
         if action == "lock":
-            command.add_argument("--prune", action="store_true", help="drop undeclared lock records without reading data files")
+            mode = command.add_mutually_exclusive_group()
+            mode.add_argument("--prune", action="store_true", help="drop undeclared lock records without reading data files")
+            mode.add_argument("--fetch", action="store_true", help="acquire missing remote files while recording their digests")
         if action == "status":
             command.add_argument("--check", action="store_true", help="exit 1 if the lock is missing or the selection has differences")
         command.add_argument("outputs", nargs="*", metavar="OUT", help="exact project-relative destination paths")
@@ -96,6 +103,7 @@ def _spec(args):
     fields = {
         "reference": ("provider", "assembly", "species", "taxon", "release", "annotation", "format", "files"),
         "reads": ("accession", "distribution"),
+        "zenodo": ("target", "files"),
         "url": ("url", "checksum"),
     }[args.category]
     return {key: value for key in fields if (value := getattr(args, key, None)) is not None}
@@ -128,6 +136,9 @@ def _search(args):
         if args.category == "reference":
             rows = client.search_reference(_spec(args), args.query)
             columns, diagnostics = REFERENCE_COLUMNS, ()
+        elif args.category == "zenodo":
+            rows = client.search_zenodo(_spec(args))
+            columns, diagnostics = ZENODO_COLUMNS, ()
         else:
             rows, diagnostics, _ = client.search_reads(args.accession, args.distribution)
             columns = READ_COLUMNS
@@ -167,12 +178,24 @@ def _snapshot(path):
         return None
 
 
-def _fingerprint(path):
+def _fingerprint(path, *, follow_symlinks=False):
     try:
-        info = path.lstat()
+        info = path.stat(follow_symlinks=follow_symlinks)
     except FileNotFoundError:
         return None
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _lock_fingerprint(path):
+    link = _fingerprint(path)
+    target = None
+    if link is not None and stat.S_ISLNK(link[2]):
+        try:
+            target = _fingerprint(path, follow_symlinks=True)
+        except OSError as exc:
+            # A full lock can rebuild even when the previous target is inaccessible.
+            target = exc.errno
+    return link, target
 
 
 def _commit(path, content, *, unchanged):
@@ -252,6 +275,12 @@ def _edit_manifest(content, additions, replacements):
         for key, value in replacement.items():
             if source.get(key) != value:
                 source[key] = value
+        if replacement["kind"] == "zenodo":
+            # Moving the existing TOML items keeps their comments with the values.
+            for key in replacement:
+                item = source[key]
+                del source[key]
+                source[key] = item
     for out, source in additions.items():
         entry = tomlkit.inline_table() if inline else tomlkit.table()
         entry.add("out", out)
@@ -314,14 +343,29 @@ def _add(args, project, path, before, existing):
     return 0
 
 
+def _measure_local_files(project, entries):
+    measured = {}
+    for out, source in sorted(entries.items()):
+        try:
+            size, digest = fetcher.measure(project, out, checksum=source.get("checksum"))
+        except FileNotFoundError as exc:
+            raise DataError(f"{out}: missing input file") from exc
+        except OSError as exc:
+            raise DataError(f"{out}: cannot read input file: {exc}") from exc
+        except DataError as exc:
+            raise DataError(f"{out}: {exc}") from exc
+        measured[out] = {"size_bytes": size, "sha256": digest}
+    return measured
+
+
 def _lock(args, project, manifest_path, manifest_bytes, entries):
     scope = set(_scope(args.outputs, entries.keys())) if args.outputs else None
     path = project / "mona.lock"
-    before = _fingerprint(path)
+    before = _lock_fingerprint(path)
 
     def commit(records):
         _commit(path, models.serialize_lock(records),
-                unchanged=lambda: _snapshot(manifest_path) == manifest_bytes and _fingerprint(path) == before)
+                unchanged=lambda: _snapshot(manifest_path) == manifest_bytes and _lock_fingerprint(path) == before)
 
     if args.prune:
         records = _lock_records(_snapshot(path))
@@ -340,19 +384,13 @@ def _lock(args, project, manifest_path, manifest_bytes, entries):
     # A carried record can collide with a newly selected declaration even
     # when the two project files are valid separately.
     models.validate_destinations(sorted(records.keys() | changes.keys()), project=project)
-    measured = {}
-    for out, source in sorted(changes.items()):
-        try:
-            size, digest = fetcher.measure(project, out, checksum=source.get("checksum"))
-        except FileNotFoundError as exc:
-            raise DataError(f"{out}: missing input file") from exc
-        except OSError as exc:
-            raise DataError(f"{out}: cannot read input file: {exc}") from exc
-        except DataError as exc:
-            raise DataError(f"{out}: {exc}") from exc
-        measured[out] = {"source": source, "size_bytes": size, "sha256": digest}
+    if args.fetch:
+        with _locator() as (locate, retry):
+            measured = fetcher.lock_fetch(project, changes, locate=locate, jobs=args.jobs or 4, retry=retry)
+    else:
+        measured = _measure_local_files(project, changes)
     commit(records | measured)
-    _write_tsv(("out", "size_bytes", "sha256"), (dict(out=out, **record) for out, record in measured.items()))
+    _write_tsv(("out", "size_bytes", "sha256"), (dict(out=out, **measured[out]) for out in sorted(measured)))
     return 0
 
 
@@ -383,8 +421,6 @@ def _status_rows(scope, entries, records):
             status = "removed"
         elif out not in records:
             status = "unlocked"
-        elif entries[out] != records[out]["source"]:
-            status = "source-changed"
         else:
             status = "locked"
         yield {"out": out, "status": status}
@@ -398,12 +434,9 @@ def _matching_records(scope, entries, records):
             errors.append(f"{out}: removed from mona.toml")
         elif status == "unlocked":
             errors.append(f"{out}: no locked digest; run mona lock")
-        elif status == "source-changed":
-            changes = _field_changes(records[out]["source"], entries[out])
-            errors.append(f"{out}: locked source differs ({changes})")
     if errors:
         raise DataError("mona.lock differs from mona.toml:\n  " + "\n  ".join(errors))
-    return {out: records[out] for out in scope}
+    return {out: {"source": entries[out], **records[out]} for out in scope}
 
 
 @contextmanager
@@ -411,17 +444,16 @@ def _locator():
     with ExitStack() as stack:
         client = None
         location_lock = Lock()
+        retry = RetryPolicy()
 
         def locate(source):
             nonlocal client
-            if source["kind"] == "url":
-                return source["url"]
             with location_lock:
                 if client is None:
-                    client = providers.ProviderClient(stack.enter_context(MetadataClient()))
+                    client = providers.ProviderClient(stack.enter_context(MetadataClient(retry=retry)))
             return client.locate_source(source)
 
-        yield locate
+        yield locate, retry
 
 
 def _check(args, project, records):
@@ -454,8 +486,8 @@ def _project(args, project):
         return _lock(args, project, path, before, entries)
     if action == "fetch":
         scope = _scope(args.outputs, entries.keys())
-        with _locator() as locate:
-            rows = fetcher.fetch(project, {out: entries[out] for out in scope}, locate=locate, jobs=args.jobs)
+        with _locator() as (locate, retry):
+            rows = fetcher.fetch(project, {out: entries[out] for out in scope}, locate=locate, jobs=args.jobs, retry=retry)
         _write_tsv(STATUS_COLUMNS, rows)
         return 0
 
@@ -470,8 +502,8 @@ def _project(args, project):
         return int(args.check and (content is None or any(row["status"] != "locked" for row in rows)))
 
     selected = _matching_records(scope, entries, records)
-    with _locator() as locate:
-        rows = fetcher.restore(project, selected, locate=locate, jobs=args.jobs)
+    with _locator() as (locate, retry):
+        rows = fetcher.restore(project, selected, locate=locate, jobs=args.jobs, retry=retry)
     _write_tsv(STATUS_COLUMNS, rows)
     return 0
 
@@ -480,8 +512,11 @@ def main(argv=None):
     try:
         parser = _parser()
         args = parser.parse_args(argv)
-        if args.command == "lock" and args.prune and args.outputs:
-            parser.error("lock --prune does not accept output paths")
+        if args.command == "lock":
+            if args.prune and args.outputs:
+                parser.error("lock --prune does not accept output paths")
+            if args.jobs is not None and not args.fetch:
+                parser.error("lock --jobs requires --fetch")
         if args.command == "search":
             return _search(args)
         project = _find_project(args)

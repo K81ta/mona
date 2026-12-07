@@ -40,7 +40,7 @@ def expand(category, spec, *, resolve, out=None, out_dir=None):
         root = out_dir if out_dir is not None else "data"
         return _entries([{"out": out if out is not None else _path(root, url_filename(source)), "source": source}])
 
-    if category not in ("reads", "reference"):
+    if category not in ("reads", "reference", "zenodo"):
         raise SpecError(f"unsupported input kind: {category}")
     accession = spec.get("accession")
     label = accession or spec.get("provider") or category
@@ -63,6 +63,8 @@ def expand(category, spec, *, resolve, out=None, out_dir=None):
             if out_dir is not None or source["run"] != accession:
                 relative = f"{source['run']}/{relative}"
             default_root = f"data/{accession}"
+        elif category == "zenodo":
+            default_root = f"data/zenodo/{source['record']}"
         else:
             default_root = f"data/{source['provider']}"
         root = out_dir if out_dir is not None else default_root

@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 import httpx
 
 from ..models import ACCESSION, RUN, DataError, SpecError
-from . import private_get, private_head, safe_relative
+from . import LocatedSource, private_get, private_head, safe_relative
 
 GEO = "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi"
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
@@ -554,7 +554,8 @@ def locate_read(client, source):
         files = _sdl(client, run, member=member, fresh=True)
     else:
         files = []
-    urls = [entry["transfer_url"] for entry in files if entry["member"] == member and "transfer_url" in entry]
-    if len(urls) == 1:
-        return urls[0]
+    matches = [entry for entry in files if entry["member"] == member and "transfer_url" in entry]
+    if len(matches) == 1:
+        entry = matches[0]
+        return LocatedSource(entry["transfer_url"], entry.get("size_bytes"), entry.get("checksum"))
     raise DataError(f"{archive} {distribution} file {run}/{member} has no unique public location")

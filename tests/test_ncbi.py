@@ -3,7 +3,7 @@ import pytest
 
 from mona.models import DataError
 from mona.planner import expand
-from mona.providers import ProviderClient, ncbi
+from mona.providers import LocatedSource, ProviderClient, ncbi
 
 REF = "GCF_002263795.3"
 OLD = "GCF_002263795.1"
@@ -176,7 +176,7 @@ def test_implicit_refseq_annotation_selects_official_archived_distribution():
     assert entry["out"] == "data/ncbi_refseq/" + member
     assert source == {"kind": "reference", "provider": "ncbi_refseq", "assembly": REF,
                       "annotation": ANN, "member": member}
-    assert provider.locate_source(source) == archive + member
+    assert provider.locate_source(source) == LocatedSource(archive + member, checksum=f"md5:{SUM}")
 
 
 def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutable_path():
@@ -192,7 +192,7 @@ def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutab
     entry, = expand("reference", spec, resolve=provider.resolve)
     source = entry["source"]
     assert source["annotation"] == ANN
-    assert provider.locate_source(source) == parent + assembly + member
+    assert provider.locate_source(source) == LocatedSource(parent + assembly + member, checksum=f"md5:{SUM}")
     reports["reports"][0]["annotation_info"]["name"] = REF + "-RS_2026_11"
     with pytest.raises(DataError, match="has no public location"):
         provider.locate_source(source)
@@ -205,7 +205,7 @@ def test_genbank_renewal_uses_exact_versioned_member_under_moved_ftp_directory()
     routes = {parent: index(moved, f"{GEN[:-1]}5_OTHER/"), **catalog(parent + moved, member)}
     provider = ProviderClient(Client(routes))
     source = {"kind": "reference", "provider": "ncbi_genbank", "assembly": GEN, "member": member}
-    assert provider.locate_source(source) == parent + moved + member
+    assert provider.locate_source(source) == LocatedSource(parent + moved + member, checksum=f"md5:{SUM}")
     with pytest.raises(DataError, match="has no public location"):
         provider.locate_source(source | {"member": "elsewhere/chr1.fna.gz"})
 

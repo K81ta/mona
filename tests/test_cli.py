@@ -22,13 +22,13 @@ def project(tmp_path, monkeypatch):
 
 def manifest():
     document = tomllib.loads(MANIFEST.read_text())
-    assert document["version"] == 5
+    assert document["version"] == 6
     return document["input"]
 
 
 def lock_records():
     document = json.loads(LOCK.read_bytes())
-    assert document["lock_version"] == 5
+    assert document["lock_version"] == 6
     return document["files"]
 
 
@@ -46,18 +46,18 @@ def forbidden(*args, **kwargs):
 
 def test_init_creates_only_empty_manifest_in_current_directory(project, monkeypatch, capsys):
     assert cli.main(["init"]) == 0
-    assert MANIFEST.read_bytes() == b"version = 5\ninput = []\n"
+    assert MANIFEST.read_bytes() == b"version = 6\ninput = []\n"
     assert not LOCK.exists()
-    MANIFEST.write_text("version = 5\ninput = [] # notes\n")
+    MANIFEST.write_text("version = 6\ninput = [] # notes\n")
     assert cli.main(["init"]) == 0
     assert "already exists" in capsys.readouterr().err
-    assert MANIFEST.read_text() == "version = 5\ninput = [] # notes\n"
+    assert MANIFEST.read_text() == "version = 6\ninput = [] # notes\n"
     nested = project / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
     assert cli.main(["init"]) == 0
     assert manifest() == []
-    assert (project / MANIFEST).read_text() == "version = 5\ninput = [] # notes\n"
+    assert (project / MANIFEST).read_text() == "version = 6\ninput = [] # notes\n"
 
 
 def test_add_local_bootstraps_project_before_files_exist_then_reuses_input(project, monkeypatch, capsys):
@@ -86,10 +86,10 @@ def test_add_local_bootstraps_project_before_files_exist_then_reuses_input(proje
     '[[input]] # list notes\nout = "sample"\nsource = {kind = "local"}\n',
 ])
 def test_add_preserves_handwritten_manifest_comments(initial):
-    MANIFEST.write_text("version = 5 # schema notes\n" + initial)
+    MANIFEST.write_text("version = 6 # schema notes\n" + initial)
     assert cli.main(["add", "local", "new"]) == 0
     assert manifest()[-1] == {"out": "new", "source": {"kind": "local"}}
-    assert "version = 5 # schema notes" in MANIFEST.read_text()
+    assert "version = 6 # schema notes" in MANIFEST.read_text()
     assert "# list notes" in MANIFEST.read_text()
 
 
@@ -99,7 +99,7 @@ def test_add_preserves_handwritten_manifest_comments(initial):
     '[[input]]\nout = "sample"\n[input.source]\nkind = "url" # notes\nurl = "https://example.org/input.txt"\n',
 ])
 def test_add_replace_previews_both_edits_and_preserves_comments(initial, monkeypatch, capsys):
-    before = "version = 5\n" + initial
+    before = "version = 6\n" + initial
     MANIFEST.write_text(before)
     Path("sample").write_bytes(b"unchanged")
     LOCK.write_bytes(b"never read")
@@ -121,6 +121,26 @@ def test_add_replace_previews_both_edits_and_preserves_comments(initial, monkeyp
     assert LOCK.read_bytes() == b"never read"
     assert Path("sample").read_bytes() == b"unchanged"
     assert not Path("other").exists()
+
+
+def test_add_replace_emits_canonical_zenodo_fields_and_preserves_annotated_values(monkeypatch):
+    MANIFEST.write_text('''version = 6
+[[input]]
+out = "sample"
+[input.source] # source notes
+member = "data.txt" # member notes
+kind = "reads" # kind notes
+archive = "ena"
+run = "SRR1"
+distribution = "submitted"
+''')
+    source = {"kind": "zenodo", "record": "1256592", "member": "data.txt"}
+    monkeypatch.setattr(cli.providers.ProviderClient, "resolve", lambda *args: {"files": [source]})
+    assert cli.main(["add", "--replace", "zenodo", "1256592", "--out", "sample"]) == 0
+    assert manifest() == [{"out": "sample", "source": source}]
+    assert MANIFEST.read_text().split("[input.source]", 1)[1] == (
+        ' # source notes\nkind = "zenodo" # kind notes\nrecord = "1256592"\nmember = "data.txt" # member notes\n'
+    )
 
 
 def test_add_dry_run_uses_the_overridden_root_without_bootstrapping_it(project, monkeypatch, capsys):
@@ -173,13 +193,23 @@ def test_add_validates_the_whole_batch_and_does_not_read_lock(monkeypatch, capsy
 
 
 def test_add_manifest_schema_error_stops_before_metadata(monkeypatch, capsys):
-    before = b'version = 5\n[[input]]\nout = "a"\nsource = {kind = "local", checksum = "unknown"}\n'
+    before = b'version = 6\n[[input]]\nout = "a"\nsource = {kind = "local", checksum = "unknown"}\n'
     MANIFEST.write_bytes(before)
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
     assert cli.main(["add", "reads", "SRR1039508"]) == 2
     assert "unknown keys: checksum" in capsys.readouterr().err
     assert MANIFEST.read_bytes() == before
     assert not LOCK.exists()
+
+
+def test_add_url_rejects_ncbi_redirect_paths_without_echoing_them(capsys):
+    url = "https://locate.ncbi.nlm.nih.gov/sdlr/temporary-credential"
+    assert cli.main(["add", "url", url]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "shareable" in captured.err
+    assert "temporary-credential" not in captured.err
+    assert not MANIFEST.exists()
 
 
 def test_add_reads_expands_archive_metadata_with_optional_placement(monkeypatch, capsys):
@@ -240,8 +270,8 @@ def test_lock_is_deterministic_offline_and_retains_previous_lock_on_failure(monk
     LOCK.write_bytes(b"obsolete lock syntax")
     assert cli.main(["lock"]) == 0
     assert list(lock_records()) == ["a.txt", "z.txt"]
-    assert lock_records()["a.txt"] == {"source": {"kind": "local"}, "size_bytes": 0, "sha256": digest(b"")}
-    assert lock_records()["z.txt"] == {"source": source_url(), "size_bytes": 19, "sha256": digest(b"file placed by hand")}
+    assert lock_records()["a.txt"] == {"size_bytes": 0, "sha256": digest(b"")}
+    assert lock_records()["z.txt"] == {"size_bytes": 19, "sha256": digest(b"file placed by hand")}
     assert capsys.readouterr().out.endswith(f"out\tsize_bytes\tsha256\na.txt\t0\t{digest(b'')}\nz.txt\t19\t{digest(b'file placed by hand')}\n")
     before = LOCK.read_bytes()
     header, *blocks = MANIFEST.read_text().split("[[input]]\n")
@@ -266,9 +296,11 @@ def test_selective_lock_rejects_collisions_with_carried_records_before_measureme
     Path("a/nested").write_bytes(b"new")
     measure = cli.fetcher.measure
     monkeypatch.setattr(cli.fetcher, "measure", forbidden)
-    assert cli.main(["lock", "a/nested"]) == 2
-    assert "destination path collision" in capsys.readouterr().err
-    assert LOCK.read_bytes() == before
+    monkeypatch.setattr(cli.fetcher, "lock_fetch", forbidden)
+    for flags in ([], ["--fetch"]):
+        assert cli.main(["lock", *flags, "a/nested"]) == 2
+        assert "destination path collision" in capsys.readouterr().err
+        assert LOCK.read_bytes() == before
     assert cli.main(["lock", "--prune"]) == 0
     monkeypatch.setattr(cli.fetcher, "measure", measure)
     assert cli.main(["lock", "a/nested"]) == 0
@@ -281,7 +313,7 @@ def test_selective_lock_preflights_a_symlink_alias_to_a_carried_record(monkeypat
     Path("original").write_bytes(b"data")
     assert cli.main(["lock"]) == 0
     before = LOCK.read_bytes()
-    MANIFEST.write_text('version = 5\ninput = [{out = "alias", source = {kind = "local"}}]\n')
+    MANIFEST.write_text('version = 6\ninput = [{out = "alias", source = {kind = "local"}}]\n')
     Path("alias").symlink_to("original")
     monkeypatch.setattr(cli.fetcher, "measure", forbidden)
     assert cli.main(["lock", "alias"]) == 2
@@ -292,14 +324,14 @@ def test_selective_lock_preflights_a_symlink_alias_to_a_carried_record(monkeypat
     assert lock_records() == {}
 
 
-def test_lock_prune_removes_all_undeclared_records_and_keeps_surviving_sources(monkeypatch, capsys):
+def test_lock_prune_removes_all_undeclared_records_and_keeps_surviving_digests(monkeypatch, capsys):
     assert cli.main(["add", "local", "a", "b", "c"]) == 0
     for out in ("a", "b", "c"):
         Path(out).write_bytes(out.encode())
     assert cli.main(["lock"]) == 0
     original = lock_records()
     MANIFEST.write_text(
-        'version = 5\ninput = [{out = "a", source = {kind = "url", url = "https://example.org/input.txt"}}]\n'
+        'version = 6\ninput = [{out = "a", source = {kind = "url", url = "https://example.org/input.txt"}}]\n'
     )
     Path("a").unlink()
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
@@ -312,7 +344,7 @@ def test_lock_prune_removes_all_undeclared_records_and_keeps_surviving_sources(m
     assert Path("b").read_bytes() == b"b"
     assert Path("c").read_bytes() == b"c"
     assert cli.main(["status", "a"]) == 0
-    assert capsys.readouterr().out == "out\tstatus\na\tsource-changed\n"
+    assert capsys.readouterr().out == "out\tstatus\na\tlocked\n"
 
 
 @pytest.mark.parametrize("has_lock", [False, True])
@@ -345,7 +377,7 @@ def test_explicit_measurement_or_restore_rejects_an_undeclared_path_before_readi
         Path(out).write_bytes(out.encode())
     assert cli.main(["lock"]) == 0
     previous = LOCK.read_bytes()
-    MANIFEST.write_text('version = 5\ninput = [{out = "a", source = {kind = "local"}}]\n')
+    MANIFEST.write_text('version = 6\ninput = [{out = "a", source = {kind = "local"}}]\n')
     snapshot = cli._snapshot
 
     def read_metadata(path):
@@ -362,7 +394,7 @@ def test_explicit_measurement_or_restore_rejects_an_undeclared_path_before_readi
     assert Path("b").read_bytes() == b"b"
 
 
-def test_status_check_reports_a_missing_lock_even_for_an_empty_manifest(monkeypatch, capsys):
+def test_status_check_distinguishes_a_missing_lock_from_an_empty_lock(monkeypatch, capsys):
     assert cli.main(["init"]) == 0
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
     monkeypatch.setattr(cli.fetcher, "measure", forbidden)
@@ -372,6 +404,9 @@ def test_status_check_reports_a_missing_lock_even_for_an_empty_manifest(monkeypa
     assert cli.main(["status", "--check"]) == 1
     assert capsys.readouterr().out == "out\tstatus\n"
     assert not LOCK.exists()
+    LOCK.write_text(cli.models.serialize_lock({}))
+    assert cli.main(["status", "--check"]) == 0
+    assert capsys.readouterr().out == "out\tstatus\n"
 
 
 def test_fetch_checks_only_requested_outputs_without_reading_lock(monkeypatch, capsys):
@@ -381,10 +416,9 @@ def test_fetch_checks_only_requested_outputs_without_reading_lock(monkeypatch, c
     before = MANIFEST.read_bytes()
     calls = []
 
-    def fetch(root, entries, *, locate, jobs):
+    def fetch(root, entries, *, locate, jobs, retry):
         assert root == Path.cwd() and jobs == 2
         assert entries == {"b": {"kind": "local"}, "c": source_url()}
-        assert locate(entries["c"]) == URL
         calls.append(entries)
         return [{"out": "b", "status": "present"}, {"out": "c", "status": "fetched"}]
 
@@ -400,13 +434,13 @@ def test_fetch_checks_only_requested_outputs_without_reading_lock(monkeypatch, c
     assert LOCK.read_bytes() == b"malformed lock"
 
 
-def test_restore_preflights_full_scope_and_reports_all_changed_fields(monkeypatch, capsys):
+def test_restore_preflights_full_scope_and_reports_all_unmatched_paths(monkeypatch, capsys):
     for out in ("A", "B"):
         assert cli.main(["add", "url", URL, "--out", out]) == 0
         Path(out).write_bytes(out.encode())
     assert cli.main(["lock"]) == 0
     old_lock = LOCK.read_bytes()
-    MANIFEST.write_text('''version = 5
+    MANIFEST.write_text('''version = 6
 [[input]]
 out = "A"
 source = {kind = "url", url = "https://example.org/changed", checksum = "md5:00000000000000000000000000000000"}
@@ -417,12 +451,19 @@ source = {kind = "local"}
     monkeypatch.setattr(cli.fetcher, "restore", forbidden)
     assert cli.main(["restore"]) == 1
     error = capsys.readouterr().err
-    assert "A: locked source differs" in error
-    assert "checksum:" in error
-    assert f"url: '{URL}' -> 'https://example.org/changed'" in error
+    assert "A:" not in error
     assert "B: removed from mona.toml" in error
     assert "C: no locked digest" in error
     assert LOCK.read_bytes() == old_lock
+
+
+@pytest.mark.parametrize("outputs", [[], ["file"]])
+def test_restore_requires_a_lock_file(outputs, monkeypatch, capsys):
+    assert cli.main(["add", "url", URL, "--out", "file"]) == 0
+    monkeypatch.setattr(cli, "MetadataClient", forbidden)
+    monkeypatch.setattr(cli.fetcher, "restore", forbidden)
+    assert cli.main(["restore", *outputs]) == 2
+    assert "missing mona.lock" in capsys.readouterr().err
 
 
 def test_check_is_offline_in_a_lock_only_project(project, monkeypatch, capsys):
@@ -458,10 +499,10 @@ def test_check_is_offline_in_a_lock_only_project(project, monkeypatch, capsys):
     measure = cli.fetcher._measure_final
     calls = []
 
-    def measured(root, final):
+    def measured(root, final, **kwargs):
         assert final == project / "good"
         calls.append(final)
-        return measure(root, final)
+        return measure(root, final, **kwargs)
 
     monkeypatch.setattr(cli.fetcher, "_measure_final", measured)
     assert cli.main(["check", "good", "good"]) == 0
@@ -483,17 +524,29 @@ def test_check_does_not_use_parent_lock_for_nested_project(monkeypatch, capsys):
     assert "missing mona.lock" in capsys.readouterr().err
 
 
-def test_invalid_lock_fails_before_transfer_or_file_check(monkeypatch, capsys):
+@pytest.mark.parametrize(("lock_version", "record", "message"), [
+    (5, {"source": {"kind": "local"}, "size_bytes": 0, "sha256": digest(b"")}, "format 5 is unsupported"),
+    (6, {"source": {"kind": "local"}, "size_bytes": 0, "sha256": digest(b"")}, "unknown keys: source"),
+    (6, {"size_bytes": 0, "sha256": "bad"}, "64 hex digits"),
+])
+def test_invalid_lock_fails_before_transfer_or_file_check(lock_version, record, message, monkeypatch, capsys):
     assert cli.main(["add", "local", "file"]) == 0
-    LOCK.write_text(json.dumps({
-        "lock_version": 5,
-        "files": {"file": {"source": {"kind": "local"}, "size_bytes": 0, "sha256": "bad"}},
-    }))
-    for method in ("restore", "check", "measure"):
-        monkeypatch.setattr(cli.fetcher, method, forbidden)
-    for command in (["restore"], ["check"], ["status"], ["lock", "file"], ["lock", "--prune"]):
-        assert cli.main(command) == 2
-        assert "mona.lock" in capsys.readouterr().err
+    original = json.dumps({"lock_version": lock_version, "files": {"file": record}}).encode()
+    LOCK.write_bytes(original)
+    with monkeypatch.context() as patch:
+        for method in ("restore", "check", "measure", "lock_fetch"):
+            patch.setattr(cli.fetcher, method, forbidden)
+        for command in (["restore"], ["check"], ["status"], ["lock", "file"], ["lock", "--prune"],
+                        ["lock", "--fetch", "file"]):
+            assert cli.main(command) == 2
+            error = capsys.readouterr().err
+            assert "mona.lock" in error and message in error
+            assert LOCK.read_bytes() == original
+
+    if lock_version == 5:
+        Path("file").write_bytes(b"file")
+        assert cli.main(["lock"]) == 0
+        assert lock_records() == {"file": {"size_bytes": 4, "sha256": digest(b"file")}}
 
 
 @pytest.mark.parametrize("flags", [[], ["--dry-run"]])
@@ -558,7 +611,9 @@ def test_version_reports_installed_distribution(flag, capsys):
     assert capsys.readouterr() == (f"mona {version('mona-biodata')}\n", "")
 
 
-@pytest.mark.parametrize("command", [["fetch", "--jobs"], ["restore", "--jobs"], ["search", "reference", "--taxon"]])
+@pytest.mark.parametrize("command", [
+    ["fetch", "--jobs"], ["restore", "--jobs"], ["lock", "--fetch", "--jobs"], ["search", "reference", "--taxon"],
+])
 @pytest.mark.parametrize("value", ["abc", "1.5", "0", "-1"])
 def test_invalid_positive_integer(command, value, capsys):
     with pytest.raises(SystemExit) as exc:
@@ -575,6 +630,10 @@ def test_invalid_positive_integer(command, value, capsys):
     ["check", "--jobs", "2"],
     ["lock", "--prune", "file"],
     ["lock", "file", "--prune"],
+    ["lock", "--fetch", "--prune"],
+    ["lock", "--jobs", "2"],
+    ["fetch", "--lock"],
+    ["restore", "--from-source"],
 ])
 def test_invalid_usage(args):
     with pytest.raises(SystemExit) as exc:
@@ -588,3 +647,17 @@ def test_interrupted_search_returns_130(monkeypatch):
 
     monkeypatch.setattr(cli.providers.ProviderClient, "search_reference", interrupt)
     assert cli.main(["search", "reference"]) == 130
+
+
+def test_interrupted_lock_fetch_returns_130_and_preserves_lock(monkeypatch):
+    assert cli.main(["add", "local", "file"]) == 0
+    Path("file").write_bytes(b"file")
+    assert cli.main(["lock"]) == 0
+    original = LOCK.read_bytes()
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.fetcher, "lock_fetch", interrupt)
+    assert cli.main(["lock", "--fetch"]) == 130
+    assert LOCK.read_bytes() == original

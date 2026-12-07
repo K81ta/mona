@@ -1,11 +1,11 @@
 # Project file schemas
 
-`mona` persists all project state in two versioned files at the project root: `mona.toml` (declared input recipes) and `mona.lock` (measured byte sizes and SHA-256 digests). Both files strictly require **format 5**.
+`mona` persists project metadata in two versioned files at the project root: `mona.toml` (declared input recipes) and `mona.lock` (measured byte sizes and SHA-256 digests). Both files strictly require **format 6**.
 
-## Complete format-5 example
+## Complete format-6 example
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "refs/mt.fa.gz"
@@ -14,17 +14,9 @@ source = { kind = "reference", provider = "ensembl", release = "116", species = 
 
 ```json title="mona.lock"
 {
-  "lock_version": 5,
+  "lock_version": 6,
   "files": {
     "refs/mt.fa.gz": {
-      "source": {
-        "kind": "reference",
-        "provider": "ensembl",
-        "release": "116",
-        "species": "homo_sapiens",
-        "assembly": "GRCh38",
-        "member": "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz"
-      },
       "size_bytes": 5400,
       "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
     }
@@ -35,13 +27,13 @@ source = { kind = "reference", provider = "ensembl", release = "116", species = 
 ??? example "Empty project files (`mona init` / empty `mona lock`)"
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
     input = []
     ```
 
     ```json title="mona.lock"
     {
-      "lock_version": 5,
+      "lock_version": 6,
       "files": {}
     }
     ```
@@ -56,7 +48,7 @@ source = { kind = "reference", provider = "ensembl", release = "116", species = 
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `version` | integer | Yes | Must be integer `5` (not a string or float). |
+| `version` | integer | Yes | Must be integer `6` (not a string or float). |
 | `input` | array of tables | Yes | List of `[[input]]` declarations. Must be `input = []` when empty. |
 
 ### `[[input]]` entry fields
@@ -72,7 +64,7 @@ Each element of `input` represents one file that the analysis opens at `out`:
 
 ## `source` schemas
 
-Every `source` table requires `kind`, which must be `"local"`, `"url"`, `"reads"`, or `"reference"`. Unknown keys, missing required fields, and search/display metadata (such as queries, labels, or resolved mirror URLs) are rejected.
+Every `source` table requires `kind`, which must be `"local"`, `"url"`, `"reads"`, `"reference"`, or `"zenodo"`. Unknown keys, missing required fields, and search/display metadata (such as queries, labels, or resolved mirror URLs) are rejected.
 
 ### `kind = "local"`
 
@@ -83,7 +75,7 @@ Declares a file supplied independently by the researcher at `out`.
 | `kind` | string | Yes | Must be `"local"`. No other keys are allowed. |
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "fastq/sample_R1.fastq.gz"
@@ -101,7 +93,7 @@ Declares one file retrieved from a shareable HTTP, HTTPS, or FTP URL.
 | `checksum` | string | No | Expected transfer digest: `md5:<32 hex>` or `sha256:<64 hex>`, normalized to lowercase. |
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "refs/hg38.chrom.sizes"
@@ -121,7 +113,7 @@ Declares one member file from a public sequencing run at ENA or NCBI. Paired mat
 | `member` | string | Yes | Exact safe relative filename within the run's distribution. |
 
 ```toml title="mona.toml"
-version = 5
+version = 6
 
 [[input]]
 out = "fastq/sample_R1.fastq.gz"
@@ -146,7 +138,7 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
     | `member` | string | Yes | Safe relative member path within the GENCODE release directory. |
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
 
     [[input]]
     out = "refs/annotation.gtf.gz"
@@ -165,7 +157,7 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
     | `member` | string | Yes | Safe relative member path beneath the release directory. |
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
 
     [[input]]
     out = "refs/mt.fa.gz"
@@ -187,7 +179,7 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
     | `member` | string | Yes | Safe relative member path within the integrated build. |
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
 
     [[input]]
     out = "refs/genes.gtf.bgz"
@@ -205,12 +197,30 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
     | `member` | string | Yes | Safe relative member path within the assembly distribution. |
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
 
     [[input]]
     out = "refs/cattle.gtf.gz"
     source = { kind = "reference", provider = "ncbi_refseq", assembly = "GCF_002263795.3", annotation = "GCF_002263795.3-RS_2024_12", member = "GCF_002263795.3_ARS-UCD2.0_genomic.gtf.gz" }
     ```
+
+### `kind = "zenodo"`
+
+Declares one file from a specific published Zenodo record version. `mona add zenodo` resolves a concept DOI to a version-specific record ID before writing the declaration.
+
+| Key | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `kind` | string | Yes | Must be `"zenodo"`. |
+| `record` | string | Yes | Version-specific record ID matching `^[1-9][0-9]*$`. |
+| `member` | string | Yes | Exact safe relative file key in the record, including any spaces or percent signs. |
+
+```toml title="mona.toml"
+version = 6
+
+[[input]]
+out = "data/example.tsv"
+source = { kind = "zenodo", record = "1256592", member = "example.tsv" }
+```
 
 ---
 
@@ -222,16 +232,15 @@ Declares one member file from a versioned reference distribution (`"gencode"`, `
 
 | Key | Type | Required | Description |
 | --- | --- | --- | --- |
-| `lock_version` | integer | Yes | Must be integer `5` (not a string or float). |
+| `lock_version` | integer | Yes | Must be integer `6` (not a string or float). |
 | `files` | object | Yes | Map from each locked `out` path to its record object (`{}` when empty). |
 
 ### Record fields (`files[out]`)
 
-Each record in `files` contains exactly these three keys:
+Each record in `files` contains exactly these two keys. A `source` key or any other unknown key is a schema error (exit `2`).
 
 | Key | Type | Required | Constraints |
 | --- | --- | --- | --- |
-| `source` | object | Yes | Normalized `source` object using the same schema as `mona.toml`. |
 | `size_bytes` | integer | Yes | Nonnegative integer (`>= 0`; booleans rejected). |
 | `sha256` | string | Yes | 64 hexadecimal digits (`^[0-9a-fA-F]{64}$`), serialized in lowercase without a `sha256:` prefix. |
 
@@ -240,18 +249,9 @@ Each record in `files` contains exactly these three keys:
 `mona lock` serializes `mona.lock` deterministically so reordering identical declarations in `mona.toml` produces identical lock bytes:
 
 - Records in `files` are sorted lexicographically by `out`.
-- Record keys follow the fixed order `source`, `size_bytes`, `sha256`.
-- `source` keys follow a fixed canonical order per `kind` and `provider` (`kind`, `url`, `checksum`; `kind`, `archive`, `run`, `distribution`, `member`; `kind`, `provider`, provider-specific fields, `member`).
+- Record keys follow the fixed order `size_bytes`, `sha256`.
 - JSON is formatted with 2-space indentation, `ensure_ascii=False`, `allow_nan=False`, and a single trailing newline.
 - Timestamps, host metadata, machine paths, and transient archive mirror URLs are excluded.
-
-### Source comparison
-
-`mona status` and `mona restore` determine whether `mona.toml` and `mona.lock` agree on an entry by comparing `out` literally and comparing the normalized `source` objects:
-
-- Formatting differences in `mona.toml` (comments, entry ordering, key ordering, inline tables versus `[input.source]` tables) do not affect comparison.
-- Normalized fields (`checksum` lowercase hex and `gencode` `release` casing) compare after normalization.
-- `url` strings are compared literally.
 
 ---
 
@@ -281,11 +281,12 @@ Destination paths (`out`) are additionally checked against the project root and 
 - Scheme must be `http`, `https`, or `ftp`, with a non-empty hostname and non-zero port.
 - Cannot contain userinfo (`user@` or `user:pass@`), URL fragments (`#...`), whitespace, control characters, or backslashes.
 - Query parameter keys (split on `&` or `;`, case-insensitive with `-` normalized to `_`) cannot match credential or signature keys (`access_key`, `access_token`, `accesskey`, `accesstoken`, `apikey`, `api_key`, `auth`, `authorization`, `awsaccesskeyid`, `client_secret`, `credential`, `credentials`, `expires`, `googleaccessid`, `jwt`, `key_pair_id`, `oauth_token`, `password`, `policy`, `refresh_token`, `sas`, `security_token`, `sig`, `signature`, `token`) or start with `x_amz_`, `x_goog_`, or `x_ms_`.
+- NCBI Sequence Data Locator transfer links under `locate.ncbi.nlm.nih.gov/sdlr/` are temporary. Declare the sequencing run with `mona add reads`.
 
 ### Checksum normalization
 
-`source.checksum` (optional on `kind = "url"`) must match `^(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})$` and is normalized to lowercase during registration, manifest parsing, lock serialization, and comparison.
+`source.checksum` (optional on `kind = "url"`) must match `^(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})$` and is normalized to lowercase during registration and manifest parsing.
 
 ### Format compatibility
 
-Format 5 (`version = 5` in `mona.toml`, `"lock_version": 5` in `mona.lock`) is strictly required. When reading either file, `mona` validates the version field and full schema before accessing data files, transferring remote bytes, or writing project metadata, and rejects format 4 and earlier with exit `2`.
+Format 6 (`version = 6` in `mona.toml`, `"lock_version": 6` in `mona.lock`) is strictly required. When reading either file, `mona` validates the version field and full schema and rejects format 5 and earlier with exit `2`. Full `mona lock` rebuilds from a format-6 manifest without reading the previous lock.

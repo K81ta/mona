@@ -22,7 +22,7 @@ import pytest
 R1 = "fastq/sample_R1.fastq.gz"
 R2 = "fastq/sample_R2.fastq.gz"
 PROJECT_FILES = ("mona.toml", "mona.lock")
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Invoke the same entry point as the installed script. Block external network and
 # subprocesses. The ENA override redirects the catalog and sends normalized
@@ -167,6 +167,8 @@ def http_server():
                 self.send_error(404)
                 return
             body = fixture.routes[url.path]
+            if callable(body):
+                body = body()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -190,8 +192,8 @@ def _sha256(payload):
     return hashlib.sha256(payload).hexdigest()
 
 
-def _record(source, payload):
-    return {"source": source, "size_bytes": len(payload), "sha256": _sha256(payload)}
+def _record(payload):
+    return {"size_bytes": len(payload), "sha256": _sha256(payload)}
 
 
 def _lock(project):
@@ -241,7 +243,7 @@ def _url(url, **fields):
     return {"kind": "url", "url": url, **fields}
 
 
-@pytest.mark.parametrize("difference", ["unlocked", "removed", "source-changed"])
+@pytest.mark.parametrize("difference", ["unlocked", "removed"])
 def test_restore_preflights_exactly_the_requested_scope(tmp_path, mona, http_server, difference):
     payloads = {"a": b"locked a", "b": b"locked b"}
     sources = {out: _url(http_server.base + "/" + out) for out in payloads}
@@ -253,13 +255,8 @@ def test_restore_preflights_exactly_the_requested_scope(tmp_path, mona, http_ser
     mona(tmp_path, "lock", offline=True)
     if difference == "unlocked":
         mona(tmp_path, "add", "url", sources["b"]["url"], "--out", "b", offline=True)
-    elif difference == "removed":
-        _write_manifest(tmp_path, [("a", sources["a"])])
     else:
-        mona(
-            tmp_path, "add", "--replace", "url", http_server.base + "/moved-b",
-            "--out", "b", offline=True,
-        )
+        _write_manifest(tmp_path, [("a", sources["a"])])
     for out in payloads:
         (tmp_path / out).unlink(missing_ok=True)
     before = _snapshot(tmp_path)
@@ -278,7 +275,7 @@ def test_restore_preflights_exactly_the_requested_scope(tmp_path, mona, http_ser
     assert not (tmp_path / "b").exists()
     restored = (tmp_path / "a").read_bytes()
     assert restored == payloads["a"]
-    assert _lock(tmp_path)["files"]["a"] == _record(sources["a"], restored)
+    assert _lock(tmp_path)["files"]["a"] == _record(restored)
     assert _snapshot(tmp_path, *PROJECT_FILES) == {path: before[path] for path in PROJECT_FILES}
 
 
@@ -339,7 +336,7 @@ def test_full_rebuild_selective_update_and_pruning_are_deterministic(tmp_path, m
 
     mona(first, "lock", "a", offline=True, forbid_open=("b",))
     a_only = (first / "mona.lock").read_bytes()
-    assert _lock(first)["files"] == {"a": _record(source_a, payloads["a"])}
+    assert _lock(first)["files"] == {"a": _record(payloads["a"])}
     mona(first, "lock", "b", offline=True, forbid_open=("a",))
     mona(second, "lock", "b", offline=True, forbid_open=("a",))
     mona(second, "lock", "a", offline=True, forbid_open=("b",))
@@ -352,7 +349,7 @@ def test_full_rebuild_selective_update_and_pruning_are_deterministic(tmp_path, m
     assert list(lock["files"]) == ["a", "b"]
     assert lock == {
         "lock_version": SCHEMA_VERSION,
-        "files": {"a": _record(source_a, payloads["a"]), "b": _record(source_b, payloads["b"])},
+        "files": {"a": _record(payloads["a"]), "b": _record(payloads["b"])},
     }
 
     _write_manifest(first, [("a", source_a)])
@@ -378,29 +375,28 @@ def test_full_rebuild_selective_update_and_pruning_are_deterministic(tmp_path, m
     assert not http_server.counts
 
 
-def test_publish_locked_local_file_and_restore_from_outside_project(tmp_path, mona, http_server):
+@pytest.mark.parametrize("published", [b"abc", b"xyz"], ids=["matching", "same-size-mismatch"])
+def test_publish_locked_local_file_and_restore_from_outside_project(tmp_path, mona, http_server, published):
     author, reader, scratch = (tmp_path / name for name in ("author", "reader", "scratch"))
     for directory in (author, reader, scratch):
         directory.mkdir()
     path, data_url = "data/sample.txt", "/published.txt"
     url = http_server.base + data_url
     payload = b"abc"
-    http_server.routes[data_url] = payload
+    http_server.routes[data_url] = published
     _put(author, path, payload)
     mona(author, "add", "local", path, offline=True)
     mona(author, "lock", path, offline=True)
     original = _lock(author)["files"][path]
-    assert original == _record({"kind": "local"}, payload)
+    assert original == _record(payload)
     before = _snapshot(author, "mona.lock", path)
 
     mona(author, "add", "--replace", "url", url, "--out", path, offline=True, forbid_open=(path,))
     assert _manifest(author) == {"version": SCHEMA_VERSION, "input": [{"out": path, "source": _url(url)}]}
-    status = mona(author, "status", path, offline=True, forbid_open=(path,))
-    assert _statuses(status) == [(path, "source-changed")]
+    status = mona(author, "status", "--check", path, offline=True, forbid_open=(path,))
+    assert _statuses(status) == [(path, "locked")]
     assert _snapshot(author, "mona.lock", path) == before
 
-    mona(author, "lock", path, offline=True)
-    assert _lock(author)["files"][path] == {**original, "source": _url(url)}
     assert not http_server.counts
 
     locked_author = _snapshot(author)
@@ -408,15 +404,75 @@ def test_publish_locked_local_file_and_restore_from_outside_project(tmp_path, mo
         shutil.copy2(author / filename, reader / filename)
     assert not (reader / path).exists()
     reader_before = _snapshot(reader, *PROJECT_FILES)
-    mona(scratch, "--project", str(reader), "restore", path)
+    matches = published == payload
+    result = mona(scratch, "--project", str(reader), "restore", path, code=0 if matches else 1)
     assert http_server.requests == [("GET", data_url, {})]
-    restored = (reader / path).read_bytes()
-    assert restored == payload
-    assert len(restored) == original["size_bytes"]
-    assert _sha256(restored) == original["sha256"]
+    if matches:
+        restored = (reader / path).read_bytes()
+        assert restored == payload
+        assert _record(restored) == original
+    else:
+        assert path in result.stderr
+        assert original["sha256"] in result.stderr and _sha256(published) in result.stderr
+        assert not (reader / path).exists()
+        assert not list(reader.rglob(".mona-stage-*"))
     assert _snapshot(reader, *PROJECT_FILES) == reader_before
     assert _snapshot(author) == locked_author
     assert not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("edited_file", PROJECT_FILES)
+def test_lock_fetch_preserves_external_project_edit_during_transfer(tmp_path, mona, http_server, edited_file):
+    route, out = "/sample", "sample"
+    url = http_server.base + route
+    mona(tmp_path, "add", "url", url, "--out", out, offline=True)
+    _put(tmp_path, out, b"original bytes")
+    mona(tmp_path, "lock", offline=True)
+    (tmp_path / out).unlink()
+    before = {path: (tmp_path / path).read_bytes() for path in PROJECT_FILES}
+    edited = before[edited_file] + b"\n"
+
+    def edit_then_respond():
+        (tmp_path / edited_file).write_bytes(edited)
+        return b"newly published bytes"
+
+    http_server.routes[route] = edit_then_respond
+    result = mona(tmp_path, "lock", "--fetch", "--jobs", "2", code=1)
+    assert "project files changed during the command" in result.stderr
+    assert http_server.counts == {route: 1}
+    assert (tmp_path / out).read_bytes() == b"newly published bytes"
+    assert not list(tmp_path.glob(".mona*"))
+    assert {path: (tmp_path / path).read_bytes() for path in PROJECT_FILES} == {**before, edited_file: edited}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating symlinks on Windows may require elevated privileges")
+@pytest.mark.parametrize("selective", [False, True], ids=["full", "selective"])
+def test_lock_fetch_preserves_an_externally_edited_lock_symlink_target(tmp_path, mona, http_server, selective):
+    route, out = "/sample", "sample"
+    mona(tmp_path, "add", "url", http_server.base + route, "--out", out, offline=True)
+    _put(tmp_path, out, b"original bytes")
+    mona(tmp_path, "lock", offline=True)
+    (tmp_path / out).unlink()
+    lock = tmp_path / "mona.lock"
+    target = tmp_path / "lock-target.json"
+    lock.rename(target)
+    lock.symlink_to(target.name)
+    edited = b"\n" + target.read_bytes()
+
+    def edit_then_respond():
+        target.write_bytes(edited)
+        return b"updated bytes"
+
+    http_server.routes[route] = edit_then_respond
+    options = {"forbid_open": (lock.name, target.name)} if not selective else {}
+    args = [out] if selective else []
+    result = mona(tmp_path, "lock", "--fetch", *args, code=1, **options)
+    assert "project files changed during the command" in result.stderr
+    assert http_server.counts == {route: 1}
+    assert lock.readlink() == Path(target.name)
+    assert target.read_bytes() == edited
+    assert (tmp_path / out).read_bytes() == b"updated bytes"
+    assert not list(tmp_path.glob(".mona*"))
 
 
 def test_unknown_selection_precedes_opening_data_on_first_lock(tmp_path, mona):
@@ -477,9 +533,9 @@ def test_selective_lock_preserves_unselected_records_and_metadata_differences(tm
     _put(tmp_path, "a", b"updated a")
 
     mona(tmp_path, "lock", "a", "a", offline=True, forbid_open=("b", "c", "d"))
-    assert _lock(tmp_path)["files"] == {**original, "a": _record(local, b"updated a")}
+    assert _lock(tmp_path)["files"] == {**original, "a": _record(b"updated a")}
     before = _snapshot(tmp_path)
-    expected = [("a", "locked"), ("b", "source-changed"), ("c", "removed"), ("d", "unlocked")]
+    expected = [("a", "locked"), ("b", "locked"), ("c", "removed"), ("d", "unlocked")]
     assert _statuses(mona(tmp_path, "status", offline=True, forbid_open=("a",))) == expected
     assert _statuses(mona(tmp_path, "status", "--check", code=1, offline=True, forbid_open=("a",))) == expected
     assert _statuses(mona(tmp_path, "status", "--check", "a", "a", offline=True, forbid_open=("a",))) == [
@@ -538,7 +594,7 @@ def test_prune_removes_only_lock_only_records(tmp_path, mona):
 
     assert _lock(tmp_path)["files"] == {out: original[out] for out in ("a", "b")}
     assert _statuses(mona(tmp_path, "status", offline=True, forbid_open=datasets)) == [
-        ("a", "locked"), ("b", "source-changed"), ("d", "unlocked"),
+        ("a", "locked"), ("b", "locked"), ("d", "unlocked"),
     ]
     assert _snapshot(tmp_path, "mona.toml", *datasets) == before
 
@@ -578,20 +634,26 @@ def test_restore_verifies_and_resolves_exact_read_members(tmp_path, mona, http_s
         assert all(query.get("accession") == [run] for query in queries)
         http_server.requests.clear()
 
+    mona(author, "add", "local", *outs, offline=True)
+    for out, payload in zip(outs, original):
+        _put(author, out, payload)
+    mona(author, "lock", offline=True)
+    lock_before = _snapshot(author, "mona.lock")
+
     publish_report(*route)
-    mona(author, "add", "reads", run, "--out-dir", "fastq", ena_url=ena_url)
+    mona(author, "add", "--replace", "reads", run, "--out-dir", "fastq", ena_url=ena_url)
     assert_exact_transfers()
     assert _manifest(author) == {
         "version": SCHEMA_VERSION,
         "input": [{"out": out, "source": source} for out, source in zip(outs, sources)],
     }
-    assert {p.name for p in author.iterdir()} == {"mona.toml"}
-    for out, payload in zip(outs, original):
-        _put(author, out, payload)
-    mona(author, "lock", offline=True)
+    assert _statuses(mona(author, "status", "--check", offline=True, forbid_open=outs)) == [
+        (out, "locked") for out in outs
+    ]
+    assert _snapshot(author, "mona.lock") == lock_before
     assert _lock(author) == {
         "lock_version": SCHEMA_VERSION,
-        "files": {out: _record(source, payload) for out, source, payload in zip(outs, sources, original)},
+        "files": {out: _record(payload) for out, payload in zip(outs, original)},
     }
     assert not http_server.counts
 
@@ -636,10 +698,10 @@ def test_restore_verifies_and_resolves_exact_read_members(tmp_path, mona, http_s
     assert {p.relative_to(reader).as_posix() for p in reader.rglob("*") if p.is_file()} == {
         *PROJECT_FILES, *outs,
     }
-    for out, source, original_bytes in zip(outs, sources, original):
+    for out, original_bytes in zip(outs, original):
         restored = (reader / out).read_bytes()
         assert restored == original_bytes
-        assert _lock(reader)["files"][out] == _record(source, restored)
+        assert _lock(reader)["files"][out] == _record(restored)
 
     # Read only the lock and local files during the offline check.
     (reader / "mona.toml").unlink()
@@ -684,14 +746,18 @@ def test_fetch_validates_new_url_bytes_and_ignores_the_lock(tmp_path, mona, http
     mona(tmp_path, "lock", offline=True)
     assert _lock(tmp_path) == {
         "lock_version": SCHEMA_VERSION,
-        "files": {out: _record(_url(url, checksum=checksum), payload)},
+        "files": {out: _record(payload)},
     }
 
-    # Changing only the declared checksum changes the logical source.
+    # Restore verifies the lock even if the manifest's acquisition checksum differs.
     _write_manifest(tmp_path, [(out, _url(url, checksum="md5:" + "0" * 32))])
-    stale_before = _snapshot(tmp_path)
-    assert out in mona(tmp_path, "restore", code=1, offline=True, forbid_open=(out,)).stderr
-    assert _snapshot(tmp_path) == stale_before
+    (tmp_path / out).unlink()
+    http_server.requests.clear()
+    before = _snapshot(tmp_path, *PROJECT_FILES)
+    assert _statuses(mona(tmp_path, "restore")) == [(out, "restored")]
+    assert http_server.counts == {route: 1}
+    assert (tmp_path / out).read_bytes() == payload
+    assert _snapshot(tmp_path, *PROJECT_FILES) == before
 
 
 def test_restore_reuses_matching_data_preserves_conflicts_and_rejects_unknown_paths(tmp_path, mona, http_server):

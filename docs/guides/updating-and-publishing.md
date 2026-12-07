@@ -27,8 +27,7 @@ refs/mt.fa.gz	unlocked
 </div>
 
 ```sh
-mona fetch refs/mt.fa.gz
-mona lock refs/mt.fa.gz
+mona lock --fetch refs/mt.fa.gz
 ```
 
 Passing explicit `OUT` arguments to `mona lock` hashes only the named paths and updates their records while carrying every unselected record forward—even if unselected files are absent on disk.
@@ -52,11 +51,11 @@ mona lock --prune
 
 ## Publish local files without changing pipeline paths
 
-Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zero edits, switch each `source` from `local` to its public archive location, and verify byte-for-byte identity against the original files.
+Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zero edits. Switch each `source` from `local` to its public archive location, then use the original `mona.lock` to verify the published bytes.
 
 === "Single file (add --replace)"
 
-    Update a single-file `out` (a direct URL or one-file reference) with `mona add --replace` (preview with `mona add --dry-run --replace url ...`), re-lock the original file on disk, then verify the published source in a clean directory:
+    Update a single-file `out` (a direct URL, one-file reference, or one Zenodo file) with `mona add --replace` (preview with `mona add --dry-run --replace url ...`), then verify the published source in a clean directory:
 
     ```sh
     mona add --replace url \
@@ -64,9 +63,7 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
       --checksum md5:c42e9f75fff906c6a7143cb2fac86602 \
       --out refs/hg38.chrom.sizes
 
-    mona lock refs/hg38.chrom.sizes
-
-    # In a clean directory containing mona.toml and mona.lock without refs/hg38.chrom.sizes:
+    # After copying the updated mona.toml and original mona.lock into an empty directory:
     mona --project /path/to/clean-dir restore refs/hg38.chrom.sizes
     ```
 
@@ -75,7 +72,7 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
     Because `mona add reads` places files under `DIR/RUN/MEMBER`, keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by looking up the run with `mona search reads SRR1039509 --distribution submitted` and editing each `source` in `mona.toml`:
 
     ```toml title="mona.toml"
-    version = 5
+    version = 6
 
     [[input]]
     out = "fastq/sample_R1.fastq.gz"
@@ -86,12 +83,9 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
     source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
     ```
 
-    With the original FASTQs still on disk, re-lock both paths and verify against the archive in a clean directory:
+    Copy the updated `mona.toml` and the original `mona.lock` into an empty directory, then verify both files against the archive:
 
     ```sh
-    mona lock fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
-
-    # In a clean directory containing mona.toml and mona.lock without the FASTQs:
     mona --project /path/to/clean-dir restore \
       fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
     ```
@@ -104,11 +98,10 @@ Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zer
 
 ## Adopt replacement bytes in a new revision
 
-Update the `source` in `mona.toml` (`mona add --replace` or direct edit), move or remove the existing file at `OUT` (since `mona fetch` skips files already on disk), then fetch and lock the replacement:
+Update the `source` in `mona.toml` (`mona add --replace` or direct edit), move or remove the existing file at `OUT` (since `mona lock --fetch` reads files already on disk), then fetch and lock the replacement:
 
 ```sh
-mona fetch refs/mt.fa.gz
-mona lock refs/mt.fa.gz
+mona lock --fetch refs/mt.fa.gz
 ```
 
 For more on configuring reads, references, and direct URLs, see [Sequencing reads](sequencing-reads.md), [References and annotations](reference-data.md), and [Local files and direct URLs](local-and-urls.md). Once your changes are locked, verify reproduction with [Restoring and verifying](restoring-and-verifying.md).
