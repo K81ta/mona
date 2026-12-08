@@ -712,7 +712,7 @@ def test_failed_lock_replacement_retains_previous_records(monkeypatch, capsys):
     before = LOCK.read_bytes()
     Path("file").write_bytes(b"new bytes")
 
-    def fail(staged, final):
+    def fail(staged, final, *, src_dir_fd):
         assert final.name == "mona.lock"
         raise OSError("disk error")
 

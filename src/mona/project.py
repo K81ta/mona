@@ -2,11 +2,9 @@
 
 import os
 import stat
-import tempfile
-from contextlib import ExitStack
-from pathlib import Path
 
 from .models import DataError
+from .staging import at, stage_file
 
 
 def snapshot(path):
@@ -35,15 +33,15 @@ def lock_fingerprint(path):
 
 
 def commit(path, content, *, unchanged):
-    with ExitStack() as stack:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
-            staged = Path(temp.name)
-            stack.callback(staged.unlink, missing_ok=True)
-            temp.write(content.encode("utf-8"))
-            temp.flush()
-            os.fsync(temp.fileno())
+    with stage_file(path.parent, prefix=f".{path.name}.") as staged:
+        staged.stream.write(content.encode("utf-8"))
+        staged.stream.flush()
+        os.fsync(staged.stream.fileno())
+        mode = None
         if (info := _fingerprint(path)) is not None and stat.S_ISREG(info[2]):
-            staged.chmod(stat.S_IMODE(info[2]))
+            mode = stat.S_IMODE(info[2])
+        staged.finish(mode)
         if not unchanged():
             raise DataError("project files changed during the command; retry")
-        os.replace(staged, path)
+        source, source_dir = at(staged.directory, staged.name)
+        os.replace(source, path, src_dir_fd=source_dir)

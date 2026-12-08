@@ -5,7 +5,6 @@ import ftplib
 import hashlib
 import os
 import re
-import secrets
 import stat
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -21,6 +20,8 @@ from .http import HTTP_TIMEOUT, RETRIES, RETRYABLE_STATUS, TRANSIENT_ERRORS, Ret
 from .models import DataError, SpecError
 from .providers import LocatedSource
 from .providers.zenodo import ZenodoError
+from .staging import StagedFile, stage_file
+from .staging import at as _at
 
 _CHUNK = 1024 * 1024
 _TIMEOUT = 30
@@ -95,53 +96,106 @@ def project_lock(project, *, write=True):
         os.close(fd)
 
 
-@contextmanager
-def _directory(project, directory, *, create=False, nearest=False):
-    """Open a directory below the project without following replacement symlinks."""
-    parts = directory.relative_to(project).parts
+def _open_directory(directory, name="."):
+    path, dir_fd = _at(directory, name)
     if os.name == "nt":
-        current = project
-        for part in parts:
-            child = current / part
-            if create:
-                child.mkdir(exist_ok=True)
-            try:
-                mode = child.lstat().st_mode
-            except FileNotFoundError:
-                if nearest:
-                    break
-                raise
-            if not stat.S_ISDIR(mode):
-                raise OSError(errno.ENOTDIR, "Not a directory", child)
-            current = child
-        yield current
-        return
-
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise OSError(errno.ENOTDIR, "Not a directory", path)
+        return path
     flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(project, flags)
+    return os.open(path, flags, dir_fd=dir_fd)
+
+
+def _close_directory(directory):
+    if isinstance(directory, int):
+        os.close(directory)
+
+
+def _directory_identity(directory):
+    info = os.fstat(directory) if isinstance(directory, int) else directory.stat()
+    return info.st_dev, info.st_ino
+
+
+def _directory_entry_identity(path, dir_fd):
+    info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    if stat.S_ISDIR(info.st_mode):
+        return info.st_dev, info.st_ino
+    return None
+
+
+def _remove_created_directories(created):
+    for path, dir_fd, identity in reversed(created):
+        try:
+            if _directory_entry_identity(path, dir_fd) == identity:
+                os.rmdir(path, dir_fd=dir_fd)
+        except OSError:
+            # A directory with another worker's files cannot be removed.
+            # Preserve the original error if cleanup is no longer possible.
+            pass
+
+
+@contextmanager
+def _walk_directories(project, directory, *, nearest=False, create=False):
+    """Open the directory and track the last ancestor this walk did not create."""
+    parts = directory.relative_to(project).parts
+    current = _open_directory(project)
+    created = []
+    retained = []
     try:
-        for part in parts:
+        depth = 0
+        existing = _directory_identity(current) if create else None
+        current_was_created = False
+        for level, part in enumerate(parts, start=1):
+            created_identity = None
             try:
-                child = os.open(part, flags, dir_fd=fd)
+                child = _open_directory(current, part)
             except FileNotFoundError:
                 if nearest:
                     break
                 if not create:
                     raise
+                path, dir_fd = _at(current, part)
                 try:
-                    os.mkdir(part, dir_fd=fd)
+                    os.mkdir(path, dir_fd=dir_fd)
                 except FileExistsError:
                     pass
-                child = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        yield fd
+                else:
+                    created_identity = _directory_entry_identity(path, dir_fd)
+                    if created_identity is None:
+                        raise DataError("Destination directory changed during publication")
+                    created.append((path, dir_fd, created_identity))
+                child = _open_directory(current, part)
+            parent, current = current, child
+            if current_was_created or created_identity is not None:
+                # Pin new directories and their parents until publication or rollback.
+                retained.append(parent)
+            else:
+                _close_directory(parent)
+            current_was_created = created_identity is not None
+            if current_was_created:
+                if _directory_identity(current) != created_identity:
+                    raise DataError("Destination directory changed during publication")
+            else:
+                depth = level
+                if create:
+                    existing = _directory_identity(current)
+        if nearest:
+            existing = _directory_identity(current)
+        yield current, (depth, existing)
+    except BaseException:
+        _remove_created_directories(created)
+        raise
     finally:
-        os.close(fd)
+        _close_directory(current)
+        for parent in reversed(retained):
+            _close_directory(parent)
 
 
-def _at(directory, name):
-    return (name, directory) if isinstance(directory, int) else (directory / name, None)
+@contextmanager
+def _directory(project, directory):
+    """Open a directory below the project without following replacement symlinks."""
+    with _walk_directories(project, directory) as (parent, _):
+        yield parent
 
 
 @contextmanager
@@ -475,22 +529,39 @@ def _verify_checksum(measured, checksum, *, transfer=False):
         raise DataError(f"{prefix}: expected {checksum}, measured {actual}")
 
 
-@contextmanager
 def _stage(directory):
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    while True:
-        name = models.DATA_STAGE_PREFIX + secrets.token_hex(16)
-        path, dir_fd = _at(directory, name)
-        try:
-            fd = os.open(path, flags, 0o600, dir_fd=dir_fd)
-        except FileExistsError:
-            continue
-        break
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            yield name, stream
-    finally:
-        os.unlink(path, dir_fd=dir_fd)
+    return stage_file(directory, models.DATA_STAGE_PREFIX)
+
+
+@dataclass(frozen=True)
+class _DestinationStage:
+    file: StagedFile
+    ancestor: tuple[int, tuple[int, int]]
+
+    @property
+    def stream(self):
+        return self.file.stream
+
+
+@contextmanager
+def _stage_destination(project, final):
+    # Wait for verification before creating missing destination directories.
+    with _walk_directories(project, final.parent, nearest=True) as (parent, ancestor), _stage(parent) as staged:
+        yield _DestinationStage(staged, ancestor)
+
+
+@contextmanager
+def _publication_stage(parent, inherited_from, stage, stop):
+    if inherited_from == stage.ancestor:
+        yield stage.file
+        return
+    # A different parent may have different creation permissions or be on a different filesystem.
+    with _stage(parent) as replacement:
+        stage.stream.seek(0)
+        while chunk := stage.stream.read(_CHUNK):
+            _ensure_running(stop)
+            replacement.stream.write(chunk)
+        yield replacement
 
 
 def _link(source, source_parent, target, target_parent):
@@ -508,13 +579,16 @@ class _FileResult:
     published: bool = False
 
 
-def _publish(project, out, final, stage, staging_parent, identity, stop):
+def _publish(project, out, final, stage, identity, stop):
+    _ensure_running(stop)
     if models.project_path(project, out) != final:
         raise DataError("Destination path changed during transfer")
-    with _directory(project, final.parent, create=True) as parent:
+    with (_walk_directories(project, final.parent, create=True) as (parent, inherited_from),
+          _publication_stage(parent, inherited_from, stage, stop) as staged):
         _ensure_running(stop)
+        staged.finish()
         try:
-            _link(stage, staging_parent, final.name, parent)
+            _link(staged.name, staged.directory, final.name, parent)
         except FileExistsError:
             existing = _read(parent, final.name, stop=stop)
             _verify_identity(existing, identity, existing=True)
@@ -548,13 +622,9 @@ def _inspect(project, final, source, expected, stop):
 def _download(project, out, final, source, expected, locate, stop, retry):
     if models.project_path(project, out) != final:
         raise DataError("Destination path changed before transfer")
-    # Stage in the deepest existing destination directory. For nested missing
-    # directories, wait for a verified transfer before creating the rest.
-    with _directory(project, final.parent, nearest=True) as parent, _stage(parent) as (stage, stream):
-        identity = _retrieve(source, locate, stop, expected=expected, stream=stream, retry=retry)
-        stream.close()
-        _ensure_running(stop)
-        return _publish(project, out, final, stage, parent, identity, stop)
+    with _stage_destination(project, final) as stage:
+        identity = _retrieve(source, locate, stop, expected=expected, stream=stage.stream, retry=retry)
+        return _publish(project, out, final, stage, identity, stop)
 
 
 def _parallel(items, action, jobs, retry):
