@@ -141,11 +141,6 @@ def search_reference(client, spec, query=None):
     return sorted(rows, key=lambda row: (row["provider"], row["unit"], row["relative_path"]))
 
 
-def _distribution_label(row):
-    fields = [row[key] for key in ("provider", "species", "assembly", "release", "annotation") if row.get(key)]
-    return " / ".join(map(str, fields)) + f" [{row['unit']}]"
-
-
 def _reference_source(row):
     provider = row["provider"]
     source = {"kind": "reference", "provider": provider}
@@ -163,28 +158,6 @@ def _reference_source(row):
         if row.get("annotation"):
             source["annotation"] = row["annotation"]
     return dict(source, member=safe_relative(row["relative_path"]))
-
-
-def resolve_reference(client, name, spec):
-    rows = search_reference(client, spec)
-    patterns = spec.get("files", [])
-    if not rows:
-        if patterns:
-            raise SpecError(f"{name}: no official file matches {', '.join(map(repr, patterns))}")
-        raise SpecError(f"{name}: no reference files match the declaration")
-    units = {(row["provider"], row["unit"]): row for row in rows}
-    if len(units) != 1:
-        listing = "\n".join(f"  {_distribution_label(row)}" for row in units.values())
-        raise SpecError(f"{name}: matched {len(units)} distributions; narrow the reference filters\n{listing}")
-    missing = [glob for glob in patterns if not any(_matches_pattern(row, glob) for row in rows)]
-    if missing:
-        raise SpecError(f"{name}: no official file matches {', '.join(map(repr, missing))}")
-    by_member = {}
-    for row in rows:
-        member = safe_relative(row["relative_path"])
-        if by_member.setdefault(member, row) != row:
-            raise DataError(f"{name}: conflicting catalogue entries for {member}")
-    return {"files": [_reference_source(row) for row in by_member.values()]}
 
 
 def inventory_member_location(client, checksum_url, inventory_member, *, bsd=False, algorithm="md5", unavailable=None):
@@ -209,23 +182,6 @@ class ProviderClient:
 
         self.metadata = metadata_client
         self._zenodo = PinnedRecords(metadata_client)
-
-    def resolve(self, category, name, spec):
-        from . import zenodo
-        from .reads import resolve_reads
-
-        if category == "reference":
-            return resolve_reference(self.metadata, name, spec)
-        if category == "reads":
-            return resolve_reads(self.metadata, name, spec)
-        if category == "zenodo":
-            return zenodo.resolve(self.metadata, spec)
-        raise SpecError(f"{name}: no archive provider for {category}")
-
-    def search_reference(self, spec, query=None):
-        columns = ("provider", "species", "taxon", "assembly", "release", "annotation", "format")
-        return [dict({key: row.get(key) for key in columns}, file=row["relative_path"])
-                for row in search_reference(self.metadata, spec, query)]
 
     def reference_inventory(self, spec, *, diagnostic):
         """Retain the inventory identity used to construct reproducible sources."""

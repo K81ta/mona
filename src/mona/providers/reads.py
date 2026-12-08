@@ -550,18 +550,6 @@ def search_reads(client, accession, distribution=None, *, diagnostic=None):
     return sorted(rows, key=lambda row: row["run"]), diagnostics, bool(diagnostics)
 
 
-def resolve_reads(client, _name, spec):
-    distribution = _distribution_name(spec.get("distribution"))
-    available, _, errors = _discover(client, spec["accession"], distribution)
-    if errors:
-        raise SpecError("\n".join(errors))
-    return {"files": [
-        {"kind": "reads", "archive": identity["archive"], "run": identity["run"],
-         "distribution": distribution, "member": entry["member"]}
-        for identity, entry in available
-    ]}
-
-
 def locate_read(client, source):
     run, member, archive, distribution = (source[key] for key in ("run", "member", "archive", "distribution"))
     if not RUN.fullmatch(run):

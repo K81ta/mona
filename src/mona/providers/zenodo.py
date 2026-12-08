@@ -144,38 +144,23 @@ def _files(client, record, *, diagnostic=None, skip_invalid_keys=False):
     return files
 
 
-def _select(spec, client, *, require_matches=False, diagnostic=None):
-    record, doi = _record(client, _target_id(spec.get("target")))
-    patterns = spec.get("files", ())
-    rows = []
-    matched = set()
-    for member, located in sorted(_files(client, record, diagnostic=diagnostic).items()):
-        path = {"relative_path": member, "filename": member.rsplit("/", 1)[-1]}
-        matches = {pattern for pattern in patterns if _matches_pattern(path, pattern)}
-        matched.update(matches)
-        if matches or not patterns:
-            rows.append({"record": record, "doi": doi, "file": member, "size_bytes": located.size_bytes,
-                         "checksum": located.checksum, "status": _COMPLETED})
-    if require_matches and (missing := [pattern for pattern in patterns if pattern not in matched]):
-        raise SpecError(f"Zenodo record {record}: no file matches {', '.join(map(repr, missing))}")
-    return rows
-
-
 def search(client, spec, *, diagnostic=None):
     try:
-        return _select(spec, client, diagnostic=diagnostic)
+        record, doi = _record(client, _target_id(spec.get("target")))
+        files = _files(client, record, diagnostic=diagnostic)
     except _Unavailable as exc:
         if diagnostic is None:
             raise
         raise SpecError(str(exc)) from None
 
-
-def resolve(client, spec):
-    try:
-        rows = _select(spec, client, require_matches=True)
-    except _Unavailable as exc:
-        raise SpecError(str(exc)) from None
-    return {"files": [{"kind": "zenodo", "record": row["record"], "member": row["file"]} for row in rows]}
+    patterns = spec.get("files", ())
+    rows = []
+    for member, located in sorted(files.items()):
+        path = {"relative_path": member, "filename": member.rsplit("/", 1)[-1]}
+        if not patterns or any(_matches_pattern(path, pattern) for pattern in patterns):
+            rows.append({"record": record, "doi": doi, "file": member, "size_bytes": located.size_bytes,
+                         "checksum": located.checksum, "status": _COMPLETED})
+    return rows
 
 
 class PinnedRecords:

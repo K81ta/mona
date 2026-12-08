@@ -1,15 +1,12 @@
 import pytest
 
 from mona.models import SpecError
-from mona.planner import expand
-
-
-def unexpected(*args):
-    pytest.fail(f"unexpected catalog request: {args}")
+from mona.planner import expand, expand_source, parse_source
 
 
 def test_local_declarations_preserve_paths_without_reading_files():
-    assert expand("local", {"paths": ["fastq/R2.fq.gz", "fastq/R1.fq.gz"]}, resolve=unexpected) == [
+    paths = {"paths": ["fastq/R2.fq.gz", "fastq/R1.fq.gz"]}
+    assert expand("local", paths, client=None, diagnostic=pytest.fail) == [
         {"out": "fastq/R1.fq.gz", "source": {"kind": "local"}},
         {"out": "fastq/R2.fq.gz", "source": {"kind": "local"}},
     ]
@@ -24,23 +21,36 @@ def test_local_declarations_preserve_paths_without_reading_files():
 ])
 def test_local_validates_the_entire_batch(paths, options, message):
     with pytest.raises(SpecError, match=message):
-        expand("local", {"paths": paths}, resolve=unexpected, **options)
+        expand("local", {"paths": paths}, client=None, diagnostic=pytest.fail, **options)
 
 
-def study(category, label, spec):
-    assert category == "reads"
-    assert label == "GSE12"
-    assert spec == {"accession": "GSE12", "distribution": "submitted"}
-    return {"files": [
-        {"kind": "reads", "archive": "ncbi", "run": "SRR2", "distribution": "submitted", "member": "single.bam"},
-        {"kind": "reads", "archive": "ena", "run": "SRR1", "distribution": "submitted", "member": "R2.fq.gz"},
-        {"kind": "reads", "archive": "ena", "run": "SRR1", "distribution": "submitted", "member": "R1.fq.gz"},
-        {"kind": "reads", "archive": "ena", "run": "SRR1", "distribution": "submitted", "member": "by-lane/unpaired.fq.gz"},
-    ]}
+class ReadsCatalogue:
+    def __init__(self, accession, distribution, members):
+        self.accession = accession
+        self.distribution = distribution
+        self.members = members
+
+    def search_reads(self, accession, distribution, *, diagnostic):
+        assert (accession, distribution) == (self.accession, self.distribution)
+        return [
+            {"archive": archive, "run": run, "distribution": distribution, "file": member, "status": "ok"}
+            for archive, run, member in self.members
+        ], [], False
 
 
-def test_reads_expand_per_file_and_retain_literal_member_paths():
-    assert expand("reads", {"accession": "GSE12", "distribution": "submitted"}, resolve=study) == [
+@pytest.fixture
+def study():
+    return ReadsCatalogue("GSE12", "submitted", [
+        ("ncbi", "SRR2", "single.bam"),
+        ("ena", "SRR1", "R2.fq.gz"),
+        ("ena", "SRR1", "R1.fq.gz"),
+        ("ena", "SRR1", "by-lane/unpaired.fq.gz"),
+    ])
+
+
+def test_reads_expand_per_file_and_retain_literal_member_paths(study):
+    source = parse_source("reads:GSE12@submitted")
+    assert expand_source(source, client=study, diagnostic=pytest.fail) == [
         {"out": "data/GSE12/SRR1/R1.fq.gz",
          "source": {"kind": "reads", "run": "SRR1", "archive": "ena",
                     "distribution": "submitted", "member": "R1.fq.gz"}},
@@ -56,11 +66,6 @@ def test_reads_expand_per_file_and_retain_literal_member_paths():
     ]
 
 
-def one_read(*args):
-    return {"files": [{"kind": "reads", "run": "SRR1", "archive": "ena", "distribution": "ena_fastq",
-                       "member": "R1.fq.gz"}]}
-
-
 @pytest.mark.parametrize(("options", "path"), [
     ({}, "data/SRR1/R1.fq.gz"),
     ({"out_dir": "fastq"}, "fastq/SRR1/R1.fq.gz"),
@@ -68,7 +73,8 @@ def one_read(*args):
     ({"out": "fastq/custom.gz"}, "fastq/custom.gz"),
 ])
 def test_single_read_placements(options, path):
-    entry, = expand("reads", {"accession": "SRR1"}, resolve=one_read, **options)
+    client = ReadsCatalogue("SRR1", "ena_fastq", [("ena", "SRR1", "R1.fq.gz")])
+    entry, = expand_source(parse_source("reads:SRR1"), client=client, diagnostic=pytest.fail, **options)
     assert entry["out"] == path
     assert entry["source"] == {"kind": "reads", "archive": "ena", "run": "SRR1",
                                "distribution": "ena_fastq", "member": "R1.fq.gz"}
@@ -80,33 +86,36 @@ def test_single_read_placements(options, path):
 ])
 def test_invalid_placement_does_not_reach_archive(options):
     with pytest.raises(SpecError):
-        expand("reads", {"accession": "SRR1"}, resolve=unexpected, **options)
+        expand_source(parse_source("reads:SRR1"), client=None, diagnostic=pytest.fail, **options)
 
 
-def test_only_exactly_one_remote_member_can_use_out():
+def test_only_exactly_one_remote_member_can_use_out(study):
     with pytest.raises(SpecError, match="--out requires one file"):
-        expand("reads", {"accession": "GSE12", "distribution": "submitted"}, resolve=study, out="custom.gz")
+        expand_source(parse_source("reads:GSE12@submitted"), client=study, out="custom.gz", diagnostic=pytest.fail)
 
 
-def test_reference_selection_validates_all_generated_paths():
-    def bad_distribution(*args):
-        identity = {"kind": "reference", "provider": "ensembl", "release": "116", "species": "mus_musculus",
-                    "assembly": "GRCm39"}
-        return {"files": [{**identity, "member": "ok.gz"}, {**identity, "member": "../escape.gz"}]}
+def test_reference_selection_omits_unsafe_catalogue_paths():
+    class Catalogue:
+        def reference_inventory(self, spec, *, diagnostic):
+            identity = {"kind": "reference", **spec}
+            return [({"file": member}, {**identity, "member": member}) for member in ("ok.gz", "../escape.gz")]
 
-    with pytest.raises(SpecError, match="unsafe"):
-        expand("reference", {}, resolve=bad_distribution)
+    messages = []
+    source = parse_source("ensembl:116/mus_musculus/GRCm39")
+    entry, = expand_source(source, client=Catalogue(), diagnostic=messages.append)
+    assert entry["out"] == "data/ensembl/ok.gz"
+    assert messages == ["ignoring unregistrable catalogue file '../escape.gz'"]
 
 
 def test_reference_selection_uses_structured_identity_and_literal_member():
-    spec = {"provider": "gencode", "release": "M38", "files": ["*.gtf.gz"]}
+    class Catalogue:
+        def reference_inventory(self, spec, *, diagnostic):
+            assert spec == {"provider": "gencode", "release": "M38"}
+            member = "nested/gencode.vM38.annotation.gtf.gz"
+            return [({"file": member}, {"kind": "reference", **spec, "release": "m38", "member": member})]
 
-    def resolve(category, label, filters):
-        assert (category, label, filters) == ("reference", "gencode", spec)
-        return {"files": [{"kind": "reference", "provider": "gencode", "release": "m38",
-                           "member": "nested/gencode.vM38.annotation.gtf.gz"}]}
-
-    entry, = expand("reference", spec, resolve=resolve, out_dir="refs")
+    entry, = expand_source(parse_source("gencode:m38"), client=Catalogue(), globs=["*.gtf.gz"],
+                           out_dir="refs", diagnostic=pytest.fail)
     assert entry == {
         "out": "refs/nested/gencode.vM38.annotation.gtf.gz",
         "source": {"kind": "reference", "provider": "gencode", "release": "M38",

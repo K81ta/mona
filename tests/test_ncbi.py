@@ -7,7 +7,7 @@ import pytest
 
 from mona import cli
 from mona.models import DataError, read_lock, read_manifest
-from mona.planner import expand
+from mona.planner import expand_source, parse_source
 from mona.providers import LocatedSource, ProviderClient, ncbi
 
 REF = "GCF_002263795.3"
@@ -161,8 +161,8 @@ def test_genbank_distribution_declares_versioned_assembly_without_annotation():
               url + "md5checksums.txt": f"{digest}  ./{filename}\n"}
 
     provider = ProviderClient(Client(routes))
-    spec = {"provider": "ncbi_genbank", "assembly": GEN, "files": [filename]}
-    entry, = expand("reference", spec, resolve=provider.resolve, out_dir="data/cow")
+    entry, = expand_source(parse_source(f"genbank:{GEN}"), client=provider, files=[filename],
+                           out_dir="data/cow", diagnostic=pytest.fail)
     assert entry == {"out": "data/cow/" + filename,
                      "source": {"kind": "reference", "provider": "ncbi_genbank",
                                 "member": filename, "assembly": GEN}}
@@ -177,8 +177,7 @@ def test_implicit_refseq_annotation_selects_official_archived_distribution():
               **catalog(parent + assembly, member), **catalog(archive, member)}
 
     provider = ProviderClient(Client(routes))
-    spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
-    entry, = expand("reference", spec, resolve=provider.resolve)
+    entry, = expand_source(parse_source(f"refseq:{REF}"), client=provider, files=[member], diagnostic=pytest.fail)
     source = entry["source"]
     assert entry["out"] == "data/ncbi_refseq/" + member
     assert source == {"kind": "reference", "provider": "ncbi_refseq", "assembly": REF,
@@ -195,8 +194,7 @@ def test_unarchived_refseq_annotation_rechecks_frozen_release_before_using_mutab
     routes = {api("accession", REF): reports, parent: index(assembly),
               **catalog(parent + assembly, member), archive: 404}
     provider = ProviderClient(Client(routes))
-    spec = {"provider": "ncbi_refseq", "assembly": REF, "files": [member]}
-    entry, = expand("reference", spec, resolve=provider.resolve)
+    entry, = expand_source(parse_source(f"refseq:{REF}"), client=provider, files=[member], diagnostic=pytest.fail)
     source = entry["source"]
     assert source["annotation"] == ANN
     assert provider.locate_source(source) == LocatedSource(parent + assembly + member, checksum=f"md5:{SUM}")

@@ -5,8 +5,8 @@ import httpx
 import pytest
 
 from mona.http import MetadataClient
-from mona.models import DataError, SpecError, read_manifest
-from mona.planner import expand
+from mona.models import DataError, read_manifest
+from mona.planner import expand_source, parse_source
 from mona.providers import LocatedSource, ProviderClient, reads
 
 MD5 = "ab" * 16
@@ -44,6 +44,10 @@ def pair(run="SRR1", experiment="SRX1"):
     )
 
 
+def declarations(provider, source, **options):
+    return expand_source(parse_source(source), client=provider, diagnostic=pytest.fail, **options)
+
+
 def test_geo_superseries_nested_deduplicated():
     soft = {
         (
@@ -71,14 +75,10 @@ def test_geo_superseries_nested_deduplicated():
         exp = params["accession"]
         return [pair(exp.replace("SRX", "SRR"), exp)]
 
-    result = reads.resolve_reads(
-        client_for(handler),
-        "seq",
-        {"accession": "GSE1", "distribution": "ena_fastq"},
-    )
+    result = declarations(ProviderClient(client_for(handler)), "reads:GSE1")
     assert queries == ["SRX1", "SRX2"]
-    assert len(result["files"]) == 4
-    assert result["files"][0] == {
+    assert len(result) == 4
+    assert result[0]["source"] == {
         "kind": "reads",
         "distribution": "ena_fastq",
         "member": "R1.fastq.gz",
@@ -106,12 +106,12 @@ def test_gsm_excludes_siblings_and_series_accessions():
                       for member, size in [("R1.fastq.gz", 100), ("R2.fastq.gz", 110)]]
 
 
-def test_resolve_reports_every_missing_run():
+def test_search_reports_every_missing_run():
     client = client_for(lambda req: [row("SRR2"), pair(), row("SRR3")])
-    with pytest.raises(SpecError, match="SRR2, SRR3"):
-        reads.resolve_reads(
-            client, "seq", {"accession": "PRJNA1", "distribution": "ena_fastq"}
-        )
+    rows, diagnostics, incomplete = reads.search_reads(client, "PRJNA1")
+    assert [row["run"] for row in rows if row["status"] == "unavailable"] == ["SRR2", "SRR3"]
+    assert diagnostics == ["No public ena_fastq files for: SRR2, SRR3"]
+    assert incomplete
 
 
 @pytest.mark.parametrize(
@@ -134,11 +134,7 @@ def test_invalid_ena_metadata(overrides):
 def test_filename_conflict():
     response = [pair() | {"fastq_ftp": "host/run1/r.gz;host/run2/r.gz"}]
     with pytest.raises(DataError, match="Conflicting reads members"):
-        reads.resolve_reads(
-            client_for(lambda req: response),
-            "p",
-            {"accession": "SRR1", "distribution": "ena_fastq"},
-        )
+        reads.search_reads(client_for(lambda req: response), "SRR1")
 
 
 def originals(run, unavailable=False):
@@ -171,9 +167,8 @@ def test_original_submitted_file_and_public_access(run):
         return 200
 
     provider = ProviderClient(client_for(handler))
-    file = provider.resolve(
-        "reads", "p", {"accession": run, "distribution": "submitted"}
-    )["files"][0]
+    entry, = declarations(provider, f"reads:{run}@submitted")
+    file = entry["source"]
     assert file == {"kind": "reads", "archive": "ncbi", "run": run, "distribution": "submitted",
                     "member": "reads.fq.gz"}
     location = provider.locate_source(file)
@@ -241,7 +236,7 @@ def test_signed_normalized_sdl_is_located_fresh_by_exact_identity():
         return sdl([{"link": "https://host/source?token=old"}])
 
     provider = ProviderClient(client_for(handler))
-    entry, = expand("reads", {"accession": "SRR1", "distribution": "sra"}, resolve=provider.resolve)
+    entry, = declarations(provider, "reads:SRR1@sra")
     source = entry["source"]
     assert source == {"kind": "reads", "archive": "ncbi", "run": "SRR1", "distribution": "sra", "member": "SRR1"}
     assert requests == ["metadata", "location"]
@@ -273,7 +268,8 @@ def test_sdl_picks_stable_anonymous_url():
         )
 
     provider = ProviderClient(client_for(handler))
-    file, = provider.resolve("reads", "p", {"accession": "SRR1", "distribution": "sra"})["files"]
+    entry, = declarations(provider, "reads:SRR1@sra")
+    file = entry["source"]
     assert "url" not in file
     assert provider.locate_source(file) == LocatedSource("https://host/permanent", 123, f"md5:{MD5}")
 
@@ -305,8 +301,10 @@ def test_shared_experiment_and_unresolved_geo_relationships():
             return [row("SRR1"), row("SRR2")]
         return handler(request)
 
-    with pytest.raises(SpecError, match=r"(?s)SRX2.*SRR1, SRR2"):
-        reads.resolve_reads(client_for(partial), "p", spec)
+    rows, diagnostics, incomplete = reads.search_reads(client_for(partial), "GSE1")
+    assert [row["run"] for row in rows if row["status"] == "unavailable"] == ["SRR1", "SRR2"]
+    assert diagnostics == ["No public runs for: SRX2", "No public ena_fastq files for: SRR1, SRR2"]
+    assert incomplete
 
 
 @pytest.mark.parametrize("size", [0, 12])
@@ -388,10 +386,10 @@ def test_valid_unavailable_responses_report_all_runs(distribution):
         run = request.url.params["acc"]
         return {"result": [{"bundle": run, "status": 404 if run == "SRR1" else 410}]}
 
-    with pytest.raises(SpecError, match="SRR1, SRR2"):
-        reads.resolve_reads(
-            client_for(handler), "r", {"accession": "SRP1", "distribution": distribution}
-        )
+    rows, diagnostics, incomplete = reads.search_reads(client_for(handler), "SRP1", distribution)
+    assert [(row["run"], row["status"]) for row in rows] == [("SRR1", "unavailable"), ("SRR2", "unavailable")]
+    assert diagnostics == [f"No public {distribution} files for: SRR1, SRR2"]
+    assert incomplete
 
 
 @pytest.mark.parametrize("distribution", ["ena_fastq", "submitted", "sra"])
@@ -486,10 +484,10 @@ def test_partial_geo_search_reports_unavailable_and_round_trips_valid_files(tmp_
 
 def test_files_without_published_digest_remain_resolvable():
     client = client_for(lambda req: [pair() | {"fastq_md5": "", "fastq_bytes": ""}])
-    package = reads.resolve_reads(client, "sample", {"accession": "SRR1", "distribution": "ena_fastq"})
-    assert len(package["files"]) == 2
-    assert all("checksum" not in file and "size_bytes" not in file for file in package["files"])
-    assert reads.locate_read(client, package["files"][0]) == LocatedSource("https://host/R1.fastq.gz")
+    entries = declarations(ProviderClient(client), "reads:SRR1")
+    assert len(entries) == 2
+    assert all("checksum" not in entry["source"] and "size_bytes" not in entry["source"] for entry in entries)
+    assert reads.locate_read(client, entries[0]["source"]) == LocatedSource("https://host/R1.fastq.gz")
 
 
 def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
@@ -510,8 +508,7 @@ def test_ena_retains_unpaired_and_renewal_matches_member_after_reorder():
                     fastq_md5=f"{extra_md5};{second_md5};{first_md5}", fastq_bytes="22;11;0")]
 
     provider = ProviderClient(client_for(handler))
-    spec = {"accession": "SRP1", "distribution": "ena_fastq"}
-    entries = expand("reads", spec, resolve=provider.resolve)
+    entries = declarations(provider, "reads:SRP1")
     sources = [entry["source"] for entry in entries]
     assert [s["member"] for s in sources] == ["R1.fq.gz", "R2.fq.gz", "unpaired.fq.gz"]
     assert "url" not in sources[0]
@@ -602,7 +599,7 @@ def test_ena_transient_url_is_omitted_and_renewed_without_reresolving_study():
         return [row(fastq_ftp="http://host/unrelated.fq.gz;http://host/R1.fq.gz?token=new")]
 
     provider = ProviderClient(client_for(handler))
-    entry, = expand("reads", {"accession": "SRP1"}, resolve=provider.resolve)
+    entry, = declarations(provider, "reads:SRP1")
     assert "url" not in entry["source"]
     assert provider.locate_source(entry["source"]) == LocatedSource("https://host/R1.fq.gz?token=new")
     assert requests == ["SRP1", "SRR1"]
@@ -630,8 +627,7 @@ def test_ena_exact_nested_member_is_resolved_fresh_without_fallback(distribution
 
     with MetadataClient(transport=httpx.MockTransport(handler)) as client:
         provider = ProviderClient(client)
-        entry, = expand("reads", {"accession": "SRR1", "distribution": distribution},
-                        out_dir="reads", resolve=provider.resolve)
+        entry, = declarations(provider, f"reads:SRR1@{distribution}", out_dir="reads")
         source = entry["source"]
         assert source == {"kind": "reads", "archive": "ena", "run": "SRR1", "distribution": distribution,
                           "member": f"lane/{filename}"}
@@ -660,8 +656,7 @@ def test_normalized_sra_rejects_ena_lite_and_filters_expired_sdl_locations():
         return sdl(links)
 
     provider = ProviderClient(client_for(handler))
-    spec = {"accession": "SRR1", "distribution": "sra"}
-    file, = expand("reads", spec, resolve=provider.resolve)
+    file, = declarations(provider, "reads:SRR1@sra")
     source = file["source"]
     assert source["archive"] == "ncbi" and "url" not in source
     assert provider.locate_source(source) == LocatedSource("https://host/valid?token=new", 123, f"md5:{MD5}")
@@ -676,8 +671,10 @@ def test_metadata_only_sdl_skips_location_lookup_when_run_is_not_public_normaliz
         payload["result"][0]["files"][1]["object"] = "sragap|SRR1"
         return payload
 
-    with pytest.raises(SpecError, match="No public sra files for: SRR1"):
-        reads.resolve_reads(client_for(handler), "seq", {"accession": "SRR1", "distribution": "sra"})
+    rows, diagnostics, incomplete = reads.search_reads(client_for(handler), "SRR1", "sra")
+    assert [(row["run"], row["status"]) for row in rows] == [("SRR1", "unavailable")]
+    assert diagnostics == ["No public sra files for: SRR1"]
+    assert incomplete
 
 
 @pytest.mark.parametrize("command", ["search", "add"])

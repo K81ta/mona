@@ -1,7 +1,6 @@
 """Expand an authoring request into concrete per-file source declarations."""
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 
@@ -118,10 +117,9 @@ def _archive_argument(source):
     return path
 
 
-def _catalogue(source, client, diagnostic, *, for_search=False):
-    spec = source.spec
+def _catalogue(kind, spec, client, diagnostic, *, for_search=False):
     incomplete = False
-    if source.kind == "reads":
+    if kind == "reads":
         accession = spec["accession"]
         rows, messages, incomplete = client.search_reads(accession, spec["distribution"], diagnostic=diagnostic)
         for message in messages:
@@ -134,7 +132,7 @@ def _catalogue(source, client, diagnostic, *, for_search=False):
         )
         if prefix_run:
             rows = [(row | {"file": f"{row['run']}/{row['file']}"}, identity) for row, identity in rows]
-    elif source.kind == "zenodo":
+    elif kind == "zenodo":
         rows = [(row, {"kind": "zenodo", "record": row["record"], "member": row["file"]})
                 for row in client.search_zenodo(spec, diagnostic=diagnostic)]
     else:
@@ -190,7 +188,7 @@ def _select(rows, files, globs, *, require_matches=False, allow_reads_prefix=Fal
 def search_archive(source, *, client, files=(), globs=(), diagnostic):
     if source.kind not in _COLUMNS:
         raise SpecError("search requires an archive source")
-    rows, incomplete, _ = _catalogue(source, client, diagnostic, for_search=True)
+    rows, incomplete, _ = _catalogue(source.kind, source.spec, client, diagnostic, for_search=True)
     selected = _select(rows, files, globs)
     return _COLUMNS[source.kind], [row for row, _ in selected], incomplete and not (files or globs)
 
@@ -205,18 +203,8 @@ def expand_source(source, *, client, files=(), globs=(), out=None, out_dir=None,
     else:
         spec = source.spec
 
-    def resolve(_category, _name, _spec):
-        rows, incomplete, ambiguous = _catalogue(source, client, diagnostic)
-        if incomplete and not (files or globs):
-            raise SpecError("select available reads with --file or --glob")
-        selected = _select(rows, files, globs, require_matches=True,
-                           allow_reads_prefix=source.kind == "reads" and RUN.fullmatch(spec["accession"]))
-        for row, _ in selected:
-            if (row["source"], row["file"]) in ambiguous:
-                raise SpecError(f"ambiguous catalogue file {row['file']!r} for {row['source']}")
-        return {"files": [identity for _, identity in selected]}
-
-    return expand(source.kind, spec, resolve=resolve, out=out, out_dir=out_dir)
+    return expand(source.kind, spec, client=client, files=files, globs=globs,
+                  out=out, out_dir=out_dir, diagnostic=diagnostic)
 
 
 def _entries(entries):
@@ -231,7 +219,7 @@ def _path(root, member):
     return f"{root}/{member}" if root != "." else member
 
 
-def expand(category, spec, *, resolve, out=None, out_dir=None):
+def expand(category, spec, *, client, files=(), globs=(), out=None, out_dir=None, diagnostic):
     """Resolve archive metadata only and return validated declarations sorted by out."""
     if category == "local":
         if out is not None or out_dir is not None:
@@ -258,18 +246,22 @@ def expand(category, spec, *, resolve, out=None, out_dir=None):
         raise SpecError(f"unsupported input kind: {category}")
     accession = spec.get("accession")
     label = accession or spec.get("provider") or category
-    selected = resolve(category, label, spec)
-    if not isinstance(selected, Mapping) or not isinstance(selected.get("files"), list):
-        raise SpecError(f"{label}: resolution did not return a file list")
-    files = selected["files"]
-    if not files:
+    rows, incomplete, ambiguous = _catalogue(category, spec, client, diagnostic)
+    if incomplete and not (files or globs):
+        raise SpecError("select available reads with --file or --glob")
+    selected = _select(rows, files, globs, require_matches=True,
+                       allow_reads_prefix=category == "reads" and RUN.fullmatch(accession))
+    for row, _ in selected:
+        if (row["source"], row["file"]) in ambiguous:
+            raise SpecError(f"ambiguous catalogue file {row['file']!r} for {row['source']}")
+    if not selected:
         raise SpecError(f"{label}: no files match the selection")
-    if out is not None and len(files) != 1:
-        raise SpecError(f"{label}: --out requires one file, but the selection has {len(files)}")
+    if out is not None and len(selected) != 1:
+        raise SpecError(f"{label}: --out requires one file, but the selection has {len(selected)}")
 
     entries = []
-    for file in files:
-        source = normalize_source(file, f"{label} resolved source")
+    for _, source in selected:
+        source = normalize_source(source, f"{label} resolved source")
         if source["kind"] != category:
             raise SpecError(f"{label}: resolution did not return a {category} source")
         relative = source["member"]

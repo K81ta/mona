@@ -7,7 +7,7 @@ import pytest
 
 from mona import cli
 from mona.models import DataError, SpecError, read_manifest
-from mona.planner import expand
+from mona.planner import expand_source, parse_source
 from mona.providers import (
     LocatedSource,
     ProviderClient,
@@ -34,8 +34,9 @@ class Catalogue:
         pytest.fail(f"unexpected HEAD for {url}")
 
 
-def resolve(client, spec):
-    return expand("reference", spec, resolve=ProviderClient(client).resolve, out_dir="data/genome")
+def declarations(client, source, *globs):
+    return expand_source(parse_source(source), client=ProviderClient(client), globs=globs,
+                         out_dir="data/genome", diagnostic=pytest.fail)
 
 
 def species_catalogue(release):
@@ -55,9 +56,8 @@ def legacy():
 
 
 def test_numeric_release_union_preserves_exact_paths_and_versioned_identity(legacy):
-    spec = {"provider": "ensembl", "release": "116", "species": "felis_catus", "assembly": "F.catus",
-            "files": ["Felis_catus.F.catus.dna.chromosome.*.fa.gz", "*chromosome.B.fa.gz"]}
-    files = resolve(legacy, spec)
+    files = declarations(legacy, "ensembl:116/felis_catus/F.catus",
+                         "Felis_catus.F.catus.dna.chromosome.*.fa.gz", "*chromosome.B.fa.gz")
     assert [f["out"] for f in files] == [
         "data/genome/fasta/felis_catus/dna/Felis_catus.F.catus.dna.chromosome.A.fa.gz",
         "data/genome/fasta/felis_catus/dna/Felis_catus.F.catus.dna.chromosome.B.fa.gz"]
@@ -71,13 +71,12 @@ def test_numeric_release_union_preserves_exact_paths_and_versioned_identity(lega
 
 def test_each_glob_must_match(legacy):
     with pytest.raises(SpecError, match="'absent'"):
-        resolve(legacy, {"provider": "ensembl", "release": "116", "taxon": 9685,
-                         "files": ["*B.fa.gz", "absent"]})
+        declarations(legacy, "ensembl:116/felis_catus", "*B.fa.gz", "absent")
 
 
-@pytest.mark.parametrize("selection", [{}, {"files": ["*.fa.gz"]}])
-def test_multiple_members_without_out(legacy, selection):
-    result = resolve(legacy, {"provider": "ensembl", "release": "116", "taxon": 9685, **selection})
+@pytest.mark.parametrize("globs", [(), ("*.fa.gz",)])
+def test_multiple_members_without_out(legacy, globs):
+    result = declarations(legacy, "ensembl:116/felis_catus", *globs)
     assert len(result) == 3
 
 
@@ -85,8 +84,13 @@ def test_independent_distributions_with_identical_file_pattern(legacy):
     legacy.documents[species_catalogue(116)] += "Other\tsecond_cat\t9686\tF.other\tGCA_123456788.1\n"
     url = ensembl.FTP + "/release-116/fasta/second_cat/dna/CHECKSUMS"
     legacy.documents[url] = "12345 2 second_cat.chromosome.A.fa.gz"
-    with pytest.raises(SpecError, match=r"(?s)2 distributions.*felis_catus.*second_cat"):
-        resolve(legacy, {"provider": "ensembl", "release": "116", "files": ["*A.fa.gz"]})
+    inventory = ProviderClient(legacy).reference_inventory(
+        {"provider": "ensembl", "release": "116", "files": ["*A.fa.gz"]}, diagnostic=pytest.fail,
+    )
+    assert [(row["species"], source["member"].rsplit("/", 1)[-1]) for row, source in inventory] == [
+        ("felis_catus", "Felis_catus.F.catus.dna.chromosome.A.fa.gz"),
+        ("second_cat", "second_cat.chromosome.A.fa.gz"),
+    ]
 
 
 def test_historical_genome_uses_its_release_specific_species_catalogue(legacy):
@@ -96,7 +100,8 @@ def test_historical_genome_uses_its_release_specific_species_catalogue(legacy):
         "Cat\tfelis_catus\t9685\tOldCat\tGCA_123456789.1\n")
     legacy.documents[base + "/gtf/felis_catus/CHECKSUMS"] = "00042 2 Felis_catus.OldCat.96.gtf.gz"
     spec = {"provider": "ensembl", "release": "96", "format": "gtf", "species": "Cat"}
-    assert resolve(legacy, spec)[0]["source"]["assembly"] == "OldCat"
+    (_, source), = ProviderClient(legacy).reference_inventory(spec, diagnostic=pytest.fail)
+    assert source["assembly"] == "OldCat"
     assert legacy.requests == [species_catalogue(96), base + "/gtf/felis_catus/CHECKSUMS"]
 
 
@@ -125,14 +130,12 @@ def test_calendar_release_resolves_catalogued_build_without_probing_file_metadat
             "files": ["geneset/*.gtf.bgz"]}
     rows = search_reference(client, spec, query="cat")
     assert [row["url"] for row in rows] == [url]
-    entry, = resolve(client, spec)
-    assert entry["source"] == {
+    (_, source), = ProviderClient(client).reference_inventory(spec, diagnostic=pytest.fail)
+    assert source == {
         "kind": "reference", "provider": "ensembl", "release": "2026-07", "assembly": "GCA_123456789.1",
         "annotation_provider": "ensembl", "build": "2025_06", "member": "geneset/genes.gtf.bgz",
     }
-    assert entry["out"] == "data/genome/geneset/genes.gtf.bgz"
     assert inventory not in client.requests
-    source = entry["source"]
     client.requests.clear()
     assert ProviderClient(client).locate_source(source) == LocatedSource(url, checksum="md5:" + "a" * 32)
     assert inventory in client.requests
@@ -153,7 +156,7 @@ def test_gencode_releases_and_filtered_files():
     spec = {"provider": "gencode", "release": "47", "species": "Homo_sapiens",
             "taxon": 9606, "assembly": "GRCh38", "files": ["*.basic.annotation.*"], "format": "gtf"}
     assert not search_reference(client, spec, query="mouse")
-    entry, = resolve(client, spec)
+    entry, = declarations(client, "gencode:47", "*.basic.annotation.*")
     source = entry["source"]
     assert source == {"kind": "reference", "provider": "gencode", "release": "47",
                       "member": "gencode.v47.basic.annotation.gtf.gz"}
@@ -203,21 +206,21 @@ def test_indexed_assembly_uses_published_release_root_without_global_catalogue()
         "https://www.ensembl.org/api/metadata/genome/test-uuid/ftplinks": [
             {"dataset": "genebuild", "url": root + "/geneset"}],
         root + "/geneset/md5sum.txt": "a" * 32 + "  genes.gtf.bgz"})
-    entry, = resolve(client, {"provider": "ensembl", "assembly": "Cat1", "release": "2026-07",
-                              "files": ["geneset/*.gtf.bgz"]})
-    assert entry["source"] == {
+    (_, source), = ProviderClient(client).reference_inventory(
+        {"provider": "ensembl", "assembly": "Cat1", "release": "2026-07", "files": ["geneset/*.gtf.bgz"]},
+        diagnostic=pytest.fail,
+    )
+    assert source == {
         "kind": "reference", "provider": "ensembl", "release": "2026-07", "assembly": "GCA_123456789.1",
         "annotation_provider": "ensembl", "build": "2026_03", "member": "geneset/genes.gtf.bgz",
     }
-    assert ProviderClient(client).locate_source(entry["source"]) == LocatedSource(
+    assert ProviderClient(client).locate_source(source) == LocatedSource(
         root + "/geneset/genes.gtf.bgz", checksum="md5:" + "a" * 32,
     )
 
 
 def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legacy, monkeypatch):
-    spec = {"provider": "ensembl", "release": "116", "taxon": 9685,
-            "files": ["*chromosome.B.fa.gz"]}
-    entry, = resolve(legacy, spec)
+    entry, = declarations(legacy, "ensembl:116/felis_catus", "*chromosome.B.fa.gz")
     source = entry["source"]
     directory = source["member"].rsplit("/", 1)[0]
     inventory = f"{ensembl.FTP}/release-116/{directory}/CHECKSUMS"
@@ -244,8 +247,7 @@ def test_numbered_member_lookup_uses_only_its_inventory_and_exact_filename(legac
 def test_ensembl_bsd_inventory_is_not_a_transfer_checksum(legacy, tmp_path, monkeypatch):
     from mona import fetcher
 
-    entry, = resolve(legacy, {"provider": "ensembl", "release": "116", "taxon": 9685,
-                             "files": ["*chromosome.B.fa.gz"]})
+    entry, = declarations(legacy, "ensembl:116/felis_catus", "*chromosome.B.fa.gz")
     data = b"Reference fixture"
 
     def transfer(request):

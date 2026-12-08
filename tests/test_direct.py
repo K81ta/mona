@@ -1,12 +1,8 @@
 import pytest
 
 from mona.models import SpecError
-from mona.planner import expand
+from mona.planner import expand, expand_source, parse_source
 from mona.providers import LocatedSource, ProviderClient
-
-
-def unexpected(*args):
-    pytest.fail(f"unexpected metadata request: {args}")
 
 
 @pytest.mark.parametrize(("url", "options", "out"), [
@@ -17,14 +13,14 @@ def unexpected(*args):
     ("https://host/path/", {}, "data/download"),
 ])
 def test_direct_registration_declares_url_without_probing_it(url, options, out):
-    entry, = expand("url", {"url": url}, resolve=unexpected, **options)
+    entry, = expand_source(parse_source(url), client=None, diagnostic=pytest.fail, **options)
     assert entry == {"out": out, "source": {"kind": "url", "url": url}}
     assert ProviderClient(None).locate_source(entry["source"]) == LocatedSource(url)
 
 
 def test_direct_registration_normalizes_an_explicit_checksum():
     source = {"url": "https://host/data.gz", "checksum": "md5:" + "A" * 32}
-    entry, = expand("url", source, resolve=unexpected)
+    entry, = expand_source(parse_source(source["url"]), client=None, checksum=source["checksum"], diagnostic=pytest.fail)
     assert entry == {"out": "data/data.gz", "source": {"kind": "url", **source, "checksum": "md5:" + "a" * 32}}
     assert ProviderClient(None).locate_source(entry["source"]) == LocatedSource(
         "https://host/data.gz", checksum="md5:" + "a" * 32,
@@ -37,7 +33,7 @@ def test_direct_registration_normalizes_an_explicit_checksum():
 ])
 def test_invalid_direct_recipe_fails_without_probing(source):
     with pytest.raises(SpecError):
-        expand("url", source, resolve=unexpected)
+        expand("url", source, client=None, diagnostic=pytest.fail)
 
 
 @pytest.mark.parametrize("url", [
