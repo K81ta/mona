@@ -14,10 +14,22 @@ _DIGEST_COLUMNS = ("out", "size_bytes", "sha256")
 
 
 def _scope(outputs, paths):
-    requested = set(outputs)
-    if unknown := sorted(requested - paths):
-        raise SpecError(f"unknown output path: {', '.join(map(repr, unknown))}")
-    return sorted(requested or paths)
+    if not outputs:
+        return sorted(paths)
+    selected, unknown = set(), set()
+    for out in set(outputs):
+        if out.endswith("/"):
+            matches = {path for path in paths if path.startswith(out)}
+            if matches:
+                selected.update(matches)
+                continue
+        elif out in paths:
+            selected.add(out)
+            continue
+        unknown.add(out)
+    if unknown:
+        raise SpecError(f"unknown output path: {', '.join(map(repr, sorted(unknown)))}")
+    return sorted(selected)
 
 
 def _manifest(path):

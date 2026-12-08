@@ -89,7 +89,8 @@ def _parse_args(argv):
     check.add_argument("--manifest", action="store_true",
                        help="compare mona.toml and mona.lock paths without opening data files")
     for command in (sync, check):
-        command.add_argument("outputs", nargs="*", metavar="OUT", help="exact project-relative destination paths")
+        command.add_argument("outputs", nargs="*", metavar="OUT",
+                             help="project-relative output paths or directory prefixes ending in /")
 
     # Extract the global option without splitting a command's variadic operands.
     project_args, command_args = project_option.parse_known_args(_literal_selectors(argv))
