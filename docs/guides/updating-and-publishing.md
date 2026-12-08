@@ -50,49 +50,32 @@ mona sync --prune
 
 ## Publish local files without changing pipeline paths
 
-Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zero edits. Switch each `source` from `local` to its public archive location, then use the original `mona.lock` to verify the published bytes.
+Keep each `out` path fixed so Snakemake, Nextflow, and analysis scripts need zero edits. Use `mona replace --verify` to check the published bytes against the original `mona.lock` before updating the source.
 
 === "Single file (replace)"
 
-    Update a single-file `out` (a direct URL, one-file reference, or one Zenodo file) with `mona replace` (preview with `mona replace OUT SOURCE --dry-run`), then verify the published source in a clean directory:
+    Preview the change with `mona replace OUT SOURCE --dry-run`.
 
     ```sh
-    mona replace refs/hg38.chrom.sizes \
+    mona replace --verify refs/hg38.chrom.sizes \
       https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes \
       --checksum md5:c42e9f75fff906c6a7143cb2fac86602
-
-    # After copying the updated mona.toml and original mona.lock into an empty directory:
-    mona --project /path/to/clean-dir sync --locked refs/hg38.chrom.sizes
     ```
 
-=== "Paired-end reads (edit mona.toml)"
+=== "Paired-end reads (replace)"
 
-    Keep existing local paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz` by looking up the run with `mona search reads:SRR1039509@submitted` and editing each `source` in `mona.toml`:
-
-    ```toml title="mona.toml"
-    version = 6
-
-    [[input]]
-    out = "fastq/sample_R1.fastq.gz"
-    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_1.fastq.gz" }
-
-    [[input]]
-    out = "fastq/sample_R2.fastq.gz"
-    source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
-    ```
-
-    Copy the updated `mona.toml` and the original `mona.lock` into an empty directory, then verify both files against the archive:
+    Use the `file` column from `mona search` to select each mate. Publish the updated `mona.toml` after both replacements succeed.
 
     ```sh
-    mona --project /path/to/clean-dir sync --locked \
-      fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
+    mona search reads:SRR1039509@submitted
+    mona replace --verify fastq/sample_R1.fastq.gz reads:SRR1039509@submitted --file SRR1039509_1.fastq.gz
+    mona replace --verify fastq/sample_R2.fastq.gz reads:SRR1039509@submitted --file SRR1039509_2.fastq.gz
     ```
 
-!!! note "Why verify in a clean directory?"
-    `mona sync --locked` reuses an existing matching file on disk without contacting the remote archive, so verifying against the archive requires running it where those target files are absent.
+To reverify the saved sources later, copy `mona.toml` and `mona.lock` into an empty directory and run `mona sync --locked OUT ...` for the published paths.
 
 !!! warning "Recompressed archive files"
-    Archives often recompress generated FASTQs (such as `ena_fastq`), changing their compressed size or SHA-256 and causing `mona sync --locked` to fail with a mismatch while leaving existing files untouched. Prefer `submitted` when matching original local files, or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
+    Archives often recompress generated FASTQs (such as `ena_fastq`), changing their compressed size or SHA-256. Prefer `submitted` when matching original local files, or [adopt the replacement bytes in a new revision](#adopt-replacement-bytes-in-a-new-revision).
 
 ## Adopt replacement bytes in a new revision
 

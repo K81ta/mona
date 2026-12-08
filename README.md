@@ -33,6 +33,8 @@ Requires Python 3.11 or later.
 | pip | `pip install mona-biodata` |
 | From GitHub | `uv tool install git+https://github.com/K81ta/mona.git` |
 
+Pin the `mona-biodata` version in reproducible environments.
+
 ## Usage
 
 ### 1. Declare and lock public and local inputs
@@ -56,28 +58,26 @@ mona sync
 
 ### 2. Restore and verify in another environment
 
-Place `mona.toml`, `mona.lock`, and any `local` inputs in another environment, then restore remote files and verify offline:
+In the new environment, place `mona.toml`, `mona.lock`, and any `local` inputs at their project paths before restoring.
 
 ```sh
 mona sync --locked
-mona check
 ```
+
+Each `present` or `restored` file matches the locked size and SHA-256 of the entire file. Run `mona check` for a later offline audit, after copying to another disk, or to verify the full lock after a partial sync.
+
+To restore offline from a copy on shared storage, run `mona sync --locked --from /path/to/dir`.
 
 ### 3. Switch to published archives without changing pipeline paths
 
-Once private FASTQs are deposited to ENA or SRA, keep their `out` paths in `mona.toml` and update each `source` from `local` to `reads`:
+Once your private FASTQs are deposited in ENA or SRA, switch their sources with `mona replace --verify`.
 
-```toml
-[[input]]
-out = "fastq/sample_R1.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_1.fastq.gz" }
-
-[[input]]
-out = "fastq/sample_R2.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039509", distribution = "submitted", member = "SRR1039509_2.fastq.gz" }
+```sh
+mona replace --verify fastq/sample_R1.fastq.gz reads:SRR1039509@submitted --file SRR1039509_1.fastq.gz
+mona replace --verify fastq/sample_R2.fastq.gz reads:SRR1039509@submitted --file SRR1039509_2.fastq.gz
 ```
 
-Copy the updated `mona.toml` and the original `mona.lock` into an empty directory. Run `mona --project DIR sync --locked fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz` to verify each downloaded FASTQ against the original file's size and SHA-256 digest before placing it at the same path your pipeline already uses.
+Each command checks the published file's size and SHA-256 against the original `mona.lock` before updating its source in `mona.toml`. Your pipeline keeps the same `out` paths.
 
 See [Getting started](https://k81ta.github.io/mona/getting-started/index.html) for a 5.4 KB end-to-end walkthrough and [Guides](https://k81ta.github.io/mona/guides/sequencing-reads.html) for full workflows.
 

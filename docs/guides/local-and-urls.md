@@ -14,7 +14,7 @@ mona sync
 `local` entries can be mixed freely with public references, reads, or URLs in the same `mona.toml`. In another environment, place byte-identical copies at the declared `out` paths before running `mona sync --locked` or `mona check`.
 
 !!! note "Shared HPC storage"
-    Symlinks pointing outside the project directory (`ln -s`) are rejected by project boundary checks; use hard links (`ln`) on the same filesystem to avoid copying large files.
+    Keep shared copies at their project-relative paths under `DIR` and run `mona sync --locked --from DIR`. New files use the destination directory's default POSIX ACL or the process `umask`, as for a regular file created there with mode `0666`. Project symlinks must resolve within the project. Use hard links (`ln`) on the same filesystem to avoid copying large files.
 
 ## Register a direct URL
 

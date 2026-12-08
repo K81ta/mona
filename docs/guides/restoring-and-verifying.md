@@ -4,21 +4,20 @@ Reproduce a project's inputs from `mona.toml` and `mona.lock`, restore only the 
 
 ## Restore a project
 
-From a project directory containing `mona.toml` and `mona.lock`, place any `kind = "local"` files at their declared `out` paths, then restore remote inputs and verify:
+In a project directory containing `mona.toml` and `mona.lock`, place any `kind = "local"` files at their declared `out` paths before restoring.
 
 ```sh
 mona sync --locked
-mona check
 ```
 
-`mona sync --locked` checks that the paths in `mona.toml` and `mona.lock` match across the whole project before transferring data. It reuses matching files already on disk (`present`) and downloads missing remote files (`restored`), verifying each file's size and SHA-256 before placing it at `out`. `mona check` verifies every locked file on disk against `mona.lock`.
+`mona sync --locked` checks that the paths in `mona.toml` and `mona.lock` match before transferring data. For each `present` or `restored` file, it verifies the size and SHA-256 of the entire file against `mona.lock`.
 
 ## Restore a subset of files
 
-For large multi-sample projects or compute nodes that only need specific inputs, pass the exact project-relative `OUT` paths to `mona sync --locked`. Use `--jobs N` to adjust concurrent downloads (default `4`):
+For large multi-sample projects or compute nodes that only need specific inputs, pass exact project-relative `OUT` paths or directory prefixes ending in `/` to `mona sync --locked`. Use `--jobs N` to adjust concurrent downloads (default `4`).
 
 ```sh
-mona sync --locked --jobs 8 refs/mt.fa.gz fastq/sample_R1.fastq.gz
+mona sync --locked --jobs 8 refs/mt.fa.gz fastq/
 ```
 
 When running from outside the project directory—such as inside a pipeline wrapper or batch script—pass `--project DIR` while keeping each `OUT` path relative to the project root:
@@ -28,9 +27,25 @@ mona --project /scratch/runs/rnaseq-analysis sync --locked --jobs 8 \
   refs/mt.fa.gz fastq/sample_R1.fastq.gz
 ```
 
+## Restore from shared storage
+
+On an HPC transfer node, copy `mona.toml` and `mona.lock` to `/path/to/dir` on shared storage, with any local inputs at their declared paths.
+
+```sh
+mona --project /path/to/dir sync --locked
+```
+
+On the compute node, use the same `mona.toml` and `mona.lock` in the destination project and restore offline from the same relative paths.
+
+```sh
+mona sync --locked --from /path/to/dir
+```
+
+Pin the same `mona-biodata` version in both environments.
+
 ## Verify offline and in CI
 
-`mona check` verifies the bytes already on disk against `mona.lock`. It works offline without `mona.toml`.
+Run `mona check` for a later offline audit, after copying to another disk, or to verify the full lock after a partial sync. It works without `mona.toml`.
 
 === "Full project"
 

@@ -9,8 +9,8 @@
 | [`mona init`](#mona-init) | Create an empty `mona.toml` | No | None |
 | [`mona search`](#mona-search) | Search reference catalogs, read archives, or Zenodo records | Yes | None |
 | [`mona add`](#mona-add) | Register new `[[input]]` entries in `mona.toml` | Remote archives | None |
-| [`mona replace`](#mona-replace) | Replace the `source` of an existing entry in `mona.toml` | Remote archives | None |
-| [`mona sync`](#mona-sync) | Download missing remote files and verify or record their digests | Missing remote sources | Reads selected files and writes missing remote files (none with `--prune`) |
+| [`mona replace`](#mona-replace) | Replace the `source` of an existing entry in `mona.toml` | Remote archives or `--verify` | None |
+| [`mona sync`](#mona-sync) | Restore missing files and verify or record their digests | Missing remote sources (none with `--from`) | Reads selected files and writes missing files (none with `--prune`) |
 | [`mona check`](#mona-check) | Verify locked files or compare manifest and lock paths offline | No | Reads and hashes selected files (none with `--manifest`) |
 
 ## Global options and project discovery
@@ -47,7 +47,7 @@ When `--project` is omitted, `mona` determines the project root by command:
 
 ### `OUT` operands
 
-Commands that accept `OUT` operands (`replace`, `sync`, `check`) require exact project-relative destination paths. `mona` deduplicates and sorts operands lexicographically, then validates the entire selection before opening data files, resolving remote locations, transferring bytes, or writing project files.
+`OUT` operands are project-relative destination paths. For `sync` and `check`, a trailing `/` expands to paths with that prefix in the command's input set without scanning the filesystem. `mona` deduplicates and sorts selected paths lexicographically, then validates the entire selection before opening data files, resolving remote locations, transferring bytes, or writing project files.
 
 | Command | Valid `OUT` input set |
 | --- | --- |
@@ -55,7 +55,7 @@ Commands that accept `OUT` operands (`replace`, `sync`, `check`) require exact p
 | `check` | Paths recorded in `mona.lock` |
 | `check --manifest` | Union of paths in `mona.toml` and `mona.lock` (or `mona.toml` alone if `mona.lock` is absent) |
 
-Passing any `OUT` operand outside the command's input set fails immediately with exit `2`.
+An unknown path or a prefix with no matches exits `2`.
 
 ---
 
@@ -224,7 +224,8 @@ Accepts one or more project-relative `PATH` operands. Does not accept `--out` or
 Replace the `source` of an existing `out` in `mona.toml`. Leaves `mona.lock` and data files untouched.
 
 ```sh
-mona replace OUT SOURCE [--file PATH] [--glob PATTERN] [--checksum ALGORITHM:HEX] [--dry-run]
+mona replace OUT SOURCE [--file PATH] [--glob PATTERN] \
+  [--checksum ALGORITHM:HEX] [--verify] [--dry-run]
 ```
 
 | Argument / Option | Description |
@@ -233,9 +234,11 @@ mona replace OUT SOURCE [--file PATH] [--glob PATTERN] [--checksum ALGORITHM:HEX
 | `SOURCE` | A local source, direct URL, or archive source resolving to exactly one file. |
 | `--file PATH`, `--glob PATTERN` | Select a file from an archive source. |
 | `--checksum ALGORITHM:HEX` | Declare an MD5 or SHA-256 checksum for a direct URL. |
+| `--verify` | Verify the remote file against `mona.lock` and any `--checksum` before changing the source. |
 | `--dry-run` | Print the proposed change without writing `mona.toml`. |
 
 - Use `local` or the exact `OUT` path to set `kind = "local"`. A different local path exits `2`.
+- Only `--verify` reads `mona.lock`. It requires a remote replacement and a valid lock (exit `2` otherwise). A missing record for `OUT` exits `1`. Verification reads the full file even if the source is identical or `--dry-run` is set.
 
 <div class="mona-tsv" role="region" aria-label="mona replace TSV output" tabindex="0" markdown="block">
 
@@ -252,10 +255,10 @@ With `--dry-run`, output has the same columns as `mona add --dry-run`. `action` 
 
 ## `mona sync`
 
-Download missing remote files and verify or record their byte sizes and SHA-256 digests in `mona.lock`.
+Restore missing files and verify or record their byte sizes and SHA-256 digests in `mona.lock`.
 
 ```sh
-mona sync [--locked | --update | --prune] [--jobs N] [OUT ...]
+mona sync [--locked [--from DIR] | --update | --prune] [--jobs N] [OUT ...]
 ```
 
 | Argument / Option | Description |
@@ -304,14 +307,15 @@ Default sync and `--update` drop undeclared records when run without operands an
 
 ## `mona sync --locked`
 
-Restore missing files using the sources in `mona.toml` and verify all selected files using the sizes and SHA-256 digests in `mona.lock`.
+Restore missing files from declared sources or a local directory and verify all selected files against `mona.lock`.
 
 ```sh
-mona sync --locked [--jobs N] [OUT ...]
+mona sync --locked [--from DIR] [--jobs N] [OUT ...]
 ```
 
 | Argument / Option | Description |
 | --- | --- |
+| `--from DIR` | Restore missing files from `DIR/<out>` without network access. Relative `DIR` paths are resolved from the current working directory. `DIR` needs no project files. |
 | `--jobs N` | Positive integer maximum number of concurrent transfers (default: `4`). |
 | `OUT ...` | Optional project-relative paths declared in `mona.toml`. Defaults to the union of `mona.toml` and `mona.lock` paths. |
 
@@ -319,10 +323,10 @@ mona sync --locked [--jobs N] [OUT ...]
 - Validates the entire requested scope upfront before resolving archive locations, transferring bytes, or creating files:
   - Without `OUT` operands, the scope is the union of `mona.toml` and `mona.lock`. Any `removed` or `unlocked` entry aborts with exit `1`.
   - With `OUT` operands, an undeclared path exits `2` even if present in `mona.lock`, and any `unlocked` selection aborts with exit `1`.
-- For each valid (`locked`) path:
-  - If a regular file already exists at `out`, verifies its `size_bytes` and `sha256` against `mona.lock`. Matching files are reported as `present` without network access; differing bytes or non-regular files fail with exit `1` without overwriting the destination.
-  - If missing and `kind = "local"`, fails with exit `1` (`Missing local input: supply the file at this path`).
-  - If missing and remote, locates the file (`url` literally, or fresh archive lookup for `reads`, `reference`, or `zenodo`), downloads to a staging file, verifies both `size_bytes` and `sha256` against `mona.lock`, and publishes atomically to `out`.
+- Verifies existing files against `mona.lock`. Matching files are reported as `present` without network access. Differing bytes or non-regular files fail with exit `1` without overwriting the destination.
+- With `--from`, requires a regular source file for every missing `out`, including `local` inputs, before copying. Source symlinks must resolve within `DIR`.
+- Without `--from`, a missing `local` input exits `1`. Missing remote inputs are downloaded from their URL or resolved archive location.
+- Verifies each copy or download against the locked `size_bytes` and `sha256` before publishing it atomically to `out`.
 
 <div class="mona-tsv" role="region" aria-label="mona sync --locked TSV output" tabindex="0" markdown="block">
 
@@ -407,6 +411,6 @@ refs/mt.fa.gz	ok	f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd157
 | Code | Meaning |
 | --- | --- |
 | `0` | Success (including `mona init` when `mona.toml` exists and `mona sync --prune` when `mona.lock` is absent). |
-| `1` | Data, consistency, verification, or transfer failure: missing local input, HTTP/FTP/OS I/O error, checksum or digest mismatch, `sync --locked` path mismatch, `check --manifest` missing lock or non-`locked` entry, `check` any non-`ok` entry, or concurrent project metadata modification. |
-| `2` | Usage, configuration, or schema error: invalid CLI arguments (such as `sync --prune` with `OUT`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version, invalid `OUT` operand, unsafe or colliding destination path, or invalid source or file selection. |
+| `1` | Data, consistency, verification, or transfer failure: missing local input, unusable `--from` source, HTTP/FTP/OS I/O error, checksum or digest mismatch, missing `replace --verify` lock record, `sync --locked` path mismatch, `check --manifest` missing lock or non-`locked` entry, `check` any non-`ok` entry, or concurrent project metadata modification. |
+| `2` | Usage, configuration, or schema error: invalid CLI arguments (such as `sync --from` without `--locked`), missing `--project` directory, missing required `mona.toml` or `mona.lock`, invalid or unsupported schema version, invalid `OUT` operand, unsafe or colliding destination path, or invalid source or file selection. |
 | `130` | Interrupted (`KeyboardInterrupt`). |
