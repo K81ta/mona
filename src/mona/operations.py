@@ -1,6 +1,6 @@
 """Synchronize data and check file or manifest identity for a locked project."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from threading import Lock
 
 from . import fetcher, models, providers
@@ -93,8 +93,10 @@ def _locator():
         yield locate, retry
 
 
-def sync(project, outputs, *, mode=None, jobs=None):
+def sync(project, outputs, *, mode=None, jobs=None, from_dir=None):
     """Apply the selected sync mode and return TSV columns, rows and exit code."""
+    if from_dir is not None and mode != "locked":
+        raise SpecError("sync --from requires --locked")
     if mode == "prune" and (outputs or jobs is not None):
         raise SpecError("sync --prune does not accept output paths or --jobs")
     manifest_path, lock_path = project / "mona.toml", project / "mona.lock"
@@ -129,10 +131,11 @@ def sync(project, outputs, *, mode=None, jobs=None):
     selected = {out: entries[out] for out in scope}
     carried = {out: records[out] for out in records.keys() - selected.keys()} if outputs else {}
     expected = {out: records[out] for out in scope if out in records} if mode != "update" else {}
-    with _locator() as (locate, retry):
+    locator = _locator() if from_dir is None else nullcontext((None, None))
+    with locator as (locate, retry):
         measured, rows = fetcher.sync(
             project, selected, locate=locate, jobs=4 if jobs is None else jobs,
-            retry=retry, expected=expected, carried=carried,
+            retry=retry, expected=expected, carried=carried, from_dir=from_dir,
         )
 
     if mode == "locked":

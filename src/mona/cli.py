@@ -84,6 +84,8 @@ def _parse_args(argv):
                       help="measure selected inputs and update their lock records")
     mode.add_argument("--prune", dest="mode", action="store_const", const="prune",
                       help="drop undeclared lock records without reading data files")
+    sync.add_argument("--from", dest="from_dir", type=Path, metavar="DIR",
+                      help="restore missing files from DIR with --locked")
     sync.add_argument("--jobs", type=_positive, metavar="N", help="maximum simultaneous transfers (default: 4)")
     check = add_command("check", "Verify the local files in mona.lock offline.")
     check.add_argument("--manifest", action="store_true",
@@ -96,8 +98,13 @@ def _parse_args(argv):
     project_args, command_args = project_option.parse_known_args(_literal_selectors(argv))
     args = parser.parse_args(command_args)
     args.project = project_args.project
-    if args.command == "sync" and args.mode == "prune" and (args.outputs or args.jobs is not None):
-        parser.error("sync --prune does not accept output paths or --jobs")
+    if args.command == "sync":
+        if args.from_dir is not None:
+            if args.mode != "locked":
+                raise SpecError("sync --from requires --locked")
+            args.from_dir = args.from_dir.absolute()
+        if args.mode == "prune" and (args.outputs or args.jobs is not None):
+            parser.error("sync --prune does not accept output paths or --jobs")
     return args
 
 
@@ -365,7 +372,9 @@ def main(argv=None):
                 return _author(args, project)
         if args.command == "sync":
             with fetcher.project_lock(project, write=True):
-                columns, rows, code = operations.sync(project, args.outputs, mode=args.mode, jobs=args.jobs)
+                columns, rows, code = operations.sync(
+                    project, args.outputs, mode=args.mode, jobs=args.jobs, from_dir=args.from_dir,
+                )
         else:
             with fetcher.project_lock(project, write=False):
                 columns, rows, code = operations.check(project, args.outputs, manifest=args.manifest)

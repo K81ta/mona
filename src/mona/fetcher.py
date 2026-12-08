@@ -604,7 +604,7 @@ def _require_local(project, final):
         raise DataError("Missing local input: supply the file at this path") from None
 
 
-def _inspect(project, final, source, expected, stop):
+def _inspect(project, final, source, expected, stop, *, allow_missing_local=False):
     try:
         with _directory(project, final.parent) as parent:
             checksum = source.get("checksum") if expected is None else None
@@ -614,7 +614,7 @@ def _inspect(project, final, source, expected, stop):
             _verify_checksum(measured, checksum)
             return _FileResult(measured.identity)
     except FileNotFoundError:
-        if source["kind"] == "local":
+        if source["kind"] == "local" and not allow_missing_local:
             raise DataError("Missing local input: supply the file at this path") from None
         return None
 
@@ -625,6 +625,35 @@ def _download(project, out, final, source, expected, locate, stop, retry):
     with _stage_destination(project, final) as stage:
         identity = _retrieve(source, locate, stop, expected=expected, stream=stage.stream, retry=retry)
         return _publish(project, out, final, stage, identity, stop)
+
+
+def _restore_source(root, out):
+    try:
+        source = models.project_path(root, out)
+        if not source.is_relative_to(root):
+            raise DataError("Restore source escaped the directory")
+        with _directory(root, source.parent) as parent:
+            _stat_regular(parent, source.name)
+    except (OSError, SpecError) as exc:
+        raise DataError(f"Cannot use restore source: {exc}") from exc
+    return source
+
+
+def _restore(project, out, final, root, source, expected, stop):
+    if models.project_path(project, out) != final:
+        raise DataError("Destination path changed before transfer")
+    with (
+        _directory(root, source.parent) as parent,
+        _open_regular(parent, source.name) as (stream, _),
+        _stage_destination(project, final) as stage,
+    ):
+        measured = _Digests()
+        while chunk := stream.read(_CHUNK):
+            _ensure_running(stop)
+            stage.stream.write(chunk)
+            measured.update(chunk)
+        _verify_identity(measured, expected)
+        return _publish(project, out, final, stage, measured.identity, stop)
 
 
 def _parallel(items, action, jobs, retry):
@@ -661,8 +690,8 @@ def _parallel(items, action, jobs, retry):
     return {out: result for (out, _), (result, _) in zip(items, results, strict=True)}
 
 
-def sync(project, entries, *, locate, jobs=4, retry=None, expected=None, carried=()):
-    """Verify or measure selected entries, then retrieve all missing remote files."""
+def sync(project, entries, *, locate, jobs=4, retry=None, expected=None, carried=(), from_dir=None):
+    """Verify or measure selected entries, then retrieve or restore missing files."""
     project = Path(project).resolve()
     items = sorted(entries.items())
     paths = models.validate_destinations(sorted(entries.keys() | set(carried)), project=project)
@@ -671,20 +700,36 @@ def sync(project, entries, *, locate, jobs=4, retry=None, expected=None, carried
         retry = RetryPolicy()
 
     def inspect(out, source, stop):
-        return _inspect(project, paths[out], source, digests.get(out), stop)
+        return _inspect(project, paths[out], source, digests.get(out), stop, allow_missing_local=from_dir is not None)
 
     def download(out, source, stop):
         return _download(project, out, paths[out], source, digests.get(out), locate, stop, retry)
 
-    local = [(out, source) for out, source in items if source["kind"] == "local"]
-    _parallel(local, lambda out, _source, _stop: _require_local(project, paths[out]), jobs, retry)
+    if from_dir is None:
+        local = [(out, source) for out, source in items if source["kind"] == "local"]
+        _parallel(local, lambda out, _source, _stop: _require_local(project, paths[out]), jobs, retry)
     present = _parallel(items, inspect, jobs, retry)
     missing = [(out, source) for out, source in items if present[out] is None]
-    downloaded = _parallel(missing, download, jobs, retry)
+    acquired = {}
+    if from_dir is None:
+        acquired = _parallel(missing, download, jobs, retry)
+    elif missing:
+        try:
+            root = Path(from_dir).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise DataError(f"Cannot open restore directory {from_dir}: {exc}") from exc
+        if not root.is_dir():
+            raise DataError(f"Restore source is not a directory: {from_dir}")
+        sources = _parallel(missing, lambda out, _source, _stop: _restore_source(root, out), jobs, retry)
+
+        def restore(out, source, stop):
+            return _restore(project, out, paths[out], root, source, digests[out], stop)
+
+        acquired = _parallel(list(sources.items()), restore, jobs, retry)
     records = {}
     rows = []
     for out, _ in items:
-        result = present[out] or downloaded[out]
+        result = present[out] or acquired[out]
         size, digest = result.identity
         records[out] = {"size_bytes": size, "sha256": digest}
         status = "present"
