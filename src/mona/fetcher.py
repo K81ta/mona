@@ -382,9 +382,6 @@ def _http(url, receive, reset, *, stop, retry):
                 offset = 0
                 problem = str(exc)
             except TRANSIENT_ERRORS as exc:
-                if partial:
-                    reset()
-                    offset = 0
                 problem = f"HTTP {type(exc).__name__}"
             except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
                 raise DataError(f"Retrieval failed: HTTP {type(exc).__name__}") from None

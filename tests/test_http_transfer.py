@@ -84,7 +84,7 @@ def test_sync_range_resume(tmp_path, monkeypatch, capsys, clock, case):
     full = (None, None)
     requests = []
     representation = {"ETag": ETAG, "Content-Encoding": "gzip", "Content-Length": str(len(wire))}
-    keep_first = case in {"valid", "multiple-slices"}
+    keep_first = case in {"valid", "multiple-slices", "disconnect-on-206"}
     initial_prefix = wire[:offset] if keep_first else b"\0" * offset
     headers = representation.copy()
     if case == "weak":
@@ -137,6 +137,14 @@ def test_sync_range_resume(tmp_path, monkeypatch, capsys, clock, case):
                     "Content-Length": str(stop - start),
                 }))
                 expected.append((f"bytes={start}-", ETAG))
+        elif case == "disconnect-on-206":
+            start += 3
+            responses.append(reply(wire[start:], status=206, headers={
+                **representation,
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Content-Length": str(end - start + 1),
+            }))
+            expected.append((f"bytes={start}-", ETAG))
         elif case != "valid":
             responses.append(after_restart)
             expected.append(full)
@@ -152,6 +160,8 @@ def test_sync_range_resume(tmp_path, monkeypatch, capsys, clock, case):
     if case == "multiple-slices":
         assert len(requests) > http.RETRIES + 1
         assert clock.delays == [0.25]
+    elif case == "disconnect-on-206":
+        assert clock.delays == [0.25, 0.5]
     assert_locked(tmp_path, wire, capsys)
 
 
