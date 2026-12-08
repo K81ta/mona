@@ -205,7 +205,10 @@ def inventory_member_location(client, checksum_url, inventory_member, *, bsd=Fal
 
 class ProviderClient:
     def __init__(self, metadata_client):
+        from .zenodo import PinnedRecords
+
         self.metadata = metadata_client
+        self._zenodo = PinnedRecords(metadata_client)
 
     def resolve(self, category, name, spec):
         from . import zenodo
@@ -240,7 +243,6 @@ class ProviderClient:
         return zenodo.search(self.metadata, spec, diagnostic=diagnostic)
 
     def locate_source(self, source):
-        from . import zenodo
         from .reads import locate_read
 
         kind = source["kind"]
@@ -249,7 +251,7 @@ class ProviderClient:
         if kind == "reads":
             return locate_read(self.metadata, source)
         if kind == "zenodo":
-            return zenodo.locate(self.metadata, source)
+            return self._zenodo.locate(source)
         if kind == "reference":
             provider = _providers().get(source["provider"])
             member = source["member"]

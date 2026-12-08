@@ -3,12 +3,14 @@ import json
 from collections import Counter
 from csv import DictReader
 from threading import Barrier
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
 from mona import cli, models
 from mona.http import MetadataClient
+from mona.providers import LocatedSource, ProviderClient
 from mona.providers import zenodo as provider
 
 RECORDS = "https://zenodo.org/api/records"
@@ -189,8 +191,23 @@ def test_search_omits_unregistrable_zenodo_keys_without_hiding_valid_files(tmp_p
     assert (tmp_path / "file.tsv").read_bytes() == PAYLOAD
 
 
+def test_search_and_pinned_lookup_keep_separate_inventories(zenodo):
+    routes, _ = zenodo
+    routes[f"{RECORDS}/{VERSION}/files"][1]["entries"].append(file(member="part:name.tsv"))
+    source = {"kind": "zenodo", "record": VERSION, "member": MEMBER}
+    diagnostics = []
+    with MetadataClient() as metadata:
+        client = ProviderClient(metadata)
+        assert client.locate_source(source) == LocatedSource(CONTENT, len(PAYLOAD), f"md5:{md5(PAYLOAD)}")
+        row, = client.search_zenodo({"target": "123"}, diagnostic=diagnostics.append)
+        assert (row["record"], row["file"]) == (VERSION, MEMBER)
+        assert diagnostics == [f"Zenodo record {VERSION}: ignoring unregistrable file key 'part:name.tsv'"]
+        with pytest.raises(provider.ZenodoError, match=f"record 123 resolved to {VERSION}"):
+            client.locate_source(source | {"record": "123"})
+
+
 @pytest.mark.parametrize("target", ["10.5281/zenodo.123", VERSION])
-def test_parallel_sync_uses_pinned_id_shared_catalog_and_content_links(tmp_path, capsys, zenodo, target):
+def test_parallel_sync_uses_pinned_id_shared_catalog_and_content_links(tmp_path, capsys, zenodo, target, monkeypatch):
     routes, requests = zenodo
     second = "another/values.csv"
     second_content = f"https://downloads.example/second?token={SECRET}"
@@ -214,8 +231,19 @@ def test_parallel_sync_uses_pinned_id_shared_catalog_and_content_links(tmp_path,
     routes[f"{RECORDS}/125"] = (200, record("125"))
     routes[f"{RECORDS}/{VERSION}"][1]["links"] = {"latest": f"{RECORDS}/125"}
     requests.clear()
+    new_future = Mock(wraps=provider.Future)
+    load_record = Mock(wraps=provider._record)
+    load_files = Mock(wraps=provider._files)
+    monkeypatch.setattr(provider, "Future", new_future)
+    monkeypatch.setattr(provider, "_record", load_record)
+    monkeypatch.setattr(provider, "_files", load_files)
     assert run(tmp_path, "sync", "--jobs", "2") == 0
     assert Counter(requests) == Counter([f"{RECORDS}/{VERSION}", f"{RECORDS}/{VERSION}/files", CONTENT, second_content])
+    load_record.assert_called_once()
+    metadata = load_record.call_args.args[0]
+    load_record.assert_called_with(metadata, VERSION, pinned=True)
+    load_files.assert_called_once_with(metadata, VERSION, skip_invalid_keys=True)
+    new_future.assert_called_once_with()
     for member in (MEMBER, second):
         assert (tmp_path / member).read_bytes() == PAYLOAD
     result = capsys.readouterr()

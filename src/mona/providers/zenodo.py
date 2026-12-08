@@ -1,6 +1,8 @@
 """Resolve version-pinned records and their literal file keys from Zenodo."""
 
 import re
+from concurrent.futures import Future
+from threading import Lock
 from urllib.parse import urlsplit
 
 import httpx
@@ -176,10 +178,36 @@ def resolve(client, spec):
     return {"files": [{"kind": "zenodo", "record": row["record"], "member": row["file"]} for row in rows]}
 
 
-def locate(client, source):
-    record, _ = _record(client, source["record"], pinned=True)
-    member = source["member"]
-    files = _files(client, record, skip_invalid_keys=True)
-    if member not in files:
-        raise ZenodoError(f"Zenodo record {record}: file {member!r} is missing")
-    return files[member]
+class PinnedRecords:
+    """Share parsed file inventories for the lifetime of one provider client."""
+
+    def __init__(self, client):
+        self._client = client
+        self._records = {}
+        self._lock = Lock()
+
+    def _load(self, record):
+        with self._lock:
+            shared = self._records.get(record)
+            if shared is not None:
+                return shared
+            self._records[record] = pending = Future()
+        try:
+            pinned, _ = _record(self._client, record, pinned=True)
+            files = _files(self._client, pinned, skip_invalid_keys=True)
+        except BaseException as exc:
+            pending.set_exception(exc)
+            raise
+        pending.set_result(files)
+        return pending
+
+    def locate(self, source):
+        record = source["record"]
+        member = source["member"]
+        shared = self._records.get(record)
+        if shared is None:
+            shared = self._load(record)
+        files = shared.result()
+        if member not in files:
+            raise ZenodoError(f"Zenodo record {record}: file {member!r} is missing")
+        return files[member]
