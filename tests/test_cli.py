@@ -144,6 +144,8 @@ def test_replace_previews_source_edit_and_preserves_comments(initial, monkeypatc
     monkeypatch.setattr(cli, "MetadataClient", forbidden)
     monkeypatch.setattr(fetcher, "measure", forbidden)
     monkeypatch.setattr(fetcher, "sync", forbidden)
+    monkeypatch.setattr(cli, "lock_fingerprint", forbidden)
+    monkeypatch.setattr(operations, "_lock", forbidden)
     assert cli.main(["add", "--dry-run", "sample", "other"]) == 2
     assert "sample" in capsys.readouterr().err
     assert cli.main(["replace", "sample", "local", "--dry-run"]) == 0

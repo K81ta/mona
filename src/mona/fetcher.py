@@ -404,14 +404,15 @@ def _ftp(parts, receive):
         raise DataError(f"Retrieval failed: FTP {type(exc).__name__}") from None
 
 
-def _retrieve(source, locate, stop, *, expected, stream, retry):
+def _retrieve(source, locate, stop, *, expected, retry, stream=None, checksum=None):
     _ensure_running(stop)
     location = _transfer_url(source, locate)
     parts = _validate_url(location.url)
     size = location.size_bytes if expected is None else None
     if size is not None and (type(size) is not int or size < 0):
         raise DataError("Retrieval failed: invalid transfer size")
-    checksum = location.checksum if expected is None else None
+    if expected is None:
+        checksum = location.checksum
     if checksum is not None:
         try:
             checksum = models.normalize_checksum(checksum, "transfer")
@@ -421,16 +422,18 @@ def _retrieve(source, locate, stop, *, expected, stream, retry):
 
     def receive(chunk):
         _ensure_running(stop)
-        try:
-            stream.write(chunk)
-        except OSError as exc:
-            raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
+        if stream is not None:
+            try:
+                stream.write(chunk)
+            except OSError as exc:
+                raise DataError(f"Cannot write temporary data: {exc.strerror}") from exc
         measured.update(chunk)
 
     def reset():
         nonlocal measured
-        stream.seek(0)
-        stream.truncate()
+        if stream is not None:
+            stream.seek(0)
+            stream.truncate()
         measured = _Digests(checksum)
 
     if parts.scheme == "ftp":
@@ -443,11 +446,16 @@ def _retrieve(source, locate, stop, *, expected, stream, retry):
     _ensure_running(stop)
     if expected is not None:
         _verify_identity(measured, expected)
-    else:
-        if size is not None and measured.size != size:
-            raise DataError(f"Transfer size mismatch: expected {size} bytes, measured {measured.size} bytes")
-        _verify_checksum(measured, checksum, transfer=True)
+    elif size is not None and measured.size != size:
+        raise DataError(f"Transfer size mismatch: expected {size} bytes, measured {measured.size} bytes")
+    _verify_checksum(measured, checksum, transfer=True)
     return measured.identity
+
+
+def verify(source, record, *, locate, retry):
+    """Verify a remote source against a lock record without writing data."""
+    checksum = source.get("checksum") if source["kind"] == "url" else None
+    _retrieve(source, locate, None, expected=_expected(record), retry=retry, checksum=checksum)
 
 
 def _verify_identity(measured, expected, *, existing=False):

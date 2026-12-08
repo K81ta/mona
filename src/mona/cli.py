@@ -15,6 +15,7 @@ from . import fetcher, models, operations, planner, providers
 from .http import MetadataClient
 from .models import DataError, SpecError
 from .project import commit as _commit
+from .project import lock_fingerprint
 from .project import snapshot as _snapshot
 
 
@@ -63,6 +64,7 @@ def _parse_args(argv):
     replace = add_command("replace", "Change the source of an existing input.")
     replace.add_argument("out", metavar="OUT", help="existing project-relative destination path")
     replace.add_argument("source", metavar="SOURCE", help="local, the output path, a direct URL, or an archive source")
+    replace.add_argument("--verify", action="store_true", help="verify source bytes against mona.lock before editing")
     replace.set_defaults(out_dir=None)
     for command in (search, add, replace):
         repeatable = " (repeatable)" if command is not replace else ""
@@ -277,20 +279,35 @@ def _add(args, project, existing):
     return requested
 
 
-def _replace(args, existing):
+def _replace(args, existing, lock_path):
     if args.out not in existing:
         raise SpecError(f"unknown output path: {args.out!r}")
     source = planner.parse_source(args.source)
     _validate_author_options(args, [source])
-    if source.kind != "local":
-        return _expand_inputs(args, [source])
-    if source.value not in ("local", args.out):
-        raise SpecError(f"{args.out}: a local replacement must be 'local' or the output path itself")
-    return {args.out: {"kind": "local"}}
+    if source.kind == "local":
+        if args.verify:
+            raise SpecError("replace --verify requires a remote source")
+        if source.value not in ("local", args.out):
+            raise SpecError(f"{args.out}: a local replacement must be 'local' or the output path itself")
+        return {args.out: {"kind": "local"}}, None
+    if not args.verify:
+        return _expand_inputs(args, [source]), None
+
+    try:
+        lock_before = lock_fingerprint(lock_path)
+    except OSError as exc:
+        raise SpecError(f"cannot read mona.lock: {exc}") from exc
+    _, records = operations._lock(lock_path, required=True)
+    operations._require_matching_records((args.out,), existing, records)
+    requested = _expand_inputs(args, [source])
+    with operations._locator() as (locate, retry):
+        fetcher.verify(requested[args.out], records[args.out], locate=locate, retry=retry)
+    return requested, lock_before
 
 
 def _author(args, project):
     path = project / "mona.toml"
+    lock_path = project / "mona.lock"
     before = _snapshot(path)
     if before is None:
         if args.command == "replace":
@@ -302,8 +319,9 @@ def _author(args, project):
         except SpecError as exc:
             raise SpecError(f"cannot read mona.toml: {exc}") from exc
 
+    lock_before = None
     if args.command == "replace":
-        requested = _replace(args, existing)
+        requested, lock_before = _replace(args, existing, lock_path)
         additions = {}
         replacements = {out: source for out, source in requested.items() if existing[out] != source}
     else:
@@ -311,7 +329,7 @@ def _author(args, project):
         replacements = {}
 
     def unchanged():
-        return _snapshot(path) == before
+        return _snapshot(path) == before and (lock_before is None or lock_fingerprint(lock_path) == lock_before)
 
     if additions or replacements:
         content = _edit_manifest(before, additions, replacements)
