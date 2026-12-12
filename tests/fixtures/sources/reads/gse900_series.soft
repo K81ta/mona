@@ -1,0 +1,8 @@
+^SERIES = GSE900
+!Series_title = Sequencing correspondence fixture
+!Series_sample_id = GSM901
+!Series_sample_id = GSM902
+!Series_sample_id = GSM903
+!Series_sample_id = GSM904
+!Series_sample_id = GSM905
+!Series_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRP900

@@ -1,0 +1,81 @@
+{
+  "entries": [
+    {
+      "key": "fission-yeast-supplement",
+      "title": "Fission yeast study Supplementary Table S1",
+      "category": "study-supplement",
+      "snapshot": "fission-yeast-supplement.mona.json",
+      "description": "Published spreadsheet of fission yeast genes required for proliferation under low-glucose conditions.",
+      "distribution": "Royal Society Figshare / Ayaka Mori and colleagues",
+      "version": "Figshare 24218498 v1",
+      "source_url": "https://doi.org/10.6084/m9.figshare.24218498.v1",
+      "size_bytes": 17965
+    },
+    {
+      "key": "human-mitochondrion",
+      "title": "Human mitochondrial RefSeq",
+      "category": "human-reference",
+      "snapshot": "human-mitochondrion.mona.json",
+      "description": "The revised Cambridge Reference Sequence for the human mitochondrial genome in plain FASTA.",
+      "distribution": "NCBI RefSeq / revised Cambridge Reference Sequence",
+      "version": "NC_012920.1",
+      "source_url": "https://www.ncbi.nlm.nih.gov/nuccore/NC_012920.1",
+      "size_bytes": 16864
+    },
+    {
+      "key": "mouse-mitochondrion",
+      "title": "Mouse mm39 mitochondrial FASTA",
+      "category": "mouse-reference",
+      "snapshot": "mouse-mitochondrion.mona.json",
+      "description": "The mitochondrial chromosome from the UCSC GRCm39 mouse assembly distribution.",
+      "distribution": "UCSC Genome Browser / Genome Reference Consortium",
+      "version": "GRCm39/mm39",
+      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/mm39/chromosomes/",
+      "size_bytes": 5385
+    },
+    {
+      "key": "mouse-rnaseq-1000",
+      "title": "Mouse mammary RNA-seq teaching subset",
+      "category": "public-sequencing",
+      "snapshot": "mouse-rnaseq-1000.mona.json",
+      "description": "One thousand public single-end RNA-seq reads from SRR1552444 distributed by the Galaxy Training Network.",
+      "distribution": "Zenodo / Helena Rasche, Galaxy Training Network",
+      "version": "Zenodo 4249555",
+      "source_url": "https://zenodo.org/records/4249555",
+      "size_bytes": 86918
+    },
+    {
+      "key": "tutorial",
+      "title": "UCSC hg38 mitochondrial FASTA",
+      "category": "tutorial",
+      "snapshot": "tutorial.mona.json",
+      "description": "Gzip-compressed mitochondrial chromosome from hg38 for a small first download.",
+      "distribution": "UCSC Genome Browser / Genome Reference Consortium",
+      "version": "GRCh38/hg38",
+      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/",
+      "size_bytes": 5549
+    },
+    {
+      "key": "yeast-mitochondrial-reference",
+      "title": "Budding yeast mitochondrial sequence and annotation",
+      "category": "multi-file",
+      "snapshot": "yeast-mitochondrial-reference.mona.json",
+      "description": "NCBI FASTA and matching GFF3 for the S288C mitochondrial chromosome, linked as a mitochondrial ReferenceSet.",
+      "distribution": "NCBI RefSeq / Saccharomyces Genome Database",
+      "version": "NC_001224.1",
+      "source_url": "https://www.ncbi.nlm.nih.gov/nuccore/NC_001224.1",
+      "size_bytes": 162578
+    },
+    {
+      "key": "yeast-mitochondrion",
+      "title": "Budding yeast sacCer3 mitochondrial FASTA",
+      "category": "other-reference",
+      "snapshot": "yeast-mitochondrion.mona.json",
+      "description": "The S288C mitochondrial chromosome in the UCSC sacCer3 FASTA distribution.",
+      "distribution": "UCSC Genome Browser / Saccharomyces Genome Database",
+      "version": "R64-1-1/sacCer3",
+      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/sacCer3/chromosomes/",
+      "size_bytes": 22765
+    }
+  ]
+}

@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 page=docs/project/changelog.md
 tmp=$(mktemp "$page.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 {
-  printf '# Changelog\n\n<ul>\n'
-  gh api --paginate 'repos/K81ta/mona/pulls?state=closed&base=main&per_page=100' |
-    jq -sr '
-      add | map(select(.merged_at != null)) | unique_by(.number)
-      | sort_by(.merged_at, .number) | reverse[]
-      | "<li><a href=\"\(.html_url | @html)\">#\(.number) \(.title | @html)</a></li>"
-    '
-  printf '</ul>\n'
+  printf '# Changelog\n\n'
+  for note in docs/project/release-notes-*.md; do
+    test -f "$note"
+    title=$(sed -n '1s/^# //p' "$note")
+    test -n "$title"
+    printf -- '- [%s](%s)\n' "$title" "${note##*/}"
+  done
+  printf '\nFor previously published versions, see [GitHub releases](https://github.com/K81ta/mona/releases).\n'
 } > "$tmp"
-mv "$tmp" "$page"
+if [[ ${1:-} == --check ]]; then
+  diff -u "$page" "$tmp"
+else
+  if ! cmp -s "$page" "$tmp"; then
+    cat "$tmp" > "$page"
+  fi
+fi

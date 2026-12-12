@@ -1,0 +1,63 @@
+{
+  "bindings": [],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:dd8e472c1da36138de4de4166af4b11a41ecc3adb07e5dbdbb587e3589e7b859",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "fc392cde8e63b4d2e3a870bb97cc0626dea33d46dfb8abdebffada040f42ec92",
+        "size": 16864
+      },
+      "id": "mona.logical-input/1:sha256:5262a289d933d2803b41e02cb5cc254249db12b713d6b526b9e3994806ea52fd",
+      "path": "reference/NC_012920.1.fasta",
+      "role": "genome",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "fc392cde8e63b4d2e3a870bb97cc0626dea33d46dfb8abdebffada040f42ec92"
+          },
+          "metadata": {
+            "file_format": "fasta",
+            "organism": "Homo sapiens",
+            "version": "NC_012920.1"
+          },
+          "provider": "url",
+          "url": "https://www.ncbi.nlm.nih.gov/sviewer/viewer.fcgi?id=NC_012920.1&db=nuccore&report=fasta&retmode=txt"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:9608bb5f9b1023e20d782c81847880e5f1f4842a6ff46c3887fa49a16c0afca3",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1038/13779",
+        "title": "Reanalysis and revision of the Cambridge reference sequence for human mitochondrial DNA (Andrews et al., 1999, PMID 10508508)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/10508508/"
+      }
+    ],
+    "description": "The revised Cambridge Reference Sequence for the human mitochondrial genome in plain FASTA.",
+    "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+    "title": "Human mitochondrial RefSeq"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:881df502bcd01fcbb5c1cfce2c3dbe7896e0411373091dddc289e16208447f53",
+      "key": "mitochondrion",
+      "members": [
+        "mona.logical-input/1:sha256:5262a289d933d2803b41e02cb5cc254249db12b713d6b526b9e3994806ea52fd"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:5262a289d933d2803b41e02cb5cc254249db12b713d6b526b9e3994806ea52fd"
+      ],
+      "name": "human-mitochondrion"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:9ce6b55f22e4a64bee39fe6965824c7c5d9c894341624cf4cdc5177fd604627b"
+}

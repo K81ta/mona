@@ -1,0 +1,16 @@
+{
+  "genome": {"provider": "ncbi_refseq", "assembly_accession": "GCF_000001405.40", "assembly": "GRCh38.p14", "organism": "Homo sapiens"},
+  "same_accession": {"provider": "ensembl", "assembly_accession": "GCF_000001405.40", "assembly": "GRCh38", "organism": "homo_sapiens"},
+  "other_version": {"provider": "ncbi_refseq", "assembly_accession": "GCF_000001405.39", "assembly": "GRCh38.p13", "organism": "Homo sapiens"},
+  "other_accession": {"provider": "ncbi_refseq", "assembly_accession": "GCF_000001635.27", "assembly": "GRCm39", "organism": "Mus musculus"},
+  "genbank_unknown": {"provider": "ncbi_genbank", "assembly_accession": "GCA_000001405.29"},
+  "missing_accession_version": {"provider": "ncbi_refseq", "assembly_accession": "GCF_000001405"},
+  "missing_label_patch": {"provider": "ensembl", "assembly": "GRCh38", "organism": "Homo sapiens"},
+  "same_label": {"provider": "gencode", "assembly": "GRCh38.p14", "organism": "Homo sapiens"},
+  "other_patch_label": {"provider": "gencode", "assembly": "GRCh38.p13", "organism": "Homo sapiens"},
+  "other_build_label": {"provider": "gencode", "assembly": "GRCh37", "organism": "Homo sapiens"},
+  "alias": {"provider": "ensembl", "assembly": "hg19", "organism": "Homo sapiens"},
+  "cattle_1": {"provider": "ensembl", "assembly": "ARS-UCD1.2", "organism": "bos_taurus"},
+  "cattle_2": {"provider": "ncbi_refseq", "assembly": "ARS-UCD2.0", "organism": "Bos taurus"},
+  "unknown": {"provider": "ensembl"}
+}

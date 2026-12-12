@@ -1,0 +1,4 @@
+run_accession	experiment_accession	key	level	name_template	name	sample	status	message
+ERR102001	ERX202001	GSM200	sample	{run_accession}_treated	treated_1	pooled_label	named	""
+ERR102002	ERX202001	GSM200	sample	{run_accession}_treated	treated_2	pooled_label	named	""
+ERR102005	ERX202001	GSM200	sample	{run_accession}_treated	treated_5	pooled_label	named	""

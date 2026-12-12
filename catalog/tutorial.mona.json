@@ -1,0 +1,69 @@
+{
+  "bindings": [],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:c6366a38efb13de05726b9789f572eac2e7e0a2f81b1b0890d7904119e5e939f",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "4f7735feca8d21054553df68ce6bdca8f188dbcc5f4fba9a5778393be6446581",
+        "size": 5549
+      },
+      "id": "mona.logical-input/1:sha256:92d2f764dedd24e5a92aa6b0ec0cdcc800b6506b8e5c29333525f4778510448f",
+      "path": "reference/chrM.fa.gz",
+      "role": "genome",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "4f7735feca8d21054553df68ce6bdca8f188dbcc5f4fba9a5778393be6446581"
+          },
+          "metadata": {
+            "assembly": "GRCh38",
+            "file_format": "fasta.gz",
+            "organism": "Homo sapiens",
+            "version": "GRCh38/hg38"
+          },
+          "provider": "url",
+          "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chrM.fa.gz"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:18f7023991f35774e834c91f293a707eca81ccfa0af54faff3aa0f6a50fca05b",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1038/13779",
+        "title": "Reanalysis and revision of the Cambridge reference sequence for human mitochondrial DNA (Andrews et al., 1999, PMID 10508508)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/10508508/"
+      },
+      {
+        "doi": "10.1101/gr.229102",
+        "title": "The human genome browser at UCSC (Kent et al., 2002, PMID 12045153)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/12045153/"
+      }
+    ],
+    "description": "Gzip-compressed mitochondrial chromosome from hg38 for a small first download.",
+    "license_url": "https://genome.ucsc.edu/conditions.html",
+    "title": "UCSC hg38 mitochondrial FASTA"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:0ec65ec81df5ce841b1051df442ce9b16b196154b53f1d5cae1d5979ebe0f7ba",
+      "key": "chrm",
+      "members": [
+        "mona.logical-input/1:sha256:92d2f764dedd24e5a92aa6b0ec0cdcc800b6506b8e5c29333525f4778510448f"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:92d2f764dedd24e5a92aa6b0ec0cdcc800b6506b8e5c29333525f4778510448f"
+      ],
+      "name": "tutorial"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:ce6083aa971a2e3dbbadb0baa90b83c80be357d084c5fd27d347bbe9202e3ae5"
+}

@@ -1,0 +1,6 @@
+^SERIES = GSE1000
+!Series_title = Fixed supplementary archive example
+!Series_geo_accession = GSE1000
+!Series_status = Public on Jan 01 2020
+!Series_supplementary_file = ftp://ftp.ncbi.nlm.nih.gov/geo/series/GSE1nnn/GSE1000/suppl/GSE1000_RAW.tar
+!Series_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRP123456

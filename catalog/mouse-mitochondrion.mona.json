@@ -1,0 +1,68 @@
+{
+  "bindings": [],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:bd676d459f02f9bf13474f85762248200907ab19832fd5507ced2dcbd31ff501",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "72145ff2706f2b09523c5bd68bd9cfbe776f401239bba3708df2b2096029a19c",
+        "size": 5385
+      },
+      "id": "mona.logical-input/1:sha256:ca24021f71e1c4b866c8561374a091aca9fa65853a4833e07a9ad98caed23bb2",
+      "path": "reference/mm39.chrM.fa.gz",
+      "role": "genome",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "72145ff2706f2b09523c5bd68bd9cfbe776f401239bba3708df2b2096029a19c"
+          },
+          "metadata": {
+            "assembly": "GRCm39",
+            "file_format": "fasta.gz",
+            "organism": "Mus musculus",
+            "version": "GRCm39/mm39"
+          },
+          "provider": "url",
+          "url": "https://hgdownload.soe.ucsc.edu/goldenPath/mm39/chromosomes/chrM.fa.gz"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:8f80f1746415c808633c6d207ae72bc9d17c49f44fb5d80faa71a75f5d3cde06",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1101/gr.229102",
+        "title": "The human genome browser at UCSC (Kent et al., 2002, PMID 12045153)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/12045153/"
+      },
+      {
+        "title": "Genome Reference Consortium mouse assembly GRCm39",
+        "url": "https://www.ncbi.nlm.nih.gov/grc/mouse/data?asm=GRCm39"
+      }
+    ],
+    "description": "The mitochondrial chromosome from the UCSC GRCm39 mouse assembly distribution.",
+    "license_url": "https://genome.ucsc.edu/conditions.html",
+    "title": "Mouse mm39 mitochondrial FASTA"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:cceef2d226e1c7c5d45f7811fe04cfc962fbfd4e7fb44e8a8b63d95deb3b8971",
+      "key": "chrm",
+      "members": [
+        "mona.logical-input/1:sha256:ca24021f71e1c4b866c8561374a091aca9fa65853a4833e07a9ad98caed23bb2"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:ca24021f71e1c4b866c8561374a091aca9fa65853a4833e07a9ad98caed23bb2"
+      ],
+      "name": "mouse-mitochondrion"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:0ee775285a5b54b54184b6ebe16e831c24cc2addbe2c91323295526802d53595"
+}

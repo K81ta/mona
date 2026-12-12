@@ -1,0 +1,16 @@
+{
+  "reports": [
+    {
+      "accession": "GCF_002263795.3",
+      "organism": {"tax_id": 9913, "organism_name": "Bos taurus"},
+      "assembly_info": {"assembly_name": "ARS-UCD2.0", "release_date": "2023-07-01"},
+      "annotation_info": {"name": "GCF_002263795.3-RS_2024_12"}
+    },
+    {
+      "accession": "GCF_002263795.1",
+      "organism": {"tax_id": 9913, "organism_name": "Bos taurus"},
+      "assembly_info": {"assembly_name": "ARS-UCD1.2", "release_date": "2018-04-01"},
+      "annotation_info": {}
+    }
+  ]
+}

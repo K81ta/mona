@@ -1,0 +1,464 @@
+{
+  "schema": "mona.benchmark/1",
+  "measurements": [
+    {
+      "benchmark": "BM-01",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 1,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.2331402940035332,
+      "cpu_seconds": 0.300886106,
+      "process_io": {
+        "rchar": 103262733,
+        "wchar": 100675920,
+        "syscr": 15635,
+        "syscw": 12761,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22425600,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 100663296,
+      "metadata_requests": 0,
+      "body_requests": 24,
+      "allocated_bytes": 100696064,
+      "apparent_file_bytes": 100669920,
+      "metadata_file_bytes": 6624,
+      "additional_allocated_bytes": 100687872,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-02",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 1,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.08906372899946291,
+      "cpu_seconds": 0.206411201,
+      "process_io": {
+        "rchar": 203026823,
+        "wchar": 100675920,
+        "syscr": 15179,
+        "syscw": 433,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22589440,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 0,
+      "metadata_requests": 0,
+      "body_requests": 0,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 1.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-03",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 1,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.06967162400542293,
+      "cpu_seconds": 0.250925331,
+      "process_io": {
+        "rchar": 153144729,
+        "wchar": 100675920,
+        "syscr": 15407,
+        "syscw": 6522,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22335488,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 50331648,
+      "metadata_requests": 0,
+      "body_requests": 12,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.5,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-01",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 2,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.08012754299852531,
+      "cpu_seconds": 0.288574995,
+      "process_io": {
+        "rchar": 103262733,
+        "wchar": 100675920,
+        "syscr": 15635,
+        "syscw": 12678,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22499328,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 100663296,
+      "metadata_requests": 0,
+      "body_requests": 24,
+      "allocated_bytes": 100696064,
+      "apparent_file_bytes": 100669920,
+      "metadata_file_bytes": 6624,
+      "additional_allocated_bytes": 100687872,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-02",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 2,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.11375250900164247,
+      "cpu_seconds": 0.20768858099999998,
+      "process_io": {
+        "rchar": 203026725,
+        "wchar": 100675920,
+        "syscr": 15179,
+        "syscw": 433,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22401024,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 0,
+      "metadata_requests": 0,
+      "body_requests": 0,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 1.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-03",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 2,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.1265616900054738,
+      "cpu_seconds": 0.25200528499999997,
+      "process_io": {
+        "rchar": 153144386,
+        "wchar": 100675920,
+        "syscr": 15407,
+        "syscw": 6593,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22499328,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 50331648,
+      "metadata_requests": 0,
+      "body_requests": 12,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.5,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-01",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 3,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.13989709899760783,
+      "cpu_seconds": 0.293263254,
+      "process_io": {
+        "rchar": 103262292,
+        "wchar": 100675920,
+        "syscr": 15635,
+        "syscw": 12711,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22564864,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 100663296,
+      "metadata_requests": 0,
+      "body_requests": 24,
+      "allocated_bytes": 100696064,
+      "apparent_file_bytes": 100669920,
+      "metadata_file_bytes": 6624,
+      "additional_allocated_bytes": 100687872,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-02",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 3,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.12642184500873554,
+      "cpu_seconds": 0.210406373,
+      "process_io": {
+        "rchar": 203026284,
+        "wchar": 100675920,
+        "syscr": 15179,
+        "syscw": 433,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22462464,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 0,
+      "metadata_requests": 0,
+      "body_requests": 0,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 1.0,
+      "reusable_script_code_lines": 37
+    },
+    {
+      "benchmark": "BM-03",
+      "stage": "apply_pinned_manifest",
+      "tool": "curl-sha256sum",
+      "repetition": 3,
+      "environment": "default",
+      "project_specific_code_lines": 0,
+      "operation_count": 1,
+      "inputs": 24,
+      "logical_payload_bytes": 100663296,
+      "commands": [
+        {
+          "operation": [
+            "bash",
+            "$BENCHMARKS/fetch.sh",
+            "$CASE/wanted.tsv",
+            "$CASE/study",
+            "$CASE/seed",
+            "mona-benchmark.invalid:39255:127.0.0.1"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "wall_seconds": 0.1454583150043618,
+      "cpu_seconds": 0.25979894,
+      "process_io": {
+        "rchar": 153144582,
+        "wchar": 100675920,
+        "syscr": 15407,
+        "syscw": 6590,
+        "read_bytes": 0,
+        "write_bytes": 100667392,
+        "cancelled_write_bytes": 0
+      },
+      "peak_rss_bytes": 22581248,
+      "hash_bytes_by_algorithm": {
+        "sha256": 100663296
+      },
+      "network_payload_bytes": 50331648,
+      "metadata_requests": 0,
+      "body_requests": 12,
+      "allocated_bytes": 201375744,
+      "apparent_file_bytes": 201339840,
+      "metadata_file_bytes": 13248,
+      "additional_allocated_bytes": 100675584,
+      "additional_apparent_file_bytes": 100666608,
+      "additional_metadata_file_bytes": 3312,
+      "verified_files": 24,
+      "reuse_fraction_without_body_get": 0.5,
+      "reusable_script_code_lines": 37
+    }
+  ]
+}

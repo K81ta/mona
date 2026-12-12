@@ -1,0 +1,6 @@
+{
+  "D": {"byte": "d", "size": 400},
+  "E": {"byte": "e", "size": 500},
+  "interrupted": {"byte": "a", "size": 100},
+  "replacement": {"byte": "b", "size": 100}
+}

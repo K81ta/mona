@@ -1,0 +1,148 @@
+{
+  "recorded_at_utc": "2026-12-12T08:54:47.726002+00:00",
+  "mode": "installed",
+  "python": "3.11.18",
+  "revision": null,
+  "experiments": [
+    {
+      "experiment": "ucsc-hg38-chrm",
+      "status": "verified",
+      "commands": [
+        {
+          "command": [
+            "catalog",
+            "snapshot",
+            "tutorial",
+            "$EXPERIMENT/tutorial.mona.json"
+          ],
+          "exit_code": 0,
+          "wall_seconds": 0.10945195000385866,
+          "status": "success",
+          "summary": {
+            "category": "tutorial",
+            "citations": [
+              {
+                "doi": "10.1038/13779",
+                "title": "Reanalysis and revision of the Cambridge reference sequence for human mitochondrial DNA (Andrews et al., 1999, PMID 10508508)",
+                "url": "https://pubmed.ncbi.nlm.nih.gov/10508508/"
+              },
+              {
+                "doi": "10.1101/gr.229102",
+                "title": "The human genome browser at UCSC (Kent et al., 2002, PMID 12045153)",
+                "url": "https://pubmed.ncbi.nlm.nih.gov/12045153/"
+              }
+            ],
+            "dataset_id": "mona.dataset/1:sha256:c6366a38efb13de05726b9789f572eac2e7e0a2f81b1b0890d7904119e5e939f",
+            "description": "Gzip-compressed mitochondrial chromosome from hg38 for a small first download.",
+            "diagnostic_count": 0,
+            "diagnostic_counts": {},
+            "diagnostics_truncated": false,
+            "distribution": "UCSC Genome Browser / Genome Reference Consortium",
+            "key": "tutorial",
+            "logical_inputs": 1,
+            "next_steps": [
+              "mona restore tutorial.mona.json"
+            ],
+            "output": "$EXPERIMENT/tutorial.mona.json",
+            "size_bytes": 5549,
+            "snapshot": "tutorial.mona.json",
+            "snapshot_id": "snapshot:sha256:ce6083aa971a2e3dbbadb0baa90b83c80be357d084c5fd27d347bbe9202e3ae5",
+            "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/",
+            "terms_url": "https://genome.ucsc.edu/conditions.html",
+            "title": "UCSC hg38 mitochondrial FASTA",
+            "version": "GRCh38/hg38"
+          },
+          "diagnostic_codes": []
+        },
+        {
+          "command": [
+            "verify-public",
+            "$EXPERIMENT/tutorial.mona.json",
+            "--max-download-bytes",
+            "5549"
+          ],
+          "exit_code": 0,
+          "wall_seconds": 1.1923867870063987,
+          "status": "success",
+          "summary": {
+            "checked_at": "2026-12-12T08:54:49.010238+00:00",
+            "content_count": 1,
+            "dataset_id": "mona.dataset/1:sha256:c6366a38efb13de05726b9789f572eac2e7e0a2f81b1b0890d7904119e5e939f",
+            "detail_count": 2,
+            "diagnostic_count": 0,
+            "diagnostic_counts": {},
+            "diagnostics_truncated": false,
+            "expected_download_bytes": 5549,
+            "failed_input_count": 0,
+            "product_version": "1.0.0",
+            "publicly_restored": true,
+            "received_bytes": 5549,
+            "schema": "mona.public-verification/1",
+            "scope": {
+              "all_inputs": true,
+              "exclude": [],
+              "include": []
+            },
+            "snapshot_id": "snapshot:sha256:ce6083aa971a2e3dbbadb0baa90b83c80be357d084c5fd27d347bbe9202e3ae5",
+            "source_count": 1,
+            "unresolved_input_count": 0
+          },
+          "diagnostic_codes": []
+        },
+        {
+          "command": [
+            "restore",
+            "$EXPERIMENT/tutorial.mona.json",
+            "--target",
+            "$EXPERIMENT/restore",
+            "--no-cache",
+            "--no-cache-write",
+            "--no-pools",
+            "--max-download-bytes",
+            "5549",
+            "--method",
+            "copy"
+          ],
+          "exit_code": 0,
+          "wall_seconds": 0.622131272990373,
+          "status": "success",
+          "summary": {
+            "assessment_changes": 0,
+            "changes": 1,
+            "changes_truncated": false,
+            "completeness": {
+              "integrity": "not_requested",
+              "public_restorability": "not_requested",
+              "selection": "complete",
+              "snapshot": "complete",
+              "workspace": "complete"
+            },
+            "dataset_id": "mona.dataset/1:sha256:c6366a38efb13de05726b9789f572eac2e7e0a2f81b1b0890d7904119e5e939f",
+            "delta_change_count": 1,
+            "detail_count": 2,
+            "diagnostic_count": 0,
+            "diagnostic_counts": {},
+            "diagnostics_truncated": false,
+            "materialized_inputs": 1,
+            "received_bytes": 5549,
+            "snapshot_id": "snapshot:sha256:ce6083aa971a2e3dbbadb0baa90b83c80be357d084c5fd27d347bbe9202e3ae5",
+            "unplaced_inputs": 0,
+            "verified_inputs": null
+          },
+          "diagnostic_codes": []
+        }
+      ],
+      "independent_placement": {
+        "sha256": "4f7735feca8d21054553df68ce6bdca8f188dbcc5f4fba9a5778393be6446581",
+        "bytes": 5549
+      },
+      "dataset_id": "mona.dataset/1:sha256:c6366a38efb13de05726b9789f572eac2e7e0a2f81b1b0890d7904119e5e939f",
+      "snapshot_id": "snapshot:sha256:ce6083aa971a2e3dbbadb0baa90b83c80be357d084c5fd27d347bbe9202e3ae5"
+    }
+  ],
+  "wheel": {
+    "filename": "mona_biodata-1.0.0-py3-none-any.whl",
+    "sha256": "45956d278b3f2e1a27d8ca54df1b100af62b98eea028ec224b0aeab3049c21c7",
+    "source_revision": "709c6e166d01bb274c7e0788d44a09625b4f0433"
+  }
+}

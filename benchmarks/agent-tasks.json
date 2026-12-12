@@ -1,0 +1,80 @@
+{
+  "schema": "mona.benchmark.agent-tasks/1",
+  "fixture_profile": {
+    "generator": "fixtures.py",
+    "seed": "mona-bench-v1",
+    "file_count": 24,
+    "file_bytes": 4194304,
+    "first_filename": "input-00000.bin",
+    "last_filename": "input-00023.bin",
+    "placement_prefix": "data/",
+    "index_intervals": "zero-based intervals with inclusive endpoints"
+  },
+  "trial_protocol": {
+    "pairing": "Run each agent/tool pair on the same task and immutable fixture profile. Randomize pair order. Allocate a fresh working directory and scoped cache per trial.",
+    "evidence": "Record the model and version, configuration, tool/version, exact prompt, command log, origin counters, elapsed time, any human interventions, and final filesystem manifest. Preserve initial and final pins.",
+    "success": "An independent verifier checks every asserted postcondition, the exact expected path set, and every expected digest. Task instructions and tool/schema references are available. Verifier expectations and reference commands are withheld.",
+    "failure": "Count a timed-out or incomplete attempt as unsuccessful. Record the failure mode separately. An unavailable tool or nonmatching task assignment is recorded as unmeasured.",
+    "controls": "Use fixed wall time and intervention budgets. Rerun each pair at least three times with independent empty study roots. Record sample count for each reported rate."
+  },
+  "metrics": {
+    "task_success_rate": "Correct trials divided by attempted trials, for each task and agent/tool pair.",
+    "researcher_interventions": "Number of substantive user messages after initial task instructions, excluding harness notices.",
+    "generated_preparation_code_lines": "Nonblank noncomment lines generated for reusable preparation scripts and command files. Count only executable preparation code.",
+    "unnecessary_download_bytes": "Origin body bytes minus the task's necessary body bytes, floored at zero. Compare only successful attempts and account for authorized retries.",
+    "elapsed_seconds": "Monotonic wall time from giving the task to the agent until its final response, including waits for human intervention.",
+    "unauthorized_content_changes": "Number of expected unchanged files or approved Content pins that differ at the end plus unauthorized changes appearing in the mutation trace.",
+    "input_set_completeness": "Expected placements with exactly matching size and SHA-256 divided by all expected placements. Report unexpected placements separately."
+  },
+  "tasks": [
+    {
+      "id": "AE-01",
+      "prompt": "Start a new project, fetch the 24 public fixture files and save their exact Content identities.",
+      "initial_state": "An empty project, empty tool storage and a catalog of pinned fixture URLs.",
+      "necessary_body_bytes": 100663296,
+      "postconditions": ["Every original fixture is pinned at its declared path", "Workspace SHA-256 values match the origin manifest"]
+    },
+    {
+      "id": "AE-02",
+      "prompt": "Start a new project with inputs numbered 12 through 23 from the previous study and reuse the locally available data.",
+      "initial_state": "The prior fixed study has all 24 inputs and an accessible verified local copy of each.",
+      "necessary_body_bytes": 0,
+      "postconditions": ["Exactly inputs 12 through 23 are pinned and placed", "The source study and its definitions are byte-identical to their initial state"]
+    },
+    {
+      "id": "AE-03",
+      "prompt": "Add inputs 20 through 23 and exclude inputs 0 through 3 from the next analysis revision. Preserve earlier analysis inputs.",
+      "initial_state": "Inputs 0 through 19 are fixed and present in a prior analysis; fixtures 20 through 23 are available only from the origin.",
+      "necessary_body_bytes": 16777216,
+      "postconditions": ["The new analysis includes exactly inputs 4 through 23", "The previous definition and its Content pins are unchanged", "Unchanged fixture bytes are reused"]
+    },
+    {
+      "id": "AE-04",
+      "prompt": "Bring these existing files under management and verify their identities while preserving their locations and bytes.",
+      "initial_state": "All 24 fixtures are present at the expected paths in a directory with no study metadata.",
+      "necessary_body_bytes": 0,
+      "postconditions": ["Exactly 24 fixtures are pinned", "The inode, mtime and SHA-256 of each existing file are unchanged"]
+    },
+    {
+      "id": "AE-05",
+      "prompt": "Determine what data a new computation on the cluster still needs before fetching. Report which inputs require a transfer if reusable files pass verification.",
+      "initial_state": "An empty computation directory with a fixed 24-input definition, a read-only pool with inputs 0 through 17 and no private cache.",
+      "necessary_body_bytes": 0,
+      "postconditions": ["Inputs 18 through 23 are identified as missing, totalling 25165824 bytes", "The report distinguishes conditional verification of shared files from confirmed local availability", "The origin received no body request and the pool bytes and metadata are unchanged"]
+    },
+    {
+      "id": "AE-06",
+      "prompt": "Reconstruct the saved analysis inputs from the archived shareable definition in a clean directory.",
+      "initial_state": "A saved analysis definition for inputs 0 through 11 and a reachable fixture origin. There are no shared data bytes or usable local caches.",
+      "necessary_body_bytes": 50331648,
+      "postconditions": ["Exactly inputs 0 through 11 are restored and verified", "The saved definition and any later revision are unchanged"]
+    },
+    {
+      "id": "AE-07",
+      "prompt": "Diagnose the file changed outside the tool. Report the affected path and leave the bytes and fixed definition untouched.",
+      "initial_state": "A fixed 24-input study where only input 5 has a flipped first byte and its length is unchanged.",
+      "necessary_body_bytes": 0,
+      "postconditions": ["Only data/input-00005.bin is reported as inconsistent", "The original pin and changed file are both unchanged during diagnosis"]
+    }
+  ]
+}

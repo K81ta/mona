@@ -1,0 +1,29 @@
+[
+  {
+    "run": "ERR101",
+    "member": "arbitrary.fastq.gz",
+    "distribution": "submitted",
+    "checksums": {"md5": "11111111111111111111111111111111"},
+    "size": 108,
+    "sample": "ERS311",
+    "biosample": "SAMEA411"
+  },
+  {
+    "run": "ERR102",
+    "member": "arbitrary.fastq.gz",
+    "distribution": "submitted",
+    "checksums": {"md5": "22222222222222222222222222222222"},
+    "size": 208,
+    "sample": "ERS312",
+    "biosample": "SAMEA412"
+  },
+  {
+    "run": "ERR101",
+    "member": "arbitrary.fastq.gz",
+    "distribution": "ena_fastq",
+    "checksums": {"md5": "33333333333333333333333333333333"},
+    "size": 67,
+    "sample": "ERS311",
+    "biosample": "SAMEA411"
+  }
+]
