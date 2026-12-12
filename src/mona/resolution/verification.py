@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from urllib.parse import unquote, urlsplit
 
 from mona.contracts._projection import validate_public_json
@@ -239,7 +239,11 @@ class _PublicTransfers:
         outcomes: dict[_TargetKey, SourceRestoration] = {}
         diagnostics = ()
         try:
-            with TemporaryDirectory(prefix="mona-public-", dir=self.staging_parent) as directory:
+            staging_parent = self.staging_parent
+            if staging_parent is None:
+                # The system temporary path can contain a filesystem alias.
+                staging_parent = Path(gettempdir()).resolve(strict=True)
+            with TemporaryDirectory(prefix="mona-public-", dir=staging_parent) as directory:
                 transfers: dict[str, TransferRequest] = {}
                 transfer_targets: dict[str, tuple[_TargetKey, SourceRestoration]] = {}
                 for key, occurrences in groups.items():

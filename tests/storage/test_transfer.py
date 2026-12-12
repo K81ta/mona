@@ -362,20 +362,23 @@ def test_concurrent_processes_publish_one_complete_staging_file(tmp_path, bodies
         respond(handler, data)
 
     script = '''
+import json
 import sys
 from pathlib import Path
 from mona.contracts.common import ExecutionPolicy
 from mona.contracts.sources import TransportLocation
 from mona.contracts.storage import TransferRequest
 from mona.core.models import Content, Source
-from mona.storage import transfer as transfer_module
 from mona.storage.budget import OperationBudget
-from mona.storage.service import StorageService
 from mona.storage.transfer import TransferEngine
 item = TransferRequest('item', Source('example', 'TEST1', 'v1', 'member.bin'),
                        (TransportLocation(sys.argv[1]),), Path(sys.argv[2]), Content.from_bytes(b'd' * 400))
 (result,) = TransferEngine().acquire([item], policy=ExecutionPolicy(), budget=OperationBudget(400))
-print(result.status.value, result.received_bytes)
+print(json.dumps({
+    "status": result.status.value,
+    "received_bytes": result.received_bytes,
+    "diagnostics": [diagnostic.to_dict() for diagnostic in result.diagnostics],
+}))
 '''
     output = tmp_path / "item"
     environment = dict(os.environ, PYTHONPATH=str(Path(__file__).parents[2] / "src"))
@@ -387,7 +390,7 @@ print(result.status.value, result.received_bytes)
             assert started.wait(timeout=5)
             assert not output.exists()
             release.set()
-            reports = [child.communicate(timeout=5)[0].strip() for child in (first, second)]
+            output_lines = [child.communicate(timeout=5)[0] for child in (first, second)]
             assert all(child.returncode == 0 for child in (first, second))
         finally:
             release.set()
@@ -395,8 +398,11 @@ print(result.status.value, result.received_bytes)
                 if child.poll() is None:
                     child.kill()
                     child.wait()
-    assert calls == ["/D"]
-    assert sorted(reports) == ["complete 0", "complete 400"]
+    reports = [json.loads(line) for line in output_lines]
+    assert calls == ["/D"], reports
+    assert sorted(
+        (report["status"], report["received_bytes"]) for report in reports
+    ) == [("complete", 0), ("complete", 400)], reports
     assert output.read_bytes() == data
 
 

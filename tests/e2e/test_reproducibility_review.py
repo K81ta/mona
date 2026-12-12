@@ -1,5 +1,6 @@
 """CLI regressions for current archive evidence and nonvacuous public assurance."""
 
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -97,7 +98,8 @@ def test_public_verification_rejects_empty_scope_without_provider_requests(tmp_p
     assert mona_origin.body_calls == bodies and mona_origin.metadata_calls == metadata
 
 
-def test_zero_byte_public_content_requires_independent_get(tmp_path, mona_cli, mona_origin):
+@pytest.mark.parametrize("temp_alias", [False, True], ids=["canonical-temp", "aliased-temp"])
+def test_zero_byte_public_content_requires_independent_get(tmp_path, mona_cli, mona_origin, monkeypatch, temp_alias):
     project = tmp_path / "project"
     _ok(mona_cli, "init", project)
     mona_origin.payloads["/zero"] = b""
@@ -106,6 +108,12 @@ def test_zero_byte_public_content_requires_independent_get(tmp_path, mona_cli, m
     definition = project / "inputs.mona.json"
     pinned, = read_snapshot(definition).inputs
     assert pinned.content == Content.from_bytes(b"")
+    if temp_alias:
+        private_temp = tmp_path / "private-temp"
+        private_temp.mkdir()
+        system_temp = tmp_path / "system-temp"
+        system_temp.symlink_to(private_temp, target_is_directory=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
     before = mona_origin.body_calls["/zero"]
     verified = _ok(mona_cli, "verify-public", definition, "--max-download-bytes", "0", "--details")
     assert mona_origin.body_calls["/zero"] == before + 1

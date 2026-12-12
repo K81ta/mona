@@ -84,14 +84,25 @@ def process_lock(path: Path, *, shared: bool = False, create: bool = True) -> It
     if path.name in {"", ".", ".."}:
         raise ValueError("Lock path requires a file name")
     flags = (os.O_RDONLY if shared and not create else os.O_RDWR) | getattr(os, "O_NONBLOCK", 0)
-    if create:
-        flags |= os.O_CREAT
     if os.name == "posix":
+        flags |= os.O_NOFOLLOW
         with directory_fd(path.parent) as parent:
-            fd = os.open(path.name, flags | os.O_NOFOLLOW, mode=0o600, dir_fd=parent)
+            try:
+                fd = os.open(path.name, flags, dir_fd=parent)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                # Darwin's openat(O_CREAT) can report ENOENT when another
+                # process wins creation. Open the winner without O_CREAT.
+                try:
+                    fd = os.open(path.name, flags | os.O_CREAT | os.O_EXCL, mode=0o600, dir_fd=parent)
+                except FileExistsError:
+                    fd = os.open(path.name, flags, dir_fd=parent)
     else:
         if path.is_symlink():
             raise OSError(errno.ELOOP, "Lock must be a regular file")
+        if create:
+            flags |= os.O_CREAT
         fd = os.open(path, flags | os.O_BINARY, mode=0o600)
     try:
         info = os.fstat(fd)

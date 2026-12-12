@@ -236,7 +236,8 @@ def _process_acquire(cache_root, stage, origin, start, started, entering_writer,
     if not start.wait(timeout=10):
         raise RuntimeError("No start signal")
     acquired, = service.acquire_into_store((request,), policy=ExecutionPolicy(), budget=budget)
-    results.put((acquired.result.status, acquired.location, budget.consumed_bytes))
+    diagnostics = [diagnostic.to_dict() for diagnostic in acquired.result.diagnostics]
+    results.put((acquired.result.status, acquired.location, budget.consumed_bytes, diagnostics))
 
 
 def test_concurrent_acquisition_publishes_once_across_processes(tmp_path, local_origin):
@@ -276,10 +277,10 @@ def test_concurrent_acquisition_publishes_once_across_processes(tmp_path, local_
                 process.join(timeout=10)
         results.close()
 
-    assert {status for status, _, _ in outcomes} == {TransferStatus.COMPLETE}
+    assert {status for status, _, _, _ in outcomes} == {TransferStatus.COMPLETE}, outcomes
     assert outcomes[0][1] == outcomes[1][1]
     assert outcomes[0][1].path.read_bytes() == payloads["/slow"]
-    assert sorted(received for _, _, received in outcomes) == [0, len(payloads["/slow"])]
+    assert sorted(received for _, _, received, _ in outcomes) == [0, len(payloads["/slow"])]
     assert calls == {"/slow": 1}
 
 
