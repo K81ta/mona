@@ -1,0 +1,20 @@
+[
+  {
+    "run": "SRR101001",
+    "member": "SRR101001_1.fastq.gz",
+    "md5": "ef9ae10a74599be3b4f39ca21ddceda3",
+    "size": 41
+  },
+  {
+    "run": "SRR101001",
+    "member": "SRR101001_2.fastq.gz",
+    "md5": "94f0bcc1c082eee097bcd0e9e2952ad0",
+    "size": 41
+  },
+  {
+    "run": "SRR101002",
+    "member": "SRR101002.fastq.gz",
+    "md5": "ce75211a557e14571dd0f5d3e1b2ca46",
+    "size": 41
+  }
+]

@@ -1,6 +1,6 @@
 [project]
 site_name = "mona"
-site_description = "Restore and verify the exact input files your analysis opens at their project-relative paths."
+site_description = "Acquire, reuse, and share exact research inputs."
 repo_url = "https://github.com/K81ta/mona"
 repo_name = "K81ta/mona"
 site_url = "https://k81ta.github.io/mona/"
@@ -9,23 +9,36 @@ extra_css = ["stylesheets/mona.css?v=3"]
 
 nav = [
   { "Home" = "index.md" },
-  { "Getting Started" = [
-    { "Getting started" = "getting-started/index.md" },
+  { "Start here" = [
+    { "Quickstart" = "getting-started/index.md" },
     { "How mona works" = "getting-started/how-mona-works.md" },
   ] },
   { "Guides" = [
+    { "Restore and verify" = "guides/restoring-and-verifying.md" },
     { "Sequencing reads" = "guides/sequencing-reads.md" },
-    { "References and annotations" = "guides/reference-data.md" },
-    { "Local files and direct URLs" = "guides/local-and-urls.md" },
-    { "Restoring and verifying" = "guides/restoring-and-verifying.md" },
-    { "Updating and publishing" = "guides/updating-and-publishing.md" },
+    { "Reference data" = "guides/reference-data.md" },
+    { "GEO supplements" = "guides/geo-supplements.md" },
+    { "Local and unpublished inputs" = "guides/local-and-urls.md" },
+    { "Adopt existing files" = "guides/adopting-files.md" },
+    { "Staged acquisition" = "guides/staged-acquisition.md" },
+    { "Reuse and update" = "guides/reuse-and-update.md" },
+    { "Move files, release storage, and use HPC" = "guides/storage.md" },
+    { "Define and capture analysis inputs" = "guides/analysis-inputs.md" },
+    { "Publish and verify public recovery" = "guides/updating-and-publishing.md" },
+    { "Pixi and workflow engines" = "guides/workflows.md" },
+    { "AI coding agents" = "agents/index.md" },
+    { "Troubleshooting" = "guides/troubleshooting.md" },
   ] },
   { "Reference" = [
-    { "CLI reference" = "reference/cli.md" },
-    { "Project file schemas" = "reference/schemas.md" },
+    { "CLI" = "reference/cli.md" },
+    { "Schemas and identity" = "reference/schemas.md" },
+    { "JSON and diagnostics" = "reference/json.md" },
+    { "Storage and configuration" = "reference/storage.md" },
+    { "Public archives" = "reference/providers.md" },
   ] },
   { "Project" = [
     { "Changelog" = "project/changelog.md" },
+    { "0.8.0 release notes (draft)" = "project/release-notes-0.8.0.md" },
     { "Citation" = "project/citation.md" },
     { "Contributing" = "project/contributing.md" },
   ] },

@@ -1,0 +1,1625 @@
+{
+  "schema": "mona.identity-vectors/1",
+  "cases": [
+    {
+      "name": "single-content",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e08e13345c4055cb48f03ef88a7c8480f924e7a2155294d6a52401764ed45935",
+        "intent_fingerprint": "intent:sha256:5657972318363c3cb9e1abf299c6a85f7eb0de07e30f50a22178b28bf1a5bf66",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:4e142e76a263f1dc5dbd318d79b578125c768df1f66c658cfc7ba2c04e01951c"
+      },
+      "bytes_hex": {
+        "one": "41"
+      }
+    },
+    {
+      "name": "same-content-twice",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "also-one",
+            "provider": "local",
+            "output": "data/also-one.txt",
+            "path": "data/also-one.txt"
+          },
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "also-one",
+            "path": "data/also-one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:8213320d563de9770db750525af26ffaee80523e5ba699928caf27e21892280f",
+        "intent_fingerprint": "intent:sha256:e1639a546b4ab36c509069ee042c68ede8d129ed1baca949842ce819f6ab90ae",
+        "requests": [
+          {
+            "key": "also-one",
+            "fingerprint": "request:sha256:78e5cf0c773ad25a3da5f368718579db7d180297583161c33518818c3b3e87c0",
+            "members": [
+              "also-one"
+            ]
+          },
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:b221327414282c454efe043f112bcb206543d39cae7179a3549ab5c74d919e5d"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "also-one": "41"
+      }
+    },
+    {
+      "name": "paired-reads",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "four",
+            "provider": "local",
+            "output": "data/four.txt",
+            "path": "data/four.txt"
+          },
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "three",
+            "provider": "local",
+            "output": "data/three.txt",
+            "path": "data/three.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "four",
+            "path": "data/four.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "3f39d5c348e5b79d06e842c114e6cc571583bbf44e4b0ebfda1a01ec05745d43"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "three",
+            "path": "data/three.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:9fca72fd73043e60022708d42bab04e24d3255472a5416eac5265f10a870e610",
+        "intent_fingerprint": "intent:sha256:0e3fa85bde2cb8d1f25b082f9e231d7143bd4d911d995ea20655aa0cda4257c3",
+        "requests": [
+          {
+            "key": "four",
+            "fingerprint": "request:sha256:93dfa0ac2556a5403c79a60a8a227c271face081cba314b5a54f9abb239e1098",
+            "members": [
+              "four"
+            ]
+          },
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "three",
+            "fingerprint": "request:sha256:5afca652ef985d47531bb2ccd6c7947998daddd4fd6c63fcd28a77d864c21933",
+            "members": [
+              "three"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:23addc27d63fac0acd11d48b9fbd1b47e9314ebc815af936ed49431b9e1a756d"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42",
+        "three": "43",
+        "four": "44"
+      }
+    },
+    {
+      "name": "swapped-pair-assignment",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "four",
+            "provider": "local",
+            "output": "data/four.txt",
+            "path": "data/four.txt"
+          },
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "three",
+            "provider": "local",
+            "output": "data/three.txt",
+            "path": "data/three.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "four",
+            "path": "data/four.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "3f39d5c348e5b79d06e842c114e6cc571583bbf44e4b0ebfda1a01ec05745d43"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "three",
+            "path": "data/three.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:07f9ac51de75b16ee44d51edce69121331e5378b20490131d103d74a58e38855",
+        "intent_fingerprint": "intent:sha256:a0b84db54fce3dad51775754a105414809befc77cfc2280f1e5a982774f1e555",
+        "requests": [
+          {
+            "key": "four",
+            "fingerprint": "request:sha256:93dfa0ac2556a5403c79a60a8a227c271face081cba314b5a54f9abb239e1098",
+            "members": [
+              "four"
+            ]
+          },
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "three",
+            "fingerprint": "request:sha256:5afca652ef985d47531bb2ccd6c7947998daddd4fd6c63fcd28a77d864c21933",
+            "members": [
+              "three"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:599b86736448803a47911fceaf235a7b6428985d032d07babcfba7da85d03b4e"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42",
+        "three": "43",
+        "four": "44"
+      }
+    },
+    {
+      "name": "sample-multiple-runs",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "four",
+            "provider": "local",
+            "output": "data/four.txt",
+            "path": "data/four.txt"
+          },
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "three",
+            "provider": "local",
+            "output": "data/three.txt",
+            "path": "data/three.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "run-one",
+            "kind": "Run",
+            "children": [
+              {
+                "ref": "pair-one",
+                "role": "pair"
+              }
+            ]
+          },
+          {
+            "id": "run-two",
+            "kind": "Run",
+            "children": [
+              {
+                "ref": "pair-two",
+                "role": "pair"
+              }
+            ]
+          },
+          {
+            "id": "sample",
+            "kind": "Sample",
+            "children": [
+              {
+                "ref": "run-one",
+                "role": "run"
+              },
+              {
+                "ref": "run-two",
+                "role": "run"
+              }
+            ],
+            "sample_key": "organ-1"
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "four",
+            "path": "data/four.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "3f39d5c348e5b79d06e842c114e6cc571583bbf44e4b0ebfda1a01ec05745d43"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "three",
+            "path": "data/three.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "pair-one",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "one",
+                "role": "R1"
+              },
+              {
+                "ref": "two",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "pair-two",
+            "kind": "Pair",
+            "children": [
+              {
+                "ref": "three",
+                "role": "R1"
+              },
+              {
+                "ref": "four",
+                "role": "R2"
+              }
+            ]
+          },
+          {
+            "id": "run-one",
+            "kind": "Run",
+            "children": [
+              {
+                "ref": "pair-one",
+                "role": "pair"
+              }
+            ]
+          },
+          {
+            "id": "run-two",
+            "kind": "Run",
+            "children": [
+              {
+                "ref": "pair-two",
+                "role": "pair"
+              }
+            ]
+          },
+          {
+            "id": "sample",
+            "kind": "Sample",
+            "children": [
+              {
+                "ref": "run-one",
+                "role": "run"
+              },
+              {
+                "ref": "run-two",
+                "role": "run"
+              }
+            ],
+            "sample_key": "organ-1"
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e5dd08f279e94c8af885009126bd8d96664f5edecf9ccc95a7dd38f0c2de5383",
+        "intent_fingerprint": "intent:sha256:a58fff60f951ededa691f033c37b8b86c510fcd9ed25a24caf023ed9b0f19ae8",
+        "requests": [
+          {
+            "key": "four",
+            "fingerprint": "request:sha256:93dfa0ac2556a5403c79a60a8a227c271face081cba314b5a54f9abb239e1098",
+            "members": [
+              "four"
+            ]
+          },
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "three",
+            "fingerprint": "request:sha256:5afca652ef985d47531bb2ccd6c7947998daddd4fd6c63fcd28a77d864c21933",
+            "members": [
+              "three"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:9a8b9b9457c92b60938f07f33540db140ce241834262e44948c655a9d7a3911f"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42",
+        "three": "43",
+        "four": "44"
+      }
+    },
+    {
+      "name": "reference-set",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "fasta",
+            "provider": "local",
+            "output": "refs/genome.fa",
+            "path": "refs/genome.fa"
+          },
+          {
+            "key": "gtf",
+            "provider": "local",
+            "output": "refs/annotation.gtf",
+            "path": "refs/annotation.gtf"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "reference",
+            "kind": "ReferenceSet",
+            "children": [
+              {
+                "ref": "gtf",
+                "role": "annotation"
+              },
+              {
+                "ref": "fasta",
+                "role": "genome"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "fasta",
+            "path": "refs/genome.fa",
+            "role": "genome",
+            "content": {
+              "size": 6,
+              "sha256": "406f24ec1376adf5356b46cd229f810fa6c6244737bb86a25b0a55822b84f217"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "gtf",
+            "path": "refs/annotation.gtf",
+            "role": "annotation",
+            "content": {
+              "size": 23,
+              "sha256": "107358ee2494fcddce346a7bc5ca382ce7b4963d7b13dafd0f56aa61c6e53f05"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "reference",
+            "kind": "ReferenceSet",
+            "children": [
+              {
+                "ref": "gtf",
+                "role": "annotation"
+              },
+              {
+                "ref": "fasta",
+                "role": "genome"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:40317f90d55974bca91f56f0d3d5c98c7a0e118bd6f3dc1e330d19bc6d4ff925",
+        "intent_fingerprint": "intent:sha256:88d66bbd6c1f7947ec4f18ae8cd925310a199d70ec9b8b42479b63d305464107",
+        "requests": [
+          {
+            "key": "fasta",
+            "fingerprint": "request:sha256:575eef97519663f5beb244e6cf458c7ba6af31d43f2b0f2257277ffb7935800f",
+            "members": [
+              "fasta"
+            ]
+          },
+          {
+            "key": "gtf",
+            "fingerprint": "request:sha256:8d025e4a76d90897f89ac9bc49b9f0b3150d423d40e843426f790760daffda22",
+            "members": [
+              "gtf"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:a8a9e0142ca5a6978ec56a286de75d5557409b32cd4f1ac96db13140d305a4f6"
+      },
+      "bytes_hex": {
+        "fasta": "3e410a41430a",
+        "gtf": "232373796e74686574696320616e6e6f746174696f6e0a"
+      }
+    },
+    {
+      "name": "multiple-selections",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          }
+        ],
+        "selections": [
+          {
+            "name": "all",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "name": "pilot",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [
+          {
+            "name": "all",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "name": "pilot",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e08e13345c4055cb48f03ef88a7c8480f924e7a2155294d6a52401764ed45935",
+        "intent_fingerprint": "intent:sha256:e0480050d7bb4cb404a350eff95063afc1a345de1f859cf019a6d6e6c909b20f",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:e64ea80b7b5915311277ab7193628f8e60d36023b8673454c92155d8f90ac298"
+      },
+      "bytes_hex": {
+        "one": "41"
+      }
+    },
+    {
+      "name": "ordered-group",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "OrderedGroup",
+            "children": [
+              {
+                "ref": "one",
+                "role": "member"
+              },
+              {
+                "ref": "two",
+                "role": "member"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "OrderedGroup",
+            "children": [
+              {
+                "ref": "one",
+                "role": "member"
+              },
+              {
+                "ref": "two",
+                "role": "member"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:0b83174a2a8b74ea2c99e59b2080135e90bf8c3c95c1872def20c8b96672e2c5",
+        "intent_fingerprint": "intent:sha256:d279aad5b3141ca2ec7a9e0528fc98a3c044b24ed691ee96c0ce3610c7359451",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:2627320863f7103d6bb203bdb584a76e401cd3ab09e030b3aab66030223f69c5"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42"
+      }
+    },
+    {
+      "name": "reversed-ordered-group",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "OrderedGroup",
+            "children": [
+              {
+                "ref": "two",
+                "role": "member"
+              },
+              {
+                "ref": "one",
+                "role": "member"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "OrderedGroup",
+            "children": [
+              {
+                "ref": "two",
+                "role": "member"
+              },
+              {
+                "ref": "one",
+                "role": "member"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:23fcf0486e1026055e09d584b583a26c8714e6be17770b0561a7192c53e3ee86",
+        "intent_fingerprint": "intent:sha256:d495fced38d4214a06e5d87a4eb330d060e631072fd6f0a3868e03fe655d6ecf",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:eb9d449c204585f05fa25f8792b452b03054c6654d8dd495ff3e045c18989c5c"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42"
+      }
+    },
+    {
+      "name": "unordered-group",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          },
+          {
+            "key": "two",
+            "provider": "local",
+            "output": "data/two.txt",
+            "path": "data/two.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "GenericGroup",
+            "children": [
+              {
+                "ref": "one",
+                "role": "member"
+              },
+              {
+                "ref": "two",
+                "role": "member"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "two",
+            "path": "data/two.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "group",
+            "kind": "GenericGroup",
+            "children": [
+              {
+                "ref": "one",
+                "role": "member"
+              },
+              {
+                "ref": "two",
+                "role": "member"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:03474b2bcccd773e5a21570f338f1d8001be15507fa6582cd412e16ac8931b18",
+        "intent_fingerprint": "intent:sha256:880c8b8fdb9f272cda616986e3f40d5ee1a2891ec5ed27ef8e4858258f3ba535",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          },
+          {
+            "key": "two",
+            "fingerprint": "request:sha256:25fcdfcbf9b1699460b7ddc95b39d9ce40a8166895b4d58cf427a12d0ca64f7b",
+            "members": [
+              "two"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:f98c08bc2061f74984e3c8eb49d6e20ce6303a1876a50e3a482d93e8c2e8e795"
+      },
+      "bytes_hex": {
+        "one": "41",
+        "two": "42"
+      }
+    },
+    {
+      "name": "unordered-group-disjoint-ids",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "alpha",
+            "provider": "local",
+            "output": "data/alpha.txt",
+            "path": "data/alpha.txt"
+          },
+          {
+            "key": "zed",
+            "provider": "local",
+            "output": "data/zed.txt",
+            "path": "data/zed.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": [
+          {
+            "id": "new-group",
+            "kind": "GenericGroup",
+            "children": [
+              {
+                "ref": "alpha",
+                "role": "member"
+              },
+              {
+                "ref": "zed",
+                "role": "member"
+              }
+            ]
+          }
+        ]
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "alpha",
+            "path": "data/alpha.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          },
+          {
+            "id": "zed",
+            "path": "data/zed.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [
+          {
+            "id": "new-group",
+            "kind": "GenericGroup",
+            "children": [
+              {
+                "ref": "alpha",
+                "role": "member"
+              },
+              {
+                "ref": "zed",
+                "role": "member"
+              }
+            ]
+          }
+        ],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:03474b2bcccd773e5a21570f338f1d8001be15507fa6582cd412e16ac8931b18",
+        "intent_fingerprint": "intent:sha256:bf5110ef1a1c0277f3bd714199822e6e46017fc0369315d6e053ef035d99fa17",
+        "requests": [
+          {
+            "key": "alpha",
+            "fingerprint": "request:sha256:5ae38dbe682779e92aabb74e2f30c05a7ea57ea42d06432de4cef44a589bdff3",
+            "members": [
+              "alpha"
+            ]
+          },
+          {
+            "key": "zed",
+            "fingerprint": "request:sha256:3c54452c3f75bc8a751f97ee83da9d6873ef6e0e52087045265153b8d538521b",
+            "members": [
+              "zed"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:d1ae0b13a7bdb2bfa3e34b77bee032edfe26177759f33f1361cffbb45f9dbf15"
+      },
+      "bytes_hex": {
+        "zed": "41",
+        "alpha": "42"
+      }
+    },
+    {
+      "name": "japanese-labels",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "data/one.txt",
+            "path": "data/one.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [],
+        "metadata": {
+          "title": "参照データ",
+          "description": "日本語の表示情報"
+        },
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e08e13345c4055cb48f03ef88a7c8480f924e7a2155294d6a52401764ed45935",
+        "intent_fingerprint": "intent:sha256:5657972318363c3cb9e1abf299c6a85f7eb0de07e30f50a22178b28bf1a5bf66",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:3af7680652b4d90d3b3f287f97163c09dfe5af209d1c8a4fa3b078993687f663",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:30c178bf66a4c78652ee003d6cb0ca0adf0e6f562ac60564ffc7ce93c34b276d"
+      },
+      "bytes_hex": {
+        "one": "41"
+      }
+    },
+    {
+      "name": "source-rebinding",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "ena",
+            "output": "data/one.txt",
+            "accession": "ERR100",
+            "distribution": "ena_fastq",
+            "members": [
+              "A.fastq.gz"
+            ]
+          }
+        ],
+        "selections": [],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "data/one.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "ena",
+                "accession": "ERR100",
+                "distribution": "ena_fastq",
+                "member": "A.fastq.gz"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e08e13345c4055cb48f03ef88a7c8480f924e7a2155294d6a52401764ed45935",
+        "intent_fingerprint": "intent:sha256:bdd5b6e460e6e5d4f5e2fb6d462a6412b899eecae8df6d0610d8e2d4cc395fd6",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:792cd5d24b47231727840c3a41c1118fe7e9c664a9c5aa545d99e85cc3cf67ba",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:01c7a413f88b6b55ab54b2b9ebf61de911c49f788ff998922f6147ee2367a61c"
+      },
+      "bytes_hex": {
+        "one": "41"
+      }
+    },
+    {
+      "name": "placement-change",
+      "intent": {
+        "schema": "mona.intent/1",
+        "requests": [
+          {
+            "key": "one",
+            "provider": "local",
+            "output": "alternate/location.txt",
+            "path": "alternate/location.txt"
+          }
+        ],
+        "selections": [],
+        "bindings": []
+      },
+      "snapshot": {
+        "schema": "mona.snapshot/1",
+        "canonicalization": "mona-jcs-v1",
+        "inputs": [
+          {
+            "id": "one",
+            "path": "alternate/location.txt",
+            "role": "file",
+            "content": {
+              "size": 1,
+              "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+            },
+            "sources": [
+              {
+                "provider": "local"
+              }
+            ]
+          }
+        ],
+        "bindings": [],
+        "selections": [],
+        "metadata": {},
+        "imports": [],
+        "dataset_id": "mona.dataset/1:sha256:e08e13345c4055cb48f03ef88a7c8480f924e7a2155294d6a52401764ed45935",
+        "intent_fingerprint": "intent:sha256:165b4e8bdce3458dfcad10fa290297ba6a1f5f2123acb5e18956c83a60a9153a",
+        "requests": [
+          {
+            "key": "one",
+            "fingerprint": "request:sha256:e3ea686b953b86fe5420e74a6759677189ca47f35090377d32a604b056e6a4b9",
+            "members": [
+              "one"
+            ]
+          }
+        ],
+        "snapshot_id": "snapshot:sha256:8dfe2f1b975b799d100f2689023d78787b1a330b283b00ca5127c29806614429"
+      },
+      "bytes_hex": {
+        "one": "41"
+      }
+    }
+  ]
+}

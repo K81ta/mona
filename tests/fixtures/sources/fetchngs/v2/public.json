@@ -1,0 +1,20 @@
+[
+  {
+    "run": "ERR102001",
+    "member": "ERR102001.fastq.gz",
+    "md5": "f63a0eab01a8e093291120393724ca93",
+    "size": 38
+  },
+  {
+    "run": "ERR102002",
+    "member": "ERR102002.fastq.gz",
+    "md5": "ac0927963c734a7e7e206cf5e8025079",
+    "size": 38
+  },
+  {
+    "run": "ERR102005",
+    "member": "ERR102005.fastq.gz",
+    "md5": "74b0e93f311bb5e90c0bd5f84d07a5eb",
+    "size": 39
+  }
+]

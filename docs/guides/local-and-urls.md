@@ -1,31 +1,13 @@
-# Local files and direct URLs
+# Local and unpublished inputs
 
-Declare separately supplied files with `local` and single files at shareable HTTP, HTTPS, or FTP links with `url`.
-
-## Register local files
-
-Place private files at the project-relative paths your analysis opens, then register and lock them:
+Place an unpublished file inside the project and declare its relative path. mona measures the bytes already at that path.
 
 ```sh
-mona add fastq/sample_R1.fastq.gz fastq/sample_R2.fastq.gz
-mona sync
+mona add local:reads/private.fastq.gz --key private_reads
+mona sync --request private_reads --offline
+mona verify --request private_reads --offline
 ```
 
-`local` entries can be mixed freely with public references, reads, or URLs in the same `mona.toml`. In another environment, place byte-identical copies at the declared `out` paths before running `mona sync --locked` or `mona check`.
+The definition records Content and placement. Share the bytes separately through an approved channel. Review portable definitions and output listings before giving them to others. Portable Snapshots exclude machine-specific paths and credentials. Relative paths, names, sample labels, checksums, and metadata can still reveal details of a study. Local listings and registration output can include absolute paths. Use operating system permissions to keep local state, cache, registration indexes, and approval files private.
 
-!!! note "Shared HPC storage"
-    Symlinks pointing outside the project directory (`ln -s`) are rejected by project boundary checks; use hard links (`ln`) on the same filesystem to avoid copying large files.
-
-## Register a direct URL
-
-Use `mona add URL` for a shareable HTTP, HTTPS, or FTP link that serves the file directly without credentials or pre-signed tokens. For files behind authentication, signed URLs, or controlled-access repositories (such as dbGaP or EGA), download them separately and register them with `mona add PATH`. For example, register the UCSC hg38 chromosome sizes file using its published MD5 from the [UCSC MD5 inventory](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/md5sum.txt):
-
-```sh
-mona add https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes \
-  --out refs/hg38.chrom.sizes --checksum md5:c42e9f75fff906c6a7143cb2fac86602
-mona sync refs/hg38.chrom.sizes
-```
-
-`--checksum` is optional and accepts `md5:<hex>` or `sha256:<hex>` for the downloaded bytes. `mona sync` verifies it when recording a digest from a download or a file already on disk.
-
-To replace a direct URL at an existing `out` path or switch a `local` input to a public URL, see [Updating and publishing](updating-and-publishing.md).
+For an anonymous direct URL, use the Quickstart pattern with `--sha256` when you have a trusted expected digest. A newly declared mutable URL can serve new bytes over time. The first acquisition measures the current representation. Future restores require the exact pinned Content. Use [publishing](updating-and-publishing.md) to change a Source to an anonymous public location and verify that the deposited bytes match.

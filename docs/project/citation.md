@@ -1,13 +1,7 @@
 # Cite mona
 
-Cite the version printed by `mona --version`. For mona v0.7.0, use the following software citation.
+Identify the exact software version with `mona --version` and include the release or commit you used in the citation. For a source checkout without a release, cite the repository and full commit ID. GitHub's repository citation metadata can supply the author and software title.
 
-<div class="mona-record" markdown="1">
+Keep the Snapshot ID with a paper's input definition and report the Dataset ID when comparing two sets of analysis inputs. Cite each original dataset and respect its archive or depositor's terms. A mona Snapshot records the file provenance and does not replace those citations.
 
-```text
-K81ta (2026). mona (Version 0.7.0) [Computer software]. https://github.com/K81ta/mona/releases/tag/v0.7.0
-```
-
-</div>
-
-For APA or BibTeX, open the repository at the version you used and select **Cite this repository** on [GitHub releases](https://github.com/K81ta/mona/releases).
+See [repository releases](https://github.com/K81ta/mona/releases) and the [GitHub repository](https://github.com/K81ta/mona).

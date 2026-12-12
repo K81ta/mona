@@ -1,0 +1,124 @@
+name: Verify revision
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      release_tag:
+        type: string
+        default: ''
+    outputs:
+      commit:
+        description: Commit verified by the workflow
+        value: ${{ jobs.lint.outputs.commit }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ruff
+      - run: ruff check src tests
+      - id: revision
+        run: |
+          commit=$(git rev-parse --verify HEAD^{commit})
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install zensical==0.1.4
+      - run: bash scripts/build-changelog.sh --check
+      - run: zensical build --clean --strict
+
+  pytest:
+    name: ${{ matrix.os }} / ${{ matrix.dependencies }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            dependencies: minimum
+            python: "3.11"
+            pins: httpx==0.28.1 tomlkit==0.11.1
+          - os: ubuntu-latest
+            dependencies: latest
+            python: "3.x"
+          - os: macos-latest
+            dependencies: minimum
+            python: "3.11"
+            pins: httpx==0.28.1 tomlkit==0.11.1
+          - os: macos-latest
+            dependencies: latest
+            python: "3.x"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          check-latest: true
+          allow-prereleases: false
+      - run: python -m pip install --upgrade pip
+      - name: Build wheel
+        run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Install wheel and test dependencies
+        run: python -m pip install --upgrade --upgrade-strategy eager dist/*.whl pytest ${{ matrix.pins }}
+      - name: Select a separate Linux filesystem
+        if: runner.os == 'Linux'
+        run: printf 'MONA_TEST_CROSS_FS_DIR=/dev/shm\n' >> "$GITHUB_ENV"
+      - name: Mount a separate macOS test filesystem
+        if: runner.os == 'macOS'
+        run: |
+          volume="$RUNNER_TEMP/mona-cross-fs"
+          image="$RUNNER_TEMP/mona-cross-fs.sparseimage"
+          mkdir "$volume"
+          hdiutil create -size 128m -fs APFS -type SPARSE -volname mona-tests "$image"
+          hdiutil attach -nobrowse -owners off -mountpoint "$volume" "$image"
+          printf 'MONA_TEST_CROSS_FS_DIR=%s\n' "$volume" >> "$GITHUB_ENV"
+      - name: Test installed wheel
+        run: |
+          python -m pip check
+          mona --help
+          mona --version
+          python -I -m pytest -o pythonpath= tests
+      - name: Check tagged distribution versions
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          version=${RELEASE_TAG#v}
+          test "$(python -c 'from importlib.metadata import version; print(version("mona-biodata"))')" = "$version"
+          test "$(awk '/^  version:/ {print $2}' conda/recipe.yaml)" = "$version"
+          test "$(awk -F'"' '/^version:/ {print $2}' CITATION.cff)" = "$version"
+
+      - name: Unmount the macOS test filesystem
+        if: always() && runner.os == 'macOS'
+        run: |
+          if [[ -n "$MONA_TEST_CROSS_FS_DIR" ]]; then
+            hdiutil detach "$MONA_TEST_CROSS_FS_DIR"
+          fi

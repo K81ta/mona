@@ -1,0 +1,10 @@
+{
+  "reports": [
+    {
+      "accession": "GCA_002263795.4",
+      "organism": {"tax_id": 9913, "organism_name": "Bos taurus"},
+      "assembly_info": {"assembly_name": "ARS-UCD2.0", "release_date": "2023-07-01"},
+      "annotation_info": {"name": "Submitter annotation release A"}
+    }
+  ]
+}

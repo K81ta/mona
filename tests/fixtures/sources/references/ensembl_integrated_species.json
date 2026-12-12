@@ -1,0 +1,23 @@
+{
+  "species": {
+    "Felis_catus": {
+      "taxid": 9685,
+      "scientific_name": "Felis catus",
+      "common_name": "Cat",
+      "assemblies": {
+        "GCA_018350175.1": {
+          "name": "F.catus_Fca126_mat1.0",
+          "genebuild_providers": {
+            "ensembl": {
+              "2026_03": {"paths": {"gtf": "GCA/018/350/175/1/ensembl/2026_03/geneset/genes.gtf.bgz"}},
+              "2026_08": {"paths": {"gtf": "GCA/018/350/175/1/ensembl/2026_08/geneset/genes.gtf.bgz"}}
+            },
+            "refseq": {
+              "2026_04": {"paths": {"gtf": "GCA/018/350/175/1/refseq/2026_04/geneset/genes.gtf.bgz"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

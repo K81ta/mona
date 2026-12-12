@@ -1,0 +1,6 @@
+^SAMPLE = GSM37
+!Sample_title = Fixed sample example
+!Sample_geo_accession = GSM37
+!Sample_status = Public on Jan 01 2020
+!Sample_supplementary_file = ftp://ftp.ncbi.nlm.nih.gov/geo/samples/GSMnnn/GSM37/suppl/reads%20%2B%20input.fastq.gz
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRX123456

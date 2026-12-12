@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<EXPERIMENT_PACKAGE_SET>
+  <EXPERIMENT_PACKAGE>
+    <EXPERIMENT accession="SRX914">
+      <TITLE>A library with public, private and technical members</TITLE>
+      <DESIGN>
+        <LIBRARY_DESCRIPTOR><LIBRARY_LAYOUT><PAIRED /></LIBRARY_LAYOUT></LIBRARY_DESCRIPTOR>
+      </DESIGN>
+    </EXPERIMENT>
+    <SAMPLE accession="SRS914">
+      <IDENTIFIERS><EXTERNAL_ID namespace="BioSample">SAMN914</EXTERNAL_ID></IDENTIFIERS>
+    </SAMPLE>
+    <STUDY accession="SRP914">
+      <IDENTIFIERS><EXTERNAL_ID namespace="BioProject">PRJNA914</EXTERNAL_ID></IDENTIFIERS>
+    </STUDY>
+    <RUN_SET>
+      <RUN accession="SRR914">
+        <SRAFiles>
+          <SRAFile supertype="Original" filename="custom-R1.fastq.gz" size="64" md5="cccccccccccccccccccccccccccccccc" sha256="2222222222222222222222222222222222222222222222222222222222222222">
+            <Alternatives url="s3://sra-pub-src-14/SRR914/custom-R1.fastq.gz.1" access_type="Use Cloud Data Delivery" />
+          </SRAFile>
+          <SRAFile supertype="Original" filename="custom-R2.fastq.gz" size="65" url="https://sra-pub-src-14.s3.amazonaws.com/SRR914/custom-R2.fastq.gz.1" />
+          <SRAFile supertype="Original" filename="hidden-I1.fastq.gz" size="66" url="https://sra-pub-src-14.s3.amazonaws.com/SRR914/hidden-I1.fastq.gz.1" />
+          <SRAFile supertype="Primary ETL" filename="SRR914.sra" size="25" />
+        </SRAFiles>
+      </RUN>
+    </RUN_SET>
+  </EXPERIMENT_PACKAGE>
+</EXPERIMENT_PACKAGE_SET>

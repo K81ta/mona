@@ -11,9 +11,11 @@ on:
 permissions: {}
 
 jobs:
-  build:
+  resolve:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
     env:
       RELEASE_TAG: ${{ inputs.tag }}
     permissions:
@@ -26,6 +28,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - id: revision
+        run: |
+          commit=$(git rev-parse --verify HEAD^{commit})
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+    with:
+      revision: ${{ needs.resolve.outputs.commit }}
+      release_tag: ${{ inputs.tag }}
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -59,6 +87,13 @@ jobs:
               name, version = metadata["Name"], metadata["Version"]
               if name != "mona-biodata" or f"v{version}" != tag:
                   raise SystemExit(f"{path.name}: expected mona-biodata at {tag}, found {name} {version}")
+      - name: Smoke test the installed release wheel
+        run: |
+          python -m pip install dist/*.whl
+          python -m pip check
+          mona --help
+          test "$(mona --version)" = "mona ${RELEASE_TAG#v}"
+          mona catalog show tutorial
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: python-distributions
@@ -66,7 +101,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
