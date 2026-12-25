@@ -1,364 +1,386 @@
-"""Manage reference genomes, annotations, sequencing reads and project input files."""
+"""The mona entry point, with one command outcome and two renderers."""
+
+from __future__ import annotations
 
 import argparse
-import json
-import os
 import sys
-from contextlib import ExitStack
-from importlib.metadata import version
-from pathlib import Path
+from collections import Counter
+from contextlib import nullcontext, redirect_stdout
+from dataclasses import replace
+from importlib.metadata import PackageNotFoundError, version
+from io import StringIO
 
-import httpx
-import tomlkit
+from mona.application import reports
+from mona.application.arguments import (
+    can_page_live,
+    make_parser,
+    page_request,
+    parse_args,
+)
+from mona.application.context import Context, command_root
+from mona.application.result import Result, error
+from mona.contracts._projection import validate_public_text
+from mona.contracts.cli import (
+    CliEnvelope,
+    DetailPage,
+    Operation,
+    OperationStatus,
+    dumps_envelope,
+)
+from mona.contracts.diagnostics import Diagnostic, ErrorCode, OperationError, Severity
+from mona.core.canonical import ValidationError, canonicalize
 
-from . import fetcher, models, operations, planner, providers
-from .http import MetadataClient
-from .models import DataError, SpecError
-from .project import commit as _commit
-from .project import snapshot as _snapshot
+_PREVIEW_LIMIT = 50
+_INLINE_ROW_BYTES = 4096
+_ROW_PREVIEW_FIELDS = (
+    "comparison",
+    "kind",
+    "field",
+    "request_key",
+    "logical_input_id",
+    "input_id",
+    "binding_id",
+    "name",
+    "id",
+    "path",
+)
 
-
-def _positive(value):
-    try:
-        number = int(value)
-        if number > 0:
-            return number
-    except ValueError:
-        pass
-    raise argparse.ArgumentTypeError("expected a positive integer")
-
-
-def _literal_selectors(argv):
-    """Keep a selector value literal even when it starts with a hyphen."""
-    tokens = iter(sys.argv[1:] if argv is None else argv)
-    for token in tokens:
-        if token == "--":
-            yield token
-            yield from tokens
-            return
-        if token in ("--file", "--glob") and (value := next(tokens, None)) is not None:
-            token = f"{token}={value}"
-        yield token
-
-
-def _parse_args(argv):
-    project_option = argparse.ArgumentParser(prog="mona", add_help=False, allow_abbrev=False)
-    project_option.add_argument("--project", metavar="DIR", type=Path, help="use DIR as the project root")
-    parser = argparse.ArgumentParser(prog="mona", description=__doc__, allow_abbrev=False, parents=[project_option])
-    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {version('mona-biodata')}")
-    commands = parser.add_subparsers(dest="command", title="commands", required=True)
-
-    def add_command(action, description):
-        return commands.add_parser(action, help=description, description=description, allow_abbrev=False,
-                                   parents=[project_option])
-
-    add_command("init", "Create an empty mona.toml in the project root.")
-    search = add_command("search", "List files from a published archive.")
-    search.add_argument("source", metavar="ARCHIVE", help="archive source such as zenodo:1256591 or gencode:46")
-    add = add_command("add", "Declare new input files without downloading them.")
-    add.add_argument("sources", metavar="SOURCE", nargs="+", help="local path, direct URL, or archive source")
-    placement = add.add_mutually_exclusive_group()
-    placement.add_argument("--out", metavar="PATH", help="exact output path for a one-file selection")
-    placement.add_argument("--out-dir", metavar="DIR", help="output directory retaining relative member paths")
-    replace = add_command("replace", "Change the source of an existing input.")
-    replace.add_argument("out", metavar="OUT", help="existing project-relative destination path")
-    replace.add_argument("source", metavar="SOURCE", help="local, the output path, a direct URL, or an archive source")
-    replace.set_defaults(out_dir=None)
-    for command in (search, add, replace):
-        repeatable = " (repeatable)" if command is not replace else ""
-        command.add_argument("--file", dest="files", action="append", default=[], metavar="PATH",
-                             help="select an exact archive file path" + repeatable)
-        command.add_argument("--glob", dest="globs", action="append", default=[], metavar="PATTERN",
-                             help="match an archive path or basename with a case-sensitive glob" + repeatable)
-    for command in (add, replace):
-        command.add_argument("--checksum", metavar="ALGO:HEX", help="expected MD5 or SHA-256 for one direct URL")
-        command.add_argument("--dry-run", action="store_true", help="report changes without writing mona.toml")
-
-    sync = add_command("sync", "Acquire missing inputs and verify or record their digests.")
-    mode = sync.add_mutually_exclusive_group()
-    mode.add_argument("--locked", dest="mode", action="store_const", const="locked",
-                      help="require matching lock records for the selected inputs")
-    mode.add_argument("--update", dest="mode", action="store_const", const="update",
-                      help="measure selected inputs and update their lock records")
-    mode.add_argument("--prune", dest="mode", action="store_const", const="prune",
-                      help="drop undeclared lock records without reading data files")
-    sync.add_argument("--jobs", type=_positive, metavar="N", help="maximum simultaneous transfers (default: 4)")
-    check = add_command("check", "Verify the local files in mona.lock offline.")
-    check.add_argument("--manifest", action="store_true",
-                       help="compare mona.toml and mona.lock paths without opening data files")
-    for command in (sync, check):
-        command.add_argument("outputs", nargs="*", metavar="OUT", help="exact project-relative destination paths")
-
-    # Extract the global option without splitting a command's variadic operands.
-    project_args, command_args = project_option.parse_known_args(_literal_selectors(argv))
-    args = parser.parse_args(command_args)
-    args.project = project_args.project
-    if args.command == "sync" and args.mode == "prune" and (args.outputs or args.jobs is not None):
-        parser.error("sync --prune does not accept output paths or --jobs")
-    return args
+_OPERATIONS = {
+    "add": "intent_edit",
+    "remove": "intent_edit",
+    "upstream": "inspect_upstream",
+    "diff": "snapshot_compare",
+}
+_ENGINE = {
+    "plan",
+    "status",
+    "sync",
+    "resolve",
+    "pending",
+    "resume",
+    "update",
+    "restore",
+    "repair",
+    "materialize",
+    "verify",
+    "diff",
+    "snapshot-compare",
+    "upstream",
+    "release",
+}
+_ADVANCED = {"adopt", "import", "compare-import", "publish", "verify-public"}
+_STORAGE = {"inventory", "register", "rediscover", "rebuild", "cache", "pool"}
+_STATUS = {
+    OperationStatus.SUCCESS: "Success",
+    OperationStatus.FAILED: "Failed",
+    OperationStatus.PARTIAL: "Partial",
+    OperationStatus.UNRESOLVED: "Unresolved",
+    OperationStatus.UNKNOWN: "Unknown",
+}
 
 
-def _diagnostic(message):
-    print(f"mona: {message}", file=sys.stderr)
+def _dispatch(context, args) -> Result:
+    if args.command == "report":
+        return reports.inspect(args.file, args.section)
+    if args.command in _ENGINE:
+        from mona.application.engine_commands import run
+    elif args.command in _ADVANCED:
+        from mona.application.advanced import run
+    elif args.command in _STORAGE:
+        from mona.application.storage_commands import run
+    elif args.command == "catalog":
+        from mona.application.catalog_commands import run
+    else:
+        from mona.application.project_commands import run
+    return run(context, args)
 
 
-def _write_tsv(columns, rows):
-    def cell(value):
-        if value is None:
-            return ""
-        return str(value).replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
-
-    def write(line):
-        if (buffer := getattr(sys.stdout, "buffer", None)) is None:
-            sys.stdout.write(line)
-        else:
-            buffer.write(line.encode("utf-8"))
-
-    write("\t".join(columns) + "\n")
-    for row in rows:
-        write("\t".join(cell(row.get(column)) for column in columns) + "\n")
+def _row_preview(row: dict) -> dict:
+    size = len(canonicalize(row))
+    if size <= _INLINE_ROW_BYTES:
+        return row
+    return {
+        **{
+            field: row[field]
+            for field in _ROW_PREVIEW_FIELDS
+            if isinstance(row.get(field), str) and len(row[field]) <= 256
+        },
+        "row_truncated": True,
+        "row_bytes": size,
+    }
 
 
-def _search(args):
-    if args.project is not None:
-        _find_project(args)
-    source = planner.parse_source(args.source)
-    if source.kind in ("local", "url"):
-        raise SpecError("search requires an archive source")
-    with MetadataClient() as metadata:
-        client = providers.ProviderClient(metadata)
-        columns, rows, incomplete = planner.search_archive(
-            source, client=client, files=args.files, globs=args.globs, diagnostic=_diagnostic,
-        )
-    _write_tsv(columns, rows)
-    return 2 if incomplete else 0
-
-
-def _find_project(args):
-    if args.project is not None:
-        error = f"project directory does not exist or is not a directory: {args.project}"
-        try:
-            project = args.project.resolve()
-            if project.is_dir():
-                return project
-        except (OSError, RuntimeError) as exc:
-            raise SpecError(error) from exc
-        raise SpecError(error)
-    cwd = Path.cwd()
-    if args.command == "init":
-        return cwd
-    for candidate in (cwd, *cwd.parents):
-        if os.path.lexists(candidate / "mona.toml"):
-            return candidate
-        if os.path.lexists(candidate / "mona.lock"):
-            return cwd if args.command == "add" else candidate
-    if args.command == "add":
-        return cwd
-    filename = "mona.lock" if args.command == "check" and not args.manifest else "mona.toml"
-    command = "mona sync" if filename == "mona.lock" else "mona init"
-    raise SpecError(f"no {filename} in this directory or its parents; run {command}")
-
-
-def _init(project):
-    path = project / "mona.toml"
-    with fetcher.project_lock(project, write=True):
-        if os.path.lexists(path):
-            _diagnostic(f"{path} already exists")
-            return 0
-        doc = _new_manifest(tomlkit.array())
-        _commit(path, tomlkit.dumps(doc), unchanged=lambda: not os.path.lexists(path))
-    _diagnostic(f"created {path}")
-    return 0
-
-
-def _field_changes(old, new):
-    def display(source, key):
-        return repr(source[key]) if key in source else "(not declared)"
-
-    return ", ".join(
-        f"{key}: {display(old, key)} -> {display(new, key)}"
-        for key in sorted(old.keys() | new.keys())
-        if old.get(key) != new.get(key)
+def _page(result: Result, args, page: tuple[str, int] | None) -> DetailPage | None:
+    items = result.items
+    if args is None or items is None:
+        return None
+    limit = getattr(args, "limit", None)
+    requested = (
+        getattr(args, "details", False) or page is not None or limit is not None
     )
+    if not (requested or result.show_items):
+        return None
+    scope = result.cursor_scope or args.command
+    offset = 0
+    if page is not None:
+        prefix, offset = page
+        if prefix != scope:
+            raise error(ErrorCode.INVALID_ARGUMENT, "Use a detail cursor from this command and section.")
+        if offset >= len(items):
+            raise error(ErrorCode.INVALID_ARGUMENT, "The detail cursor is outside the result.")
+    end = offset + (limit or 100)
+    may_continue = not args.save_report and can_page_live(args)
+    next_cursor = f"{scope}:{end}" if may_continue and end < len(items) else None
+    rows = tuple(items[offset:end])
+    if not requested and result.cursor_scope is None:
+        rows = tuple(_row_preview(row) for row in rows)
+    return DetailPage(rows, next_cursor)
 
 
-def _new_manifest(inputs):
-    return tomlkit.document().add("version", models.SCHEMA_VERSION).add("input", inputs)
+def _diagnostic_preview(result: Result) -> tuple[Diagnostic, ...]:
+    diagnostics = result.diagnostics
+    visible = diagnostics[:_PREVIEW_LIMIT]
+    if result.status is not OperationStatus.FAILED or len(visible) == len(diagnostics):
+        return visible
+    errors = tuple(item for item in diagnostics if item.severity is Severity.ERROR)
+    if not errors:
+        return visible
+    # Preserve the error that determines the exit code even if it follows warnings.
+    required = next(
+        (item for code in (ErrorCode.INTERRUPTED, ErrorCode.INVALID_ARGUMENT)
+         for item in errors if item.code is code),
+        errors[0],
+    )
+    return visible if required in visible else (*visible[:-1], required)
 
 
-def _inline_source(source):
-    table = tomlkit.inline_table()
-    table.update(source)
-    return table
-
-
-def _edit_manifest(content, additions, replacements):
-    if content is None:
-        doc = _new_manifest(tomlkit.aot())
-    else:
-        try:
-            doc = tomlkit.parse(content.decode("utf-8"))
-        except tomlkit.exceptions.TOMLKitError as exc:
-            raise SpecError(f"cannot edit mona.toml: {exc}") from exc
-
-    inputs = doc["input"]
-    inline = isinstance(inputs, tomlkit.items.Array)
-    if inline and not inputs and not inputs.trivia.comment and "#" not in inputs.as_string():
-        doc["input"] = inputs = tomlkit.aot()
-        inline = False
-    for entry in inputs:
-        if (replacement := replacements.get(entry["out"])) is None:
-            continue
-        source = entry["source"]
-        if isinstance(source, tomlkit.items.InlineTable):
-            # Older tomlkit versions may leave a dangling comma when deleting
-            # an inline key. Reassigning the whole value preserves its trivia.
-            entry["source"] = _inline_source(replacement)
-            continue
-        for key in list(source):
-            if key not in replacement:
-                del source[key]
-        for key, value in replacement.items():
-            if source.get(key) != value:
-                source[key] = value
-        if replacement["kind"] == "zenodo":
-            # Moving the existing TOML items keeps their comments with the values.
-            for key in replacement:
-                item = source[key]
-                del source[key]
-                source[key] = item
-    for out, source in additions.items():
-        entry = tomlkit.inline_table() if inline else tomlkit.table()
-        entry.add("out", out)
-        entry.add("source", _inline_source(source))
-        inputs.append(entry)
-    return tomlkit.dumps(doc)
-
-
-def _validate_author_options(args, sources):
-    if (args.files or args.globs) and (len(sources) != 1 or sources[0].kind in ("local", "url")):
-        raise SpecError("--file and --glob require a single archive source")
-    if args.checksum is not None and (len(sources) != 1 or sources[0].kind != "url"):
-        raise SpecError("--checksum requires a single direct URL")
-    if args.command == "replace":
-        if len(args.files) > 1 or len(args.globs) > 1:
-            raise SpecError("replace accepts at most one --file and one --glob")
-    else:
-        if (args.out is not None or args.out_dir is not None) and any(source.kind == "local" for source in sources):
-            raise SpecError("local inputs use their supplied paths, without --out or --out-dir")
-        if args.out is not None and len(sources) != 1:
-            raise SpecError("--out requires a one-file selection")
-
-
-def _expand_inputs(args, sources):
-    with ExitStack() as stack:
-        client = None
-        expanded = []
-        for source in sources:
-            if source.kind not in ("local", "url") and client is None:
-                client = providers.ProviderClient(stack.enter_context(MetadataClient()))
-            expanded.extend(planner.expand_source(
-                source, client=client, files=args.files, globs=args.globs, out=args.out,
-                out_dir=args.out_dir, checksum=args.checksum, diagnostic=_diagnostic,
-            ))
-    return models.validate_entries(expanded)
-
-
-def _add(args, project, existing):
-    sources = [planner.parse_source(value) for value in args.sources]
-    _validate_author_options(args, sources)
-    requested = _expand_inputs(args, sources)
-    if duplicate := existing.keys() & requested.keys():
-        out = min(duplicate)
-        raise SpecError(f"{out}: an input already declares this destination; use mona replace to change its source")
-    models.validate_destinations(existing | requested, project=project)
-    for out in requested:
-        models.validate_placement(project, out)
-    return requested
-
-
-def _replace(args, existing):
-    if args.out not in existing:
-        raise SpecError(f"unknown output path: {args.out!r}")
-    source = planner.parse_source(args.source)
-    _validate_author_options(args, [source])
-    if source.kind != "local":
-        return _expand_inputs(args, [source])
-    if source.value not in ("local", args.out):
-        raise SpecError(f"{args.out}: a local replacement must be 'local' or the output path itself")
-    return {args.out: {"kind": "local"}}
-
-
-def _author(args, project):
-    path = project / "mona.toml"
-    before = _snapshot(path)
-    if before is None:
-        if args.command == "replace":
-            raise SpecError(f"missing {path}; run mona init")
-        existing = {}
-    else:
-        try:
-            existing = models.loads_manifest(before)
-        except SpecError as exc:
-            raise SpecError(f"cannot read mona.toml: {exc}") from exc
-
-    if args.command == "replace":
-        requested = _replace(args, existing)
-        additions = {}
-        replacements = {out: source for out, source in requested.items() if existing[out] != source}
-    else:
-        requested = additions = _add(args, project, existing)
-        replacements = {}
-
-    def unchanged():
-        return _snapshot(path) == before
-
-    if additions or replacements:
-        content = _edit_manifest(before, additions, replacements)
-        if models.loads_manifest(content) != existing | requested:
-            raise DataError("edited mona.toml does not match the intended declarations")
-        if not args.dry_run:
-            _commit(path, content, unchanged=unchanged)
-    if (args.dry_run or not (additions or replacements)) and not unchanged():
-        raise DataError("project files changed during the command; retry")
-
-    if args.dry_run:
-        _write_tsv(("out", "action", "source", "changes"), (
-            {"out": out, "action": args.command, "source": json.dumps(requested[out], ensure_ascii=False),
-             "changes": _field_changes(existing[out], requested[out]) if out in existing else ""}
-            for out in sorted(requested)
-        ))
-    else:
-        _write_tsv(("out",), ({"out": out} for out in sorted(requested)))
-    return 0
-
-
-def main(argv=None):
-    try:
-        args = _parse_args(argv)
-        if args.command == "search":
-            return _search(args)
-        project = _find_project(args)
-        if args.command == "init":
-            return _init(project)
-        if args.command in ("add", "replace"):
-            with fetcher.project_lock(project, write=not args.dry_run):
-                return _author(args, project)
-        if args.command == "sync":
-            with fetcher.project_lock(project, write=True):
-                columns, rows, code = operations.sync(project, args.outputs, mode=args.mode, jobs=args.jobs)
+def _envelope(
+    operation: Operation, result: Result, args=None, *, page=None, complete=False
+) -> CliEnvelope:
+    summary = dict(result.data)
+    if result.next_steps:
+        summary["next_steps"] = list(result.next_steps)
+    if result.items is not None:
+        summary["detail_count"] = len(result.items)
+    diagnostics = result.diagnostics if complete else _diagnostic_preview(result)
+    summary.update(
+        diagnostic_count=len(result.diagnostics),
+        diagnostic_counts=dict(Counter(item.code.value for item in result.diagnostics)),
+        diagnostics_truncated=len(diagnostics) < len(result.diagnostics),
+    )
+    delta = result.delta
+    if delta is not None:
+        total = len(delta.changes)
+        summary["delta_change_count"] = total
+        if not complete:
+            preview = tuple(_row_preview(row) for row in delta.changes[:_PREVIEW_LIMIT])
+            delta = replace(delta, changes=preview)
+            summary["changes_truncated"] = len(preview) < total or any(
+                row.get("row_truncated") is True for row in preview
+            )
         else:
-            with fetcher.project_lock(project, write=False):
-                columns, rows, code = operations.check(project, args.outputs, manifest=args.manifest)
-        _write_tsv(columns, rows)
-        return code
-    except KeyboardInterrupt as exc:
-        if exc.args:
-            _diagnostic(exc)
-        return 130
-    except SpecError as exc:
-        _diagnostic(exc)
-        return 2
-    except (DataError, OSError, httpx.HTTPError) as exc:
-        _diagnostic(exc)
-        return 1
+            summary["changes_truncated"] = False
+    if complete:
+        summary["report_complete"] = True
+        details = DetailPage(tuple(result.items)) if result.items is not None else None
+    else:
+        details = _page(result, args, page)
+        if details is not None:
+            offset = page[1] if page is not None else 0
+            summary["details_truncated"] = offset + len(details.items) < len(result.items)
+        if details is not None and any(
+            row.get("row_truncated") is True for row in details.items
+        ):
+            summary["detail_rows_truncated"] = True
+    return CliEnvelope(operation, result.status, summary, details, delta, diagnostics)
+
+
+def _save_report(path, operation: Operation, result: Result) -> Result:
+    try:
+        reports.save(path, _envelope(operation, result, complete=True))
+    except (OSError, ValidationError):
+        diagnostic = Diagnostic(
+            ErrorCode.IO_ERROR,
+            "Could not save the complete operation report.",
+            Severity.WARNING,
+        )
+        status = (
+            OperationStatus.PARTIAL
+            if result.status is OperationStatus.SUCCESS
+            else result.status
+        )
+        return replace(
+            result,
+            data={**result.data, "report_saved": False},
+            status=status,
+            diagnostics=(*result.diagnostics, diagnostic),
+        )
+    return replace(result, data={**result.data, "report_saved": True})
+
+
+def _human(envelope: CliEnvelope, result: Result) -> None:
+    if result.tsv is not None:
+        sys.stdout.write(result.tsv)
+        if not envelope.exit_status:
+            return
+    output = sys.stderr if envelope.exit_status else sys.stdout
+    validate_public_text(result.message)
+    print(
+        f"{_STATUS[result.status]}{f': {result.message}' if result.message else '.'}",
+        file=output,
+    )
+    for diagnostic in envelope.diagnostics:
+        label = (
+            f" ({diagnostic.logical_input_id})" if diagnostic.logical_input_id else ""
+        )
+        print(f"{diagnostic.code.value}{label}: {diagnostic.message}", file=output)
+    if envelope.summary.get("diagnostics_truncated"):
+        print(
+            f"Showing {len(envelope.diagnostics)} of {envelope.summary['diagnostic_count']} diagnostics.",
+            file=output,
+        )
+    if envelope.details is not None:
+        for row in envelope.details.items:
+            print(
+                "  "
+                + " | ".join(
+                    f"{key}={value if value is not None else 'unknown'}"
+                    for key, value in row.items()
+                ),
+                file=output,
+            )
+        if envelope.details.next_cursor:
+            print(f"More results: --cursor {envelope.details.next_cursor}", file=output)
+        elif envelope.summary.get("details_truncated"):
+            hint = (
+                "Use mona report FILE --section details to continue in the saved report."
+                if envelope.summary.get("report_saved")
+                else "Use --save-report FILE on the original operation to retain all detail rows."
+            )
+            print(hint, file=output)
+    for step in result.next_steps:
+        print(f"Next: {step}", file=output)
+
+
+def _exception(exc: Exception | KeyboardInterrupt) -> Result:
+    if isinstance(exc, KeyboardInterrupt):
+        diagnostic = Diagnostic(ErrorCode.INTERRUPTED, "The operation was interrupted.")
+    elif isinstance(exc, OperationError):
+        diagnostic = exc.diagnostic
+    elif isinstance(exc, PermissionError):
+        diagnostic = Diagnostic(
+            ErrorCode.PERMISSION_DENIED,
+            "Access to a required file or directory was denied.",
+        )
+    elif isinstance(exc, FileExistsError):
+        diagnostic = Diagnostic(
+            ErrorCode.PATH_CONFLICT, "A destination already exists."
+        )
+    elif isinstance(exc, FileNotFoundError):
+        diagnostic = Diagnostic(
+            ErrorCode.TARGET_NOT_FOUND, "A required file or directory was not found."
+        )
+    elif isinstance(exc, (ValidationError, argparse.ArgumentError)):
+        diagnostic = Diagnostic(
+            ErrorCode.INVALID_ARGUMENT,
+            "An argument, selector, or input definition is invalid.",
+        )
+    elif isinstance(exc, OSError):
+        diagnostic = Diagnostic(ErrorCode.IO_ERROR, "A filesystem operation failed.")
+    else:
+        diagnostic = Diagnostic(
+            ErrorCode.INTERNAL_ERROR, "The command failed unexpectedly."
+        )
+    return Result(status=OperationStatus.FAILED, diagnostics=(diagnostic,))
+
+
+def _version() -> str:
+    try:
+        return version("mona-biodata")
+    except PackageNotFoundError:
+        return "development checkout"
+
+
+def main(argv=None, *, context_factory=Context) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    options = raw[: raw.index("--")] if "--" in raw else raw
+    json_mode = "--json" in options
+    operation = Operation.INVOCATION
+    args = None
+    report_path = None
+    page = None
+    try:
+        parser = make_parser()
+        help_output = StringIO()
+        try:
+            with redirect_stdout(help_output) if json_mode else nullcontext():
+                args = parse_args(parser, raw)
+        except SystemExit as exc:
+            if not json_mode:
+                return int(exc.code)
+            result = Result({"help": help_output.getvalue()}, "Help")
+        else:
+            if args.version:
+                current = _version()
+                if not json_mode:
+                    print(f"mona {current}")
+                    return 0
+                result = Result({"version": current}, f"mona {current}")
+            elif args.command is None:
+                if not json_mode:
+                    parser.print_help()
+                    return 0
+                result = Result({"help": parser.format_help()}, "Help")
+            else:
+                key = _OPERATIONS.get(args.command, args.command.replace("-", "_"))
+                operation = Operation(key)
+                listing_format = (
+                    getattr(args, "format", None) if args.command == "list" else None
+                )
+                json_mode |= listing_format == "json"
+                if json_mode and listing_format == "tsv":
+                    raise error(
+                        ErrorCode.INVALID_ARGUMENT, "Select either JSON or TSV output."
+                    )
+                page = page_request(args)
+                if args.save_report and args.command == "report":
+                    raise error(
+                        ErrorCode.INVALID_ARGUMENT,
+                        "Report inspection cannot save another report.",
+                    )
+                if args.save_report:
+                    report_path = reports.destination(args.save_report)
+                with context_factory(command_root(args)) as context:
+                    result = _dispatch(context, args)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - CLI boundary emits sanitized failures.
+        result = _exception(exc)
+    try:
+        if result.items is None and result.status is OperationStatus.SUCCESS and page is not None:
+            raise error(ErrorCode.INVALID_ARGUMENT, "This result has no detail pages.")
+        envelope = _envelope(operation, result, args, page=page)
+        if report_path is not None:
+            result = _save_report(report_path, operation, result)
+            envelope = _envelope(operation, result, args, page=page)
+        if json_mode:
+            # Serialize before printing so the output is an entire valid envelope or a diagnostic.
+            encoded = dumps_envelope(envelope)
+        else:
+            envelope.to_dict()
+            _human(envelope, result)
+    except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - CLI boundary emits sanitized failures.
+        failure = _exception(exc)
+        if isinstance(exc, KeyboardInterrupt):
+            # Dispatch has already returned. Preserve its receipt if writing
+            # or rendering the report was interrupted.
+            result = replace(result, status=failure.status, message="", tsv=None,
+                             diagnostics=(*result.diagnostics, *failure.diagnostics))
+        else:
+            result = failure
+        envelope = _envelope(operation, result)
+        if json_mode:
+            encoded = dumps_envelope(envelope)
+        else:
+            _human(envelope, result)
+    if json_mode:
+        sys.stdout.write(encoded)
+    return int(envelope.exit_status)

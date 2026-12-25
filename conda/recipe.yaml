@@ -2,7 +2,7 @@ schema_version: 1
 
 package:
   name: mona-biodata
-  version: 0.7.0
+  version: 0.8.0
 
 source:
   path: ..
@@ -28,7 +28,8 @@ requirements:
 tests:
   - script:
       - mona --help
-      - mona check --help
+      - mona --version
+      - mona catalog show tutorial
 
 about:
   license: MIT

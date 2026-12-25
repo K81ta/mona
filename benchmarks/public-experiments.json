@@ -1,0 +1,32 @@
+{
+  "schema": "mona.benchmark.public/1",
+  "catalog_experiments": [
+    {
+      "id": "ucsc-hg38-chrm",
+      "catalog_key": "tutorial",
+      "snapshot": "tutorial.mona.json",
+      "source": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chrM.fa.gz",
+      "path": "reference/chrM.fa.gz",
+      "bytes": 5549,
+      "sha256": "4f7735feca8d21054553df68ce6bdca8f188dbcc5f4fba9a5778393be6446581"
+    }
+  ],
+  "sequencing_comparisons": [
+    {
+      "id": "ena-srr11605097",
+      "run_accession": "SRR11605097",
+      "experiment_accession": "SRX8171613",
+      "archive_metadata_url": "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=SRR11605097&result=read_run&fields=run_accession,experiment_accession,fastq_bytes,fastq_md5,fastq_ftp&format=tsv",
+      "files": [
+        {
+          "source": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR116/097/SRR11605097/SRR11605097.fastq.gz",
+          "path": "reads/SRR11605097.fastq.gz",
+          "bytes": 16188804,
+          "md5": "c5caf01ce85222e4be83cab546fe0ca5",
+          "evidence": "ENA metadata; payload SHA-256 unmeasured"
+        }
+      ],
+      "experiment_scope_url": "https://www.ebi.ac.uk/ena/portal/api/search?result=read_run&query=experiment_accession%3D%22SRX8171613%22&fields=run_accession,experiment_accession,fastq_bytes,fastq_md5,fastq_ftp&format=tsv&limit=20"
+    }
+  ]
+}

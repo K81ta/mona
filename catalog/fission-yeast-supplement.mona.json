@@ -1,0 +1,68 @@
+{
+  "bindings": [],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:0ac3463606a8a087b058b93d3c0f08f572af560cf5fcc23456f440bafc058cbc",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "125f0520ad1a1ecfaf5b8f7df7acfea9b4f46a8b85b64aa6f93e61c00aa38984",
+        "size": 17965
+      },
+      "id": "mona.logical-input/1:sha256:22d4c55f88812f940127ca8961d58bac2b7a09cec4325690700e750632245585",
+      "path": "supplement/rsos230404_si_002.xlsx",
+      "role": "file",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "125f0520ad1a1ecfaf5b8f7df7acfea9b4f46a8b85b64aa6f93e61c00aa38984"
+          },
+          "metadata": {
+            "file_format": "xlsx",
+            "organism": "Schizosaccharomyces pombe",
+            "version": "Figshare 24218498 v1"
+          },
+          "provider": "url",
+          "url": "https://ndownloader.figshare.com/files/42504713"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:817b2b54126c1776be7788c46d08100d60b7d6b7907f09aa9019b6dccc462d96",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1098/rsos.230404",
+        "title": "In fission yeast, 65 non-essential mitochondrial proteins related to respiration and stress become essential in low-glucose conditions (Mori et al., 2023, PMID 37859837)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/37859837/"
+      },
+      {
+        "doi": "10.6084/m9.figshare.24218498.v1",
+        "title": "Mori et al., Supplementary Table S1",
+        "url": "https://doi.org/10.6084/m9.figshare.24218498.v1"
+      }
+    ],
+    "description": "Published spreadsheet of fission yeast genes required for proliferation under low-glucose conditions.",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "title": "Fission yeast study Supplementary Table S1"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:0c7c669490da4b49282cbcb59ed3f447de5d273a5b4358a7b5b403490cea9ba7",
+      "key": "table-s1",
+      "members": [
+        "mona.logical-input/1:sha256:22d4c55f88812f940127ca8961d58bac2b7a09cec4325690700e750632245585"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:22d4c55f88812f940127ca8961d58bac2b7a09cec4325690700e750632245585"
+      ],
+      "name": "fission-yeast-supplement"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:428bf637c7a3cfeedc824fa5b147ff0b875527618f4ba68c756c9434cc05b09a"
+}

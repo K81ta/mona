@@ -1,0 +1,18 @@
+{
+  "request": {"key": "study", "provider": "geo", "accession": "GSE101"},
+  "failed_runs": ["ERR15"],
+  "members": [
+    {"id": "fastq-1", "provider": "ena", "run": "ERR11", "distribution": "ena_fastq", "member": "ERR11_1.fastq.gz", "role": "R1", "pair_key": "pair-a", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "fastq-2", "provider": "ena", "run": "ERR11", "distribution": "ena_fastq", "member": "ERR11_2.fastq.gz", "role": "R2", "pair_key": "pair-a", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "orphan", "provider": "ena", "run": "ERR11", "distribution": "ena_fastq", "member": "ERR11.fastq.gz", "role": "unpaired", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "technical-a", "provider": "ena", "run": "ERR11", "distribution": "ena_fastq", "member": "ERR11_I1.fastq.gz", "role": "technical", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "technical-b", "provider": "ena", "run": "ERR11", "distribution": "ena_fastq", "member": "ERR11_I2.fastq.gz", "role": "technical", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "submitted-alpha", "provider": "ena", "run": "ERR11", "distribution": "submitted", "member": "reads/custom_R1.fq.gz", "role": "R1", "pair_key": "pair-a", "basis": "filename_inference", "layout": "paired_end"},
+    {"id": "submitted-beta", "provider": "ena", "run": "ERR11", "distribution": "submitted", "member": "reads/custom_R2.fq.gz", "role": "R2", "pair_key": "pair-a", "basis": "filename_inference", "layout": "paired_end"},
+    {"id": "opaque-original", "provider": "ena", "run": "ERR11", "distribution": "submitted", "member": "opaque-project-file.fq.gz", "role": "unknown", "basis": "unknown", "layout": "paired_end"},
+    {"id": "container", "provider": "ncbi", "run": "ERR11", "distribution": "sra", "member": "ERR11.sra", "role": "unknown", "basis": "unknown", "layout": "paired_end"},
+    {"id": "single", "provider": "ena", "run": "ERR12", "distribution": "ena_fastq", "member": "ERR12.fastq.gz", "role": "single", "basis": "archive_metadata", "layout": "single_end"},
+    {"id": "missing-mate", "provider": "ena", "run": "ERR13", "distribution": "ena_fastq", "member": "ERR13_1.fastq.gz", "role": "R1", "pair_key": "pair-a", "basis": "archive_metadata", "layout": "paired_end"},
+    {"id": "unknown-only", "provider": "ena", "run": "ERR14", "distribution": "submitted", "member": "104-download.gz", "role": "unknown", "basis": "unknown", "layout": "unknown"}
+  ]
+}

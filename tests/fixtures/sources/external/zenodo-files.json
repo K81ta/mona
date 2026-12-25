@@ -1,0 +1,21 @@
+{
+  "enabled": true,
+  "entries": [
+    {
+      "key": "table/measurements.tsv",
+      "size": 5,
+      "checksum": "md5:5D41402ABC4B2A76B9719D911017C592",
+      "status": "completed",
+      "access": {"hidden": false},
+      "links": {"content": "https://archive.example/records/124/data?signature=fixture-secret"}
+    },
+    {
+      "key": "record.tar.gz",
+      "size": 1025,
+      "checksum": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "completed",
+      "access": {"hidden": false},
+      "links": {"content": "https://zenodo.org/api/records/124/files/record.tar.gz/content"}
+    }
+  ]
+}

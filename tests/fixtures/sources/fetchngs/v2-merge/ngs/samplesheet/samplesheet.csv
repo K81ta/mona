@@ -1,0 +1,2 @@
+sample,fastq_1,fastq_2,run_accession,experiment_accession,sample_accession,library_layout,fastq_ftp,fastq_md5,fastq_bytes,recompressed
+ERX202002,/archived/project/results/ngs/fastq/ERX202002.fastq.gz,,ERR102003,ERX202002,SAMN100,SINGLE,ftp.sra.ebi.ac.uk/vol1/fastq/ERR102/ERR102003/ERR102003.fastq.gz,96552c2d13682958a69b1954e9aec7f7,39,

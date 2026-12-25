@@ -1,92 +1,21 @@
-# Sequencing reads
+# Work with sequencing reads
 
-Search and register public sequencing runs from ENA, NCBI SRA, and linked GEO records.
-
-## Supported accessions and distributions
-
-`mona search` and `mona add` accept run, experiment, study, sample, BioProject, BioSample, and GEO accessions as `reads:<ACCESSION>`:
-
-| Accession type | Accepted prefixes |
-| --- | --- |
-| Run | `SRR`, `ERR`, `DRR` |
-| Experiment | `SRX`, `ERX`, `DRX` |
-| Study | `SRP`, `ERP`, `DRP` |
-| Archive sample | `SRS`, `ERS`, `DRS` |
-| BioProject | `PRJNA`, `PRJEB`, `PRJDB` |
-| BioSample | `SAMN`, `SAMEA`, `SAMD` |
-| GEO series or sample | `GSE`, `GSM` |
-
-Select the archive representation with `reads:<ACCESSION>@<DISTRIBUTION>`:
-
-| Distribution | Source | Choose when you need |
-| --- | --- | --- |
-| `ena_fastq` | ENA | ENA-distributed FASTQ files, including extra unpaired files when present (default). |
-| `submitted` | ENA, then NCBI SRA | Original submitter files (FASTQ, BAM, or other formats) when directly retrievable. |
-| `sra` | ENA, then NCBI SRA | Normalized `.sra` archives with full quality scores. Excludes SRA Lite, controlled-access, and requester-paid transfers. |
-
-!!! note
-
-    ENA-distributed FASTQs (`ena_fastq`) and original `submitted` files for the same run can differ in compressed bytes even when they contain the same reads.
-
-## Get FASTQ files from a run
-
-Search the `ena_fastq` distribution for run `SRR1039508` first (`search` works outside a project):
+Start with metadata for your Run, Experiment, Study, BioProject, BioSample, or GEO series/sample. For example, `SRR1039508` denotes a Run.
 
 ```sh
-mona search reads:SRR1039508@ena_fastq
+mona search reads:SRR1039508 --details
+mona add reads:SRR1039508 --key reads --placement fastq
+mona plan --request reads --details
 ```
 
-Register both mates under `fastq/rnaseq`:
+`mona search` acquires metadata only. Review the members, known sizes, and distribution name before running `mona sync --request reads --max-download-bytes "$approved_bytes"`, where `approved_bytes` is the cap you chose from the plan. For explicit ENA lookup, use `mona search reads:SRR1039508 --provider ena --details` or `mona search ena:SRR1039508 --details`. A bare accession also accepts `--provider ena` or `--provider ncbi`. Use `--distribution ena_fastq`, `--distribution submitted`, or `--distribution sra` when the selected provider offers that representation. Archive-generated and submitted files can contain different exact bytes.
+
+With a broad selector, `--run`, `--sample`, `--member`, `--include`, and `--exclude` restrict the request before adoption. A later operation such as `mona sync --run ACCESSION` selects files from the resolved set for that operation. Inspect `library_layout`, `read_role`, `read_role_basis`, and the pairing evidence in detailed search output. Use the archive observations to review the actual files and declare the analysis roles with Bindings.
 
 ```sh
-mona add reads:SRR1039508@ena_fastq --out-dir fastq/rnaseq
+mona list --output tables
 ```
 
-`mona add` writes one `[[input]]` entry per file to `mona.toml` and prints the output paths:
+Combine `inputs.tsv`, `sources.tsv`, `source_metadata.tsv`, and `binding_edges.tsv` by their identifiers. For all known GEO origins, join `source_geo_origins.tsv` on `logical_input_id` and `source_index`. If evidence for mates or Samples is incomplete, keep the relationship unresolved until you can validate it. A filename pattern or a shared BioProject alone cannot establish that two FASTQs form a pair or belong to one biological replicate. Declare biological groups explicitly with [Selections and Bindings](analysis-inputs.md).
 
-```text
-out
-fastq/rnaseq/SRR1039508/SRR1039508_1.fastq.gz
-fastq/rnaseq/SRR1039508/SRR1039508_2.fastq.gz
-```
-
-Download the registered files and record their sizes and SHA-256 digests in `mona.lock`:
-
-```sh
-mona sync
-```
-
-## Find sequencing runs from GEO
-
-Pass a GEO series (`GSE`) or sample (`GSM`) accession with the `reads:` prefix to `mona search` to list its linked runs (for example, [GSE132901](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE132901) / `GSM3895924`):
-
-```sh
-mona search reads:GSE132901@ena_fastq
-```
-
-Inspect `run`, `geo_sample`, `file`, and `source` in the TSV output:
-
-- **Single run**: pass the row's `source` to `mona add`. Use `--file` with the row's `file` to select one file.
-- **Whole sample or series**: pass the `GSM` or `GSE` accession with the `reads:` prefix to `mona add`. If stderr reports an `unavailable` run, switch distributions or select available files with `--file` or `--glob`.
-
-!!! note
-
-    `mona add` with a `reads:` source resolves sequencing runs linked from GEO. For GEO supplementary files such as count matrices or peak tables, pass the file's download link to `mona add` as shown in [Local files and direct URLs](local-and-urls.md).
-
-## Keep the paths your analysis already uses
-
-For a single-file selection (such as a single-end run or `.sra` archive), map directly with `--out PATH`. For paired-end reads that must keep custom paths such as `fastq/sample_R1.fastq.gz` and `fastq/sample_R2.fastq.gz`, declare each mate in `mona.toml` using the `archive`, `run`, `distribution`, and `file` (`member`) values reported by `mona search` for the run:
-
-```toml title="mona.toml"
-version = 6
-
-[[input]]
-out = "fastq/sample_R1.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
-
-[[input]]
-out = "fastq/sample_R2.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_2.fastq.gz" }
-```
-
-Then run `mona sync` to place and lock both mates. To switch existing private `local` FASTQs to published archive entries while verifying byte-for-byte identity against your original files, see [Updating and publishing](updating-and-publishing.md#publish-local-files-without-changing-pipeline-paths).
+See [archive limitations](../reference/providers.md) for distributions and metadata behavior.

@@ -1,0 +1,6 @@
+^SAMPLE = GSM101
+!Sample_series_id = GSE101
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=ERX201
+^SAMPLE = GSM102
+!Sample_series_id = GSE101
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=ERX202

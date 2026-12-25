@@ -1,53 +1,30 @@
 # How mona works
 
-`mona` separates *where an input comes from* from *which exact bytes were used*, anchoring both to the project-relative path your pipeline already opens.
+## Four views of the same project
 
-## The two-file input contract
-
-Every tracked input is identified by its project-relative `out` path across two plain-text project files:
-
-- **`mona.toml`** (`version = 6`) — declares each `out` path and its `source` recipe (`reads`, `reference`, `zenodo`, `url`, or `local`).
-- **`mona.lock`** (`"lock_version": 6`) — records each `out` path's measured `size_bytes` and `sha256`.
-
-Because `out` is the shared identifier, you can change a file's `source`—for example, switching an unpublished FASTQ from `local` to a deposited ENA run—while keeping the path and the original lock record.
-
-!!! note "Byte-level hashing includes compression wrappers"
-
-    `mona sync` and `mona check` hash the exact bytes your analysis opens. For `.gz` files, this includes the gzip header and compression framing. Recompressing a file changes its SHA-256 digest.
-
-!!! note "No hidden cache or database"
-
-    `mona.toml`, `mona.lock`, and the data files at their declared `out` paths hold all persistent state. There is no `.mona/` directory, shared global cache, or background daemon. `mona sync` reuses any file already at `out` whose size and SHA-256 match the lock and downloads missing remote files.
-
-## Command flow
-
-Commands use the manifest, lock, and data files as follows:
-
-```mermaid
-flowchart LR
-    C["Catalogs / URLs"]
-    M["mona.toml"]
-    D["Files at out"]
-    L["mona.lock"]
-
-    C -->|search / add / replace| M
-    M -->|sync| D
-    D -->|sync| L
-    M <-->|check --manifest| L
-    L -->|sync --locked / check| D
-```
-
-- **Acquisition and restoration** — `sync` downloads missing remote files from `mona.toml` and hashes each during transfer. It verifies locked files and records digests for new files. `sync --locked` requires a lock record for each selected file.
-- **Path and byte verification** — `check --manifest` compares paths in `mona.toml` and `mona.lock` without reading data files. `check` verifies data files on disk against `mona.lock` offline (even without `mona.toml`).
-
-See the [CLI reference](../reference/cli.md) for all commands, flags, and exit codes.
-
-## Manifest and lock states
-
-`mona check --manifest` and `mona sync --locked` compare `out` paths in `mona.toml` and `mona.lock`:
-
-| Manifest vs. lock | `mona check --manifest` | `mona sync --locked` behavior in scope |
+| View | What it records | Inspect it with |
 | --- | --- | --- |
-| Same `out` in both files | `locked` | Reuses a matching file or downloads the missing file and verifies its size and SHA-256. |
-| Declared `out` has no lock record | `unlocked` | Fails before transfer (`no locked digest`). |
-| Locked `out` removed from `mona.toml` | `removed` | A full `sync --locked` fails before transfer. `mona sync --locked OUT ...` rejects an undeclared operand. |
+| **Intent** | Editable requests, destination paths, selections, and relationships | `mona.toml`, `mona diff` |
+| **Snapshot** | A complete set of pinned input bytes, placements, Sources, and relationships for a defined scope | `mona list inputs.mona.json`, `mona snapshot compare A B` |
+| **Workspace** | What exists at the configured paths, local verification, and mona's ownership and release records | `mona status`, `mona verify --offline` |
+| **Upstream** | What an archive reports today for a previously adopted Source or selector | `mona upstream` |
+
+An archive project or a URL is a **Source**. A pinned **Content** value describes the raw bytes, including compression, by SHA-256 and size. A **Logical Input** is one occurrence of those bytes in an analysis. Distinct inputs can share one Content object and still occupy distinct roles or paths. mona can reuse the acquired bytes while preserving each occurrence in the Snapshot and Dataset ID. A **Selection** names the files you want to work with. A **Binding** defines analysis roles and relationships such as mates, Runs within a Sample, or a genome with its annotation. Source observations such as filename-based mate roles remain available for review. Declare a Binding to record the relationship you intend to use.
+
+The **Dataset ID** describes the Content and typed analysis relationships, including repeated occurrences. Changing the URL or placement alone preserves this ID. The **Snapshot ID** covers the whole definition, including Sources, paths, metadata, and selections. Use the Dataset ID to compare analysis inputs and the Snapshot ID to identify a particular recipe for restoring them.
+
+## Resolving the set and pinning bytes
+
+Archives can report the complete list of Runs before all files are available locally. That target list can be adopted as a Pending record. Each acquisition pins more bytes within the adopted set. A Snapshot is complete only when each included Logical Input has pinned Content. An explicitly chosen, fully pinned subset can have its own complete Snapshot. Carry the Pending record with its matching Intent and base Snapshot, if present, to keep the adopted set across machines. Known file sizes recorded at adoption remain in force during resume. Use a complete Snapshot with `restore`.
+
+## What you have verified
+
+**Available** means a workspace placement or a reusable source of bytes was found. **Verified** means mona measured the file against the pin. **Publicly restored and verified** means a separate run fetched and measured bytes with anonymous public Sources and without the project's private assets. A fast `mona status` uses local evidence. Run `mona verify --offline` to hash the placed files. Use `mona verify-public` to test anonymous acquisition.
+
+## Changes and placements
+
+- Edit the Intent or use `mona remove` to change what the project requests. Use `mona release` for an authorized workspace placement you want to remove while retaining the pin. Cache deletion has a separate recovery check.
+- A **Source rebinding** changes where the exact pinned Content can be found. A **Content revision** changes the bytes and requires explicit authorization. Restore fills missing placements with pinned bytes. For a file whose bytes changed, use `repair` to keep the changed version at a backup path and restore a verified copy without revising the definition.
+- Normal placement can use verified available Content. **Exact placement** requires the requested relative paths and verifies the byte equality of the result. Use a new target directory so prior analyses can keep their files.
+
+Read [project schemas and identity](../reference/schemas.md) for the portable formats.

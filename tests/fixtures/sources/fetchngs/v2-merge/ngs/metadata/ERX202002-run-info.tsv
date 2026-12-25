@@ -1,0 +1,3 @@
+run_accession	experiment_accession	sample_accession	library_layout	fastq_ftp	fastq_md5	fastq_bytes
+ERR102003	ERX202002	SAMN100	SINGLE	ftp.sra.ebi.ac.uk/vol1/fastq/ERR102/ERR102003/ERR102003.fastq.gz	96552c2d13682958a69b1954e9aec7f7	39
+ERR102004	ERX202002	SAMN100	SINGLE	ftp.sra.ebi.ac.uk/vol1/fastq/ERR102/ERR102004/ERR102004.fastq.gz	6a60e5acaf8c2361a8407fe45bacf730	39

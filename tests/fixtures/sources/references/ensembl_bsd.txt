@@ -1,0 +1,2 @@
+18930 27 Felis_catus.F.catus_Fca126_mat1.0.dna.toplevel.fa.gz
+27001 11 genome.fa.gz

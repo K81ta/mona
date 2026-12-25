@@ -4,7 +4,7 @@ type: software
 title: mona
 authors:
   - alias: "K81ta"
-version: "0.7.0"
+version: "0.8.0"
 repository-code: "https://github.com/K81ta/mona"
 url: "https://k81ta.github.io/mona/"
 license: MIT

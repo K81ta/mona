@@ -1,0 +1,218 @@
+[
+  {
+    "repetition": 1,
+    "checks": {
+      "independent_researcher_lineages": {
+        "dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "snapshot_ids": [
+          "snapshot:sha256:96ca2df2c5dbc0c45d05e3cfc7ae9fef7d232b7599eb22880f457e3fbfd31f0a",
+          "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+        ]
+      },
+      "alternate_route": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:11890cbdf0bd8097771ed8b343362ff7edd1526b65135b96d426548447e9d667"
+      },
+      "alternate_placement": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:a58b82c1beb23ceb6eef7f7ac17e4523e0ee918ec0a09106e631a1754de95569"
+      },
+      "content_change": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:f415ff5b5a39a44adce0f8dc49218a49db9df1f6bb1189d9d511f4c8cf811344",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b8c5993b647d27083b7ed58abc54cfbc27f8274caf855b68f9329a8aab9f7956"
+      },
+      "add_duplicate_content_occurrence": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d3cba3f9a4f6deeaf042286d161289947d6e12c41c22ab8a756a0ef75fd0c57f",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:f70259bcf7282bd2c802d5bf2c015c4ec34c25b971ee19dd4df9f1c9db64595c"
+      },
+      "remove_input": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:24e12ae1cdd126b912f5b84e0f1fd237f226ceed4868cb2f6b0e7552b5a426f9",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:e862cc450ad3c1ba84585cd47956dfd1a47752cb01e943a0f9b755be64f7da84"
+      },
+      "swap_binding_roles": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:ee1c159b6df2069ad5a62ec7e79bf5b466418f1d7890ba452e67dc416441f8bb",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:931b3eec1f17493eeae951deb06303ae419a2f796ba6298625d1595d6e4d1fbf"
+      },
+      "selection_only": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b6185bca50dc177eca48be96d95df6e8932713358ac28070cc4143a36026903e"
+      },
+      "historic_independent_restoration": {
+        "verified_files": 4,
+        "snapshot_id": "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+      }
+    }
+  },
+  {
+    "repetition": 2,
+    "checks": {
+      "independent_researcher_lineages": {
+        "dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "snapshot_ids": [
+          "snapshot:sha256:96ca2df2c5dbc0c45d05e3cfc7ae9fef7d232b7599eb22880f457e3fbfd31f0a",
+          "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+        ]
+      },
+      "alternate_route": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:11890cbdf0bd8097771ed8b343362ff7edd1526b65135b96d426548447e9d667"
+      },
+      "alternate_placement": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:a58b82c1beb23ceb6eef7f7ac17e4523e0ee918ec0a09106e631a1754de95569"
+      },
+      "content_change": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:f415ff5b5a39a44adce0f8dc49218a49db9df1f6bb1189d9d511f4c8cf811344",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b8c5993b647d27083b7ed58abc54cfbc27f8274caf855b68f9329a8aab9f7956"
+      },
+      "add_duplicate_content_occurrence": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d3cba3f9a4f6deeaf042286d161289947d6e12c41c22ab8a756a0ef75fd0c57f",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:f70259bcf7282bd2c802d5bf2c015c4ec34c25b971ee19dd4df9f1c9db64595c"
+      },
+      "remove_input": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:24e12ae1cdd126b912f5b84e0f1fd237f226ceed4868cb2f6b0e7552b5a426f9",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:e862cc450ad3c1ba84585cd47956dfd1a47752cb01e943a0f9b755be64f7da84"
+      },
+      "swap_binding_roles": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:ee1c159b6df2069ad5a62ec7e79bf5b466418f1d7890ba452e67dc416441f8bb",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:931b3eec1f17493eeae951deb06303ae419a2f796ba6298625d1595d6e4d1fbf"
+      },
+      "selection_only": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b6185bca50dc177eca48be96d95df6e8932713358ac28070cc4143a36026903e"
+      },
+      "historic_independent_restoration": {
+        "verified_files": 4,
+        "snapshot_id": "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+      }
+    }
+  },
+  {
+    "repetition": 3,
+    "checks": {
+      "independent_researcher_lineages": {
+        "dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "snapshot_ids": [
+          "snapshot:sha256:96ca2df2c5dbc0c45d05e3cfc7ae9fef7d232b7599eb22880f457e3fbfd31f0a",
+          "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+        ]
+      },
+      "alternate_route": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:11890cbdf0bd8097771ed8b343362ff7edd1526b65135b96d426548447e9d667"
+      },
+      "alternate_placement": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:a58b82c1beb23ceb6eef7f7ac17e4523e0ee918ec0a09106e631a1754de95569"
+      },
+      "content_change": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:f415ff5b5a39a44adce0f8dc49218a49db9df1f6bb1189d9d511f4c8cf811344",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b8c5993b647d27083b7ed58abc54cfbc27f8274caf855b68f9329a8aab9f7956"
+      },
+      "add_duplicate_content_occurrence": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d3cba3f9a4f6deeaf042286d161289947d6e12c41c22ab8a756a0ef75fd0c57f",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:f70259bcf7282bd2c802d5bf2c015c4ec34c25b971ee19dd4df9f1c9db64595c"
+      },
+      "remove_input": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:24e12ae1cdd126b912f5b84e0f1fd237f226ceed4868cb2f6b0e7552b5a426f9",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:e862cc450ad3c1ba84585cd47956dfd1a47752cb01e943a0f9b755be64f7da84"
+      },
+      "swap_binding_roles": {
+        "dataset_id_unchanged": false,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:ee1c159b6df2069ad5a62ec7e79bf5b466418f1d7890ba452e67dc416441f8bb",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:931b3eec1f17493eeae951deb06303ae419a2f796ba6298625d1595d6e4d1fbf"
+      },
+      "selection_only": {
+        "dataset_id_unchanged": true,
+        "snapshot_id_unchanged": false,
+        "before_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "after_dataset_id": "mona.dataset/1:sha256:d66a7540d85e60a18f2270857ff1af2a8ee7a2d56188e768dbe3cea4df8f30f4",
+        "before_snapshot_id": "snapshot:sha256:4e39cbf03eca255b304d01fc2aafea90d64199a3bf5032c21024d896c9d39c8f",
+        "after_snapshot_id": "snapshot:sha256:b6185bca50dc177eca48be96d95df6e8932713358ac28070cc4143a36026903e"
+      },
+      "historic_independent_restoration": {
+        "verified_files": 4,
+        "snapshot_id": "snapshot:sha256:ee0606857d33d47fead53145eeefdc79b0401e90260b66dbd50fde22c20b1af9"
+      }
+    }
+  }
+]

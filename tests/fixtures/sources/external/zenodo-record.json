@@ -1,0 +1,8 @@
+{
+  "id": 124,
+  "conceptrecid": "123",
+  "doi": "10.5281/zenodo.124",
+  "conceptdoi": "10.5281/zenodo.123",
+  "metadata": {"title": "Fixed Zenodo record", "version": "2.0.1", "access_right": "open"},
+  "access": {"record": "public", "files": "public", "status": "open"}
+}

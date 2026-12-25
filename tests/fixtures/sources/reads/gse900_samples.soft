@@ -1,0 +1,16 @@
+^SAMPLE = GSM901
+!Sample_series_id = GSE900
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRX1901
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRX1902
+^SAMPLE = GSM902
+!Sample_series_id = GSE900
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRR903
+^SAMPLE = GSM903
+!Sample_series_id = GSE900
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRR904
+^SAMPLE = GSM904
+!Sample_series_id = GSE900
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRR905
+^SAMPLE = GSM905
+!Sample_series_id = GSE900
+!Sample_relation = SRA: https://www.ncbi.nlm.nih.gov/sra?term=SRR906

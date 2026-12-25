@@ -1,0 +1,69 @@
+{
+  "bindings": [],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:8f5b8ed84de86422f335a44c019e0d899ea82a10a49a3d6f4de4f6c70b9c0fa0",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "5824ab64fc9958c8e36f63295cc2ab0a757d3d0a1309c852a87ac6416e06d31f",
+        "size": 22765
+      },
+      "id": "mona.logical-input/1:sha256:f427c79a6858be0826d0836b6e4e0bcaa8ecaa32fab1f9b5398b82a8c51679cf",
+      "path": "reference/sacCer3.chrM.fa.gz",
+      "role": "genome",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "5824ab64fc9958c8e36f63295cc2ab0a757d3d0a1309c852a87ac6416e06d31f"
+          },
+          "metadata": {
+            "assembly": "R64-1-1",
+            "file_format": "fasta.gz",
+            "organism": "Saccharomyces cerevisiae S288C",
+            "version": "R64-1-1/sacCer3"
+          },
+          "provider": "url",
+          "url": "https://hgdownload.soe.ucsc.edu/goldenPath/sacCer3/chromosomes/chrM.fa.gz"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:c8ee2c8b51db8eea4e80580d33bf3125b88aba6f515f83090749e671f2f3d116",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1101/gr.229102",
+        "title": "The human genome browser at UCSC (Kent et al., 2002, PMID 12045153)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/12045153/"
+      },
+      {
+        "doi": "10.1534/g3.113.008995",
+        "title": "The reference genome sequence of Saccharomyces cerevisiae: then and now (Engel et al., 2014, PMID 24374639)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/24374639/"
+      }
+    ],
+    "description": "The S288C mitochondrial chromosome in the UCSC sacCer3 FASTA distribution.",
+    "license_url": "https://genome.ucsc.edu/conditions.html",
+    "title": "Budding yeast sacCer3 mitochondrial FASTA"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:1e372ec528abea315a82bd9c4a9ac786b87c683da6cec1ce04e38a798480bf99",
+      "key": "chrm",
+      "members": [
+        "mona.logical-input/1:sha256:f427c79a6858be0826d0836b6e4e0bcaa8ecaa32fab1f9b5398b82a8c51679cf"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:f427c79a6858be0826d0836b6e4e0bcaa8ecaa32fab1f9b5398b82a8c51679cf"
+      ],
+      "name": "yeast-mitochondrion"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:71ad47b0d78164eb935591b3b60163f0b7e0c6048eea462bc5d1852c21ad3cbe"
+}

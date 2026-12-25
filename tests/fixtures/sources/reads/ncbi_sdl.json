@@ -1,0 +1,22 @@
+{
+  "result": [
+    {
+      "bundle": "SRR914",
+      "status": 200,
+      "files": [
+        {
+          "type": "sra", "name": "SRR914.sra", "accession": "SRR914", "size": 90,
+          "md5": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "locations": [
+            {"link": "https://sra.example.org/paid/SRR914.sra", "payRequired": true},
+            {"link": "https://sra.example.org/SRR914.sra?X-Amz-Signature=runtime-only"}
+          ]
+        },
+        {
+          "type": "sra", "name": "SRR914", "accession": "SRR914", "size": 75, "noqual": true,
+          "locations": [{"link": "https://sra.example.org/lite/SRR914"}]
+        }
+      ]
+    }
+  ]
+}

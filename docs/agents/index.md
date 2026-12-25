@@ -1,0 +1,14 @@
+# Reusable instructions for a coding agent
+
+Copy the instructions below into the project's agent guidance, or give this page to Codex, Claude Code, or another agent. The workflow uses the same local CLI and JSON contract as human use.
+
+1. Discover the intended project root and read `mona status --json`. Query `mona pending --json` if a Pending record exists. For externally supplied data definitions, take the explicit Snapshot and target as inputs.
+2. Run `mona plan --json` for the intended operation and scope before acquisition. Inspect the transfer, additional storage, temporary storage, unresolved items, and diagnostics. Use `--details` and `details.next_cursor` for read-only queries and previews. For a large or mutating operation you will want to inspect later, save the complete result with `--save-report FILE` and page through it with `mona report FILE` without rerunning the operation.
+3. Prefer verified existing Content in the workspace, cache, registered paths, or shared pools. Reuse mona acquisition and resume commands instead of writing a download script for each archive. Apply explicit user-approved scope and resource limits. Keep unknown amounts as unknown.
+4. Ask the user before changing pinned Content or choosing a new cohort. Never decide biological sample groups, replicate aggregation, or mating from guessed filenames. Preserve user-specified relationships and inspect evidence with `mona list --table binding_edges --json`.
+5. Respect `release`. Do not explicitly restore a released input or alter removal targets without the user's instruction. Keep user files and project state intact during retries.
+6. Parse one `mona.cli/1` object per operation and inspect both exit code and `status`. A `partial`, `unresolved`, or `unknown` result requires follow-up. A successful preview can still have incomplete Snapshot or workspace state. Report nonzero outcomes and the relevant Logical Inputs or request keys. Read `summary.assessed` separately from unknown intended totals. Distinguish intentional releases from missing files, and distinguish planned changes from the committed delta. After exit 130, inspect the current state before resuming.
+7. Before analysis, check the intended membership and required Binding roles. Require a complete Snapshot for that scope and verify the exact placements. Build workflow inputs from the normalized JSON or TSV tables using Logical Input IDs. Preserve unknown, incomplete, and inapplicable fields as distinct states.
+8. Capture the actual analysis inputs with `mona capture ANALYSIS.mona.json` and record the workflow revision and software environment. Keep portable definitions and private or machine-local material separate. Require anonymous `verify-public` evidence before claiming a Snapshot is publicly restorable.
+
+See the [CLI reference](../reference/cli.md), [JSON and diagnostics](../reference/json.md), and [analysis input guide](../guides/analysis-inputs.md).

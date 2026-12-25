@@ -1,0 +1,109 @@
+{
+  "bindings": [
+    {
+      "children": [
+        {
+          "ref": "mona.logical-input/1:sha256:139fdb73be304896c3f9d8c42867d9f742edb6d3ef0d7993cc4c06ca2c567571",
+          "role": "annotation"
+        },
+        {
+          "ref": "mona.logical-input/1:sha256:75835eaebb6bd6950d898ab3fec2a6f02820c4bb8df47a5c35a8f03011df19ed",
+          "role": "genome"
+        }
+      ],
+      "id": "yeast-mitochondrial-reference",
+      "kind": "ReferenceSet"
+    }
+  ],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:cd54dc90c2f78942a0779400d7cdd4f1ad28234f7dc04bd8dc917ea797020dbf",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "426a74d945f38acabb636dc5126a91ef24ff5505697449bc13f20e18655dce43",
+        "size": 75497
+      },
+      "id": "mona.logical-input/1:sha256:139fdb73be304896c3f9d8c42867d9f742edb6d3ef0d7993cc4c06ca2c567571",
+      "path": "reference/NC_001224.1.gff3",
+      "role": "annotation",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "426a74d945f38acabb636dc5126a91ef24ff5505697449bc13f20e18655dce43"
+          },
+          "metadata": {
+            "file_format": "gff3",
+            "organism": "Saccharomyces cerevisiae S288C",
+            "version": "NC_001224.1"
+          },
+          "provider": "url",
+          "url": "https://www.ncbi.nlm.nih.gov/sviewer/viewer.fcgi?id=NC_001224.1&db=nuccore&report=gff3&retmode=txt"
+        }
+      ]
+    },
+    {
+      "content": {
+        "sha256": "d8aff8012ac7b6872d3a9dfe3ecc36944d6af9de9ac8fff7a24d01d571586bab",
+        "size": 87081
+      },
+      "id": "mona.logical-input/1:sha256:75835eaebb6bd6950d898ab3fec2a6f02820c4bb8df47a5c35a8f03011df19ed",
+      "path": "reference/NC_001224.1.fasta",
+      "role": "genome",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "d8aff8012ac7b6872d3a9dfe3ecc36944d6af9de9ac8fff7a24d01d571586bab"
+          },
+          "metadata": {
+            "file_format": "fasta",
+            "organism": "Saccharomyces cerevisiae S288C",
+            "version": "NC_001224.1"
+          },
+          "provider": "url",
+          "url": "https://www.ncbi.nlm.nih.gov/sviewer/viewer.fcgi?id=NC_001224.1&db=nuccore&report=fasta&retmode=txt"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:6ec5107de20bb0b6c4d6c86cdcb14dbf75046bbd7915eb424a09af3b0eb885bb",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.1534/g3.113.008995",
+        "title": "The reference genome sequence of Saccharomyces cerevisiae: then and now (Engel et al., 2014, PMID 24374639)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/24374639/"
+      }
+    ],
+    "description": "NCBI FASTA and matching GFF3 for the S288C mitochondrial chromosome, linked as a mitochondrial ReferenceSet.",
+    "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+    "title": "Budding yeast mitochondrial sequence and annotation"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:ac01b4108c7d291ee08abd6eb83c97687e55d37654925df267c1ac3f68ba5b2f",
+      "key": "annotation",
+      "members": [
+        "mona.logical-input/1:sha256:139fdb73be304896c3f9d8c42867d9f742edb6d3ef0d7993cc4c06ca2c567571"
+      ]
+    },
+    {
+      "fingerprint": "request:sha256:25407ce1cf4cd95ec8ab4b93948cc81c551c39d20cb1bfcc96d0b1bad1228c5a",
+      "key": "genome",
+      "members": [
+        "mona.logical-input/1:sha256:75835eaebb6bd6950d898ab3fec2a6f02820c4bb8df47a5c35a8f03011df19ed"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:139fdb73be304896c3f9d8c42867d9f742edb6d3ef0d7993cc4c06ca2c567571",
+        "mona.logical-input/1:sha256:75835eaebb6bd6950d898ab3fec2a6f02820c4bb8df47a5c35a8f03011df19ed"
+      ],
+      "name": "yeast-mitochondrial-reference"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:b7bdedca5d3929bfb51121f956a90c2563c67e80a891578dd3b3734900928795"
+}

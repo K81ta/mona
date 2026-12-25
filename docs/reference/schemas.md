@@ -1,292 +1,86 @@
-# Project file schemas
+# Project schemas and identity
 
-`mona` persists project metadata in two versioned files at the project root: `mona.toml` (declared input recipes) and `mona.lock` (measured byte sizes and SHA-256 digests). Both files strictly require **format 6**.
+The product version printed by `mona --version` is independent of the schema identifier in each file. Commit Intent and deliberately saved Snapshots as appropriate for the study. Treat Pending records as portable acquisition checkpoints and `.mona/` as machine-specific state.
 
-## Complete format-6 example
+## Intent (`mona.toml`)
 
-```toml title="mona.toml"
-version = 6
+```toml
+schema = "mona.intent/1"
 
-[[input]]
-out = "refs/mt.fa.gz"
-source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38.p14", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
+[[requests]]
+key = "mitochondria"
+provider = "url"
+url = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chrM.fa.gz"
+output = "reference/chrM.fa.gz"
+expected_checksums = { sha256 = "4f7735feca8d21054553df68ce6bdca8f188dbcc5f4fba9a5778393be6446581" }
+
+[[selections]]
+name = "tutorial"
+members = ["request:mitochondria"]
 ```
 
-```json title="mona.lock"
-{
-  "lock_version": 6,
-  "files": {
-    "refs/mt.fa.gz": {
-      "size_bytes": 5400,
-      "sha256": "f446a3d571e05d3ded44bf1d6c630fdced5e584c6651cf31f62fd4e13cbd1574"
-    }
-  }
-}
-```
+| Fields | Meaning |
+| --- | --- |
+| `key`, `provider` | Required unique request key and normalized provider name. Reuse a request key when deliberately revising the same declared input. |
+| `accession`, `distribution`, `release`, `assembly` | Provider-specific archive coordinates or selectors. |
+| `members`, `runs`, `samples`, `include`, `exclude` | String arrays for exact members, Runs, sample identifiers, and glob filters. Archive selectors use their provider's known namespaces. |
+| `url`, `path` | A portable URL for URL requests, a project-relative path for local requests, or one of the two for an imported Snapshot request. |
+| `placement`, `output` | Relative directory prefix or single-file destination, respectively. |
+| `expected_checksums` | Expected digests, keyed by `md5`, `sha1`, `sha256`, or `sha512`. Evidence until measured. |
+| `snapshot_id`, `snapshot_selections`, `git_ref`, `git_path` | Provenance and selection for Snapshot requests. Git request fields require a URL. |
 
-??? example "Empty project files (`mona init` / empty `mona sync`)"
+Intent also permits `[[bindings]]` with `id`, `kind`, optional `sample_key` or `label`, and `children = [{role = "...", ref = "..."}]`. A Selection has `name` and `members`. A relationship reference can name an existing input or Binding ID where valid, or use `request:KEY` or `request:KEY#MEMBER` for unresolved request references. Empty collection fields may be omitted. `pending_id` and `pending_record_id` appear together when acquisition is in progress.
 
-    ```toml title="mona.toml"
-    version = 6
-    input = []
-    ```
+## Snapshot (`*.mona.json`)
 
-    ```json title="mona.lock"
-    {
-      "lock_version": 6,
-      "files": {}
-    }
-    ```
+The required top-level keys are `schema` (`mona.snapshot/1`), `canonicalization` (`mona-jcs-v1`), `snapshot_id`, `dataset_id`, `intent_fingerprint`, `inputs`, `requests`, `selections`, `bindings`, `metadata`, and `imports`. Empty lists and an empty metadata object are valid where there are no entries.
 
----
+- `inputs[]` has `id`, `path`, `role`, a nonempty `sources[]`, and a `content` object with `sha256` and integer `size`. SHA-256 is lower-case hex. Size is the raw file size in bytes. Input roles are `file`, `R1`, `R2`, `unpaired`, `single`, `read`, `technical`, `unknown`, `genome`, `annotation`, `auxiliary`, `index`, `transcriptome`, and `dictionary`.
+- A Source has `provider`. `local` declares separately provided Content and uses that field alone. `url` has a portable `url`. Other Sources carry exact `accession`, `distribution`, and `member`, and may include a portable `url`. Allowed evidence fields are `checksums`, `bsd_checksum` (object with `checksum` and `blocks`), `geo_samples`, `geo_series_accessions`, and `metadata`.
+- Source `metadata` accepts `archive_sample`, `assembly`, `assembly_accession`, `bioproject`, `biosample`, `concept_accession`, `experiment`, `file_format`, `geo_sample`, `geo_series`, `library_layout`, `organism`, `pair_basis`, `pair_key`, `read_role`, `read_role_basis`, `release`, `run`, `title`, and `version`. Read role and pair basis can report `archive`, `filename`, or `unknown`. `pair_basis` and `pair_key` appear together for mates. Library layout choices are `single_end`, `paired_end`, and `unknown`.
+- `requests[]` records the `key`, request `fingerprint`, and resolved `members` (input IDs). Across requests the members cover exactly the input IDs. A request resolution can also record `layout`, with `paths` mapping member input IDs to their adopted provider-relative paths before applying the declared prefix or output. The `placement` and `output` fields can be null and are mutually exclusive when set. Project Snapshots use this evidence to preserve membership across layout edits. Publication omits the internal `layout` field. `selections[]` consists of `name` and member input IDs. `bindings[]` records `id`, `kind`, optional `sample_key`/ `label`, and child `{role, ref}` pairs.
+- Snapshot `metadata` permits optional `title`, `description`, `license_url`, and `citations` (each has `title` and optional `doi` or `url`). `imports[]` records `snapshot_id`, optional `url` and `commit`, and member entries with `source_input_id`, `target_input_id`, and field `fingerprints`. Those field keys can include `content`, `sources`, `path`, `role`, `selections`, and `bindings`.
 
-## `mona.toml` schema
+Paths use portable slash-separated components within a project. Avoid empty, dot, and parent components, reserved metadata paths, drive letters, case or Unicode aliases, and overlapping file and directory placements. Sources cannot carry credentials, loopback URLs, or private local absolute paths. Omit absent optional Source fields. The reader validates the definition and recomputes both IDs. Use `--expected-snapshot-id` with an ID you received separately to require a particular definition. Create a new Snapshot through the CLI to make an intentional change.
 
-`mona.toml` is a UTF-8 TOML document. Unknown keys at any level are rejected as schema errors (exit `2`).
+### Binding structure
 
-### Top-level fields
+Every input or Binding has at most one parent Binding. Cycles, duplicate edges, missing children, and conflicting leaf roles are invalid. Named Selections can reuse the same member across multiple Selections.
 
-| Key | Type | Required | Description |
-| --- | --- | --- | --- |
-| `version` | integer | Yes | Must be integer `6` (not a string or float). |
-| `input` | array of tables | Yes | List of `[[input]]` declarations. Must be `input = []` when empty. |
+| Kind | Child roles and requirements |
+| --- | --- |
+| `Sample` | `run` edges to Runs. Only this kind accepts `sample_key`. |
+| `Run` | `pair` to a Pair or PartialPair, `unpaired` to an Unpaired group, `technical` to a TechnicalRead, or `file` to a Logical Input. |
+| `Pair` | Exactly one `R1` and one `R2` Logical Input. |
+| `PartialPair` | Exactly one `R1` or `R2` Logical Input. |
+| `Unpaired` | One `read` Logical Input. |
+| `TechnicalRead` | Logical Inputs in the `technical` or `index` roles. |
+| `ReferenceSet` | Exactly one `genome`, with optional `annotation`, `auxiliary`, `index`, `transcriptome`, and `dictionary`. A PartialReferenceSet can have zero or one `genome`. |
+| `GenericGroup`, `OrderedGroup` | `member` edges to Bindings or Logical Inputs. Only OrderedGroup preserves listed order as part of Dataset identity. |
 
-### `[[input]]` entry fields
+Projection onto a subset retains surviving Binding structure and represents incomplete pairs and reference sets with the partial kinds. Check that required analysis roles remain after filtering.
 
-Each element of `input` represents one file that the analysis opens at `out`:
+## Pending record (`mona.pending.json`)
 
-| Key | Type | Required | Description |
-| --- | --- | --- | --- |
-| `out` | string | Yes | Unique, safe project-relative destination path including filename (see [Path rules](#path-rules)). |
-| `source` | table | Yes | Concrete acquisition recipe validated by [`source.kind`](#source-schemas). |
+A `mona.pending/1` record has `canonicalization = mona-jcs-v1` and the same data keys as a Snapshot. It carries `pending_id`, `record_id`, and `base_snapshot_id` (possibly null) in place of Snapshot and Dataset IDs. At least one input in this format lacks a Content pin and omits `content`. Optional `adopted_sizes` maps input IDs to known byte sizes at adoption. mona preserves these sizes during resume and rejects contradictory evidence. The scope ID identifies the adopted target, including known sizes, without Content pins. The record ID covers the evolving pins. mona checks both identifiers, the matching Intent, and the base Snapshot. Once all inputs have pins, the record is promoted to a complete Snapshot.
 
----
+## Workspace state (`.mona/workspace.json`)
 
-## `source` schemas
+Local `mona.state/1` contains `schema`, `snapshot_id`, and `entries`. An entry has `input_id`, `path`, `availability` (`available`, `missing`, `conflict`, `unknown`), `verification` (`verified`, `mismatch`, `not_checked`, `unknown`), `ownership` (`unknown`, `user`, `mona`), and `released`. Optional fields include `placement` and `file_identity` (`device`, `inode`, `size`, `mtime_ns`, and `ctime_ns` as decimal strings). Preserve local journal files while recovering interrupted operations. Rebuild lost state with `mona rebuild ... --verify`. Previous ownership requires its original evidence.
 
-Every `source` table requires `kind`, which must be `"local"`, `"url"`, `"reads"`, `"reference"`, or `"zenodo"`. Unknown keys, missing required fields, and search/display metadata (such as queries, labels, or resolved mirror URLs) are rejected.
+## Normalization and identifiers
 
-### `kind = "local"`
+mona uses strict UTF-8 JSON and RFC 8785 canonical serialization for identity calculations, with `mona-jcs-v1` rules that normalize typed collections first. Object properties sort by UTF-16 code units. Canonical serialization removes insignificant whitespace, uses JSON string escaping, and requires finite numbers representable under the contract. Contract counts and sizes are integers from 0 through `2^53 - 1`. Duplicate object keys are invalid. The readable presentation of a Snapshot can differ from the bytes used for its identity.
 
-Declares a file supplied independently by the researcher at `out`.
+For domain-separated hashes, the text ID is `DOMAIN:sha256:HEX` where `HEX` is SHA-256 of the canonical array `[DOMAIN, payload]`.
 
-| Key | Type | Required | Constraints |
-| --- | --- | --- | --- |
-| `kind` | string | Yes | Must be `"local"`. No other keys are allowed. |
+| Value | Identity calculation |
+| --- | --- |
+| Content | The SHA-256 of unchanged file bytes gives `sha256:HEX`. Verify the measured size as well. |
+| Logical Input | Initially use domain `mona.logical-input/1` with `[request key, occurrence key or null, source coordinates]`. Use provider, accession, distribution, and member for archive Sources. Use provider and URL for `url`. Use `["local", path or null]` for local Sources, choosing null when an occurrence key distinguishes the input. After adoption, retain the ID for a proven continuation. Treat ambiguous identity as an error. |
+| Request and Intent | Hash normalized request fields under `request`. Hash the typed Intent projection under `intent`, excluding Pending identifiers, TOML comments, whitespace, and ordering of set-like fields. |
+| Dataset | Hash leaf payloads `[Content ID, effective role]` under `mona.dataset.leaf/1`. Hash Binding payloads `[kind, sample key or null, [[child role, child hash], ...]]` under `mona.dataset.binding/1`. Sort unordered children by role and hash. Hash the sorted root hash multiset under `mona.dataset/1`. Include repeated occurrences. |
+| Snapshot | Hash the normalized object under `snapshot`, including Dataset ID and all Snapshot fields except `snapshot_id`. Sort keyed arrays by identifier and set-like arrays deterministically. Whitespace and property ordering do not affect the ID. |
+| Pending | Hash the normalized Pending payload without ID fields or Content pins under `pending`. Hash the record, including `pending_id` and its Content pins but excluding `record_id`, under `pending-record`. |
 
-```toml title="mona.toml"
-version = 6
-
-[[input]]
-out = "fastq/sample_R1.fastq.gz"
-source = { kind = "local" }
-```
-
-### `kind = "url"`
-
-Declares one file retrieved from a shareable HTTP, HTTPS, or FTP URL.
-
-| Key | Type | Required | Constraints |
-| --- | --- | --- | --- |
-| `kind` | string | Yes | Must be `"url"`. |
-| `url` | string | Yes | Public HTTP, HTTPS, or FTP URL passing [shareable URL rules](#shareable-url-rules). |
-| `checksum` | string | No | Expected transfer digest: `md5:<32 hex>` or `sha256:<64 hex>`, normalized to lowercase. |
-
-```toml title="mona.toml"
-version = 6
-
-[[input]]
-out = "refs/hg38.chrom.sizes"
-source = { kind = "url", url = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes", checksum = "md5:c42e9f75fff906c6a7143cb2fac86602" }
-```
-
-### `kind = "reads"`
-
-Declares one member file from a public sequencing run at ENA or NCBI. Paired mates and extra files each use their own `[[input]]` entry.
-
-| Key | Type | Required | Constraints |
-| --- | --- | --- | --- |
-| `kind` | string | Yes | Must be `"reads"`. |
-| `archive` | string | Yes | `"ena"` or `"ncbi"`. |
-| `run` | string | Yes | Run accession matching `^[SED]RR[0-9]+$`. |
-| `distribution` | string | Yes | ENA: `"ena_fastq"`, `"submitted"`, or `"sra"`. NCBI: `"submitted"` or `"sra"`. |
-| `member` | string | Yes | Exact safe relative filename within the run's distribution. |
-
-```toml title="mona.toml"
-version = 6
-
-[[input]]
-out = "fastq/sample_R1.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_1.fastq.gz" }
-
-[[input]]
-out = "fastq/sample_R2.fastq.gz"
-source = { kind = "reads", archive = "ena", run = "SRR1039508", distribution = "ena_fastq", member = "SRR1039508_2.fastq.gz" }
-```
-
-### `kind = "reference"`
-
-Declares one member file from a versioned reference distribution (`"gencode"`, `"ensembl"`, `"ncbi_refseq"`, or `"ncbi_genbank"`). Only `kind = "url"` accepts `url`, and only `kind = "reads"` accepts `distribution`.
-
-=== "`gencode`"
-
-    | Key | Type | Required | Constraints |
-    | --- | --- | --- | --- |
-    | `kind` | string | Yes | `"reference"` |
-    | `provider` | string | Yes | `"gencode"` |
-    | `release` | string | Yes | Matches `^[Mm]?[0-9]+[A-Za-z]?$`; normalized to uppercase first character and lowercase remainder (for example, `"46"`, `"M36"`, `"M35a"`). |
-    | `member` | string | Yes | Safe relative member path within the GENCODE release directory. |
-
-    ```toml title="mona.toml"
-    version = 6
-
-    [[input]]
-    out = "refs/annotation.gtf.gz"
-    source = { kind = "reference", provider = "gencode", release = "46", member = "gencode.v46.annotation.gtf.gz" }
-    ```
-
-=== "`ensembl` (numbered)"
-
-    | Key | Type | Required | Constraints |
-    | --- | --- | --- | --- |
-    | `kind` | string | Yes | `"reference"` |
-    | `provider` | string | Yes | `"ensembl"` |
-    | `release` | string | Yes | Numeric release string matching `^[0-9]+$`. |
-    | `species` | string | Yes | Ensembl species key matching `^[A-Za-z0-9_]+$`. |
-    | `assembly` | string | Yes | Non-empty assembly identifier (for example, `"GRCh38"`). |
-    | `member` | string | Yes | Safe relative member path beneath the release directory. |
-
-    ```toml title="mona.toml"
-    version = 6
-
-    [[input]]
-    out = "refs/mt.fa.gz"
-    source = { kind = "reference", provider = "ensembl", release = "116", species = "homo_sapiens", assembly = "GRCh38.p14", member = "fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.MT.fa.gz" }
-    ```
-
-=== "`ensembl` (integrated)"
-
-    For Ensembl integrated calendar releases (for example, `"2025-07"`), `release` uses `YYYY-MM` form and selects an assembly build by accession and annotation provider.
-
-    | Key | Type | Required | Constraints |
-    | --- | --- | --- | --- |
-    | `kind` | string | Yes | `"reference"` |
-    | `provider` | string | Yes | `"ensembl"` |
-    | `release` | string | Yes | Calendar release matching `^[0-9]{4}-(?:0[1-9]|1[0-2])$` (`YYYY-MM`). |
-    | `assembly` | string | Yes | Versioned assembly accession matching `^GC[AF]_[0-9]{9}\.[1-9][0-9]*$`. |
-    | `annotation_provider` | string | Yes | Single safe path component (no `/`). |
-    | `build` | string | Yes | Integrated build matching `^[0-9]{4}_(?:0[1-9]|1[0-2])$` (`YYYY_MM`). |
-    | `member` | string | Yes | Safe relative member path within the integrated build. |
-
-    ```toml title="mona.toml"
-    version = 6
-
-    [[input]]
-    out = "refs/genes.gtf.bgz"
-    source = { kind = "reference", provider = "ensembl", release = "2025-07", assembly = "GCA_000001405.29", annotation_provider = "ensembl", build = "2025_07", member = "geneset/genes.gtf.bgz" }
-    ```
-
-=== "`ncbi_refseq` / `ncbi_genbank`"
-
-    | Key | Type | Required | Constraints |
-    | --- | --- | --- | --- |
-    | `kind` | string | Yes | `"reference"` |
-    | `provider` | string | Yes | `"ncbi_refseq"` or `"ncbi_genbank"` |
-    | `assembly` | string | Yes | Versioned accession: `^GCF_[0-9]{9}\.[1-9][0-9]*$` for `ncbi_refseq`; `^GCA_[0-9]{9}\.[1-9][0-9]*$` for `ncbi_genbank`. |
-    | `annotation` | string | No | RefSeq annotation release identifier when selecting a specific annotation distribution. |
-    | `member` | string | Yes | Safe relative member path within the assembly distribution. |
-
-    ```toml title="mona.toml"
-    version = 6
-
-    [[input]]
-    out = "refs/cattle.gtf.gz"
-    source = { kind = "reference", provider = "ncbi_refseq", assembly = "GCF_002263795.3", annotation = "GCF_002263795.3-RS_2024_12", member = "GCF_002263795.3_ARS-UCD2.0_genomic.gtf.gz" }
-    ```
-
-### `kind = "zenodo"`
-
-Declares one file from a specific published Zenodo record version. `mona add` resolves a `zenodo:` concept DOI to a version-specific record ID before writing the declaration.
-
-| Key | Type | Required | Constraints |
-| --- | --- | --- | --- |
-| `kind` | string | Yes | Must be `"zenodo"`. |
-| `record` | string | Yes | Version-specific record ID matching `^[1-9][0-9]*$`. |
-| `member` | string | Yes | Exact safe relative file key in the record, including any spaces or percent signs. |
-
-```toml title="mona.toml"
-version = 6
-
-[[input]]
-out = "data/example.tsv"
-source = { kind = "zenodo", record = "1256592", member = "example.tsv" }
-```
-
----
-
-## `mona.lock` schema
-
-`mona.lock` is a UTF-8 JSON document. Duplicate object keys and non-standard JSON constants (`NaN`, `Infinity`, `-Infinity`) are rejected as schema errors (exit `2`).
-
-### Top-level fields
-
-| Key | Type | Required | Description |
-| --- | --- | --- | --- |
-| `lock_version` | integer | Yes | Must be integer `6` (not a string or float). |
-| `files` | object | Yes | Map from each locked `out` path to its record object (`{}` when empty). |
-
-### Record fields (`files[out]`)
-
-Each record in `files` contains exactly these two keys. A `source` key or any other unknown key is a schema error (exit `2`).
-
-| Key | Type | Required | Constraints |
-| --- | --- | --- | --- |
-| `size_bytes` | integer | Yes | Nonnegative integer (`>= 0`; booleans rejected). |
-| `sha256` | string | Yes | 64 lowercase hexadecimal digits (`^[0-9a-f]{64}$`), without a `sha256:` prefix. |
-
-### Deterministic serialization
-
-`mona sync` serializes `mona.lock` deterministically so reordering identical declarations in `mona.toml` produces identical lock bytes:
-
-- Records in `files` are sorted lexicographically by `out`.
-- Record keys follow the fixed order `size_bytes`, `sha256`.
-- JSON is formatted with 2-space indentation, `ensure_ascii=False`, `allow_nan=False`, and a single trailing newline.
-- Timestamps, host metadata, machine paths, and transient archive mirror URLs are excluded.
-
----
-
-## Validation and compatibility rules
-
-### Path rules
-
-Both `out` (in `mona.toml` and `mona.lock`) and `source.member` must satisfy all of the following rules:
-
-- Non-empty UTF-8 string containing non-whitespace characters, with no control characters (`U+0000`–`U+001F`, `U+007F`) and no UTF-16 surrogates (`U+D800`–`U+DFFF`).
-- Forward slashes (`/`) only; backslashes (`\`) are rejected.
-- No empty segments (no leading `/`, trailing `/`, or `//`), no `.` or `..` segments, and no colons (`:`).
-- No path segment may contain `<`, `>`, `"`, `|`, `?`, or `*`, end with `.` or space, or have a stem (before the first `.`, with trailing spaces stripped, case-insensitive) matching a Windows/DOS reserved device name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9`, `COM¹`, `COM²`, `COM³`, `LPT1`–`LPT9`, `LPT¹`, `LPT²`, or `LPT³`.
-
-### Project confinement and reserved paths
-
-Destination paths (`out`) are additionally checked against the project root and other entries:
-
-- **Confinement**: When resolved (including symlinks), `out` must stay strictly inside the project root; it cannot equal or escape the project directory, and symlink loops are rejected.
-- **Reserved names**: `out` cannot use `mona.toml`, `mona.lock`, `.mona.toml.*`, or `.mona.lock.*` at the project root (case-insensitive), or contain any path component starting with `.mona-stage-`.
-- **Collisions**: Within `mona.toml`, within `mona.lock`, and across carried + newly selected entries during `mona sync OUT ...`, no two `out` paths may be duplicates or ancestor-descendant paths under `os.path.normcase` (both lexically and after symlink resolution).
-
-### Shareable URL rules
-
-`source.url` (for `kind = "url"`) must be a public, unauthenticated URL:
-
-- Scheme must be `http`, `https`, or `ftp`, with a non-empty hostname and non-zero port.
-- Cannot contain userinfo (`user@` or `user:pass@`), URL fragments (`#...`), whitespace, control characters, or backslashes.
-- Query parameter keys (split on `&` or `;`, case-insensitive with `-` normalized to `_`) cannot match credential or signature keys (`access_key`, `access_token`, `accesskey`, `accesstoken`, `apikey`, `api_key`, `auth`, `authorization`, `awsaccesskeyid`, `client_secret`, `credential`, `credentials`, `expires`, `googleaccessid`, `jwt`, `key_pair_id`, `oauth_token`, `password`, `policy`, `refresh_token`, `sas`, `security_token`, `sig`, `signature`, `token`) or start with `x_amz_`, `x_goog_`, or `x_ms_`.
-- NCBI Sequence Data Locator transfer links under `locate.ncbi.nlm.nih.gov/sdlr/` are temporary. Declare the sequencing run with `mona add reads:<RUN>`.
-
-### Checksum normalization
-
-`source.checksum` (optional on `kind = "url"`) must match `^(?:md5:[0-9a-fA-F]{32}|sha256:[0-9a-fA-F]{64})$` and is normalized to lowercase during registration and manifest parsing.
-
-### Format compatibility
-
-Format 6 (`version = 6` in `mona.toml`, `"lock_version": 6` in `mona.lock`) is strictly required. When reading either file, `mona` validates the version field and full schema and rejects format 5 and earlier with exit `2`.
+Renamed paths, another Source, or changed descriptive metadata can change the Snapshot ID while preserving the Dataset ID. Changing an input's bytes, multiplicity, effective role, Binding topology, or Sample key changes the Dataset ID. There is no decompression or biological equivalence step.

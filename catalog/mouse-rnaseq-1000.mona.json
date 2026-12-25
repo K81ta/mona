@@ -1,0 +1,80 @@
+{
+  "bindings": [
+    {
+      "children": [
+        {
+          "ref": "mona.logical-input/1:sha256:32effa34becefe577b285bab0a1fb31c54f1af12d68f664f6c9dae285cef5a37",
+          "role": "read"
+        }
+      ],
+      "id": "mouse-rnaseq-1000",
+      "kind": "Unpaired"
+    }
+  ],
+  "canonicalization": "mona-jcs-v1",
+  "dataset_id": "mona.dataset/1:sha256:8d14c081388a9715207732fbbc77bc7ed9e31d56f18a8ec00c2bf08bcf140fb1",
+  "imports": [],
+  "inputs": [
+    {
+      "content": {
+        "sha256": "1248bdc585f76f6a488ca312ca253df351ab2da6cd368ff3baa376b8548edee0",
+        "size": 86918
+      },
+      "id": "mona.logical-input/1:sha256:32effa34becefe577b285bab0a1fb31c54f1af12d68f664f6c9dae285cef5a37",
+      "path": "reads/SRR1552444.fastq.gz",
+      "role": "single",
+      "sources": [
+        {
+          "checksums": {
+            "sha256": "1248bdc585f76f6a488ca312ca253df351ab2da6cd368ff3baa376b8548edee0"
+          },
+          "metadata": {
+            "file_format": "fastq.gz",
+            "library_layout": "single_end",
+            "organism": "Mus musculus",
+            "run": "SRR1552444",
+            "version": "Zenodo 4249555"
+          },
+          "provider": "url",
+          "url": "https://zenodo.org/records/4249555/files/SRR1552444.fastq.gz"
+        }
+      ]
+    }
+  ],
+  "intent_fingerprint": "intent:sha256:77e388cfa980d06a7d34ed75cb231567f288249001c8d3c3366a4b1853432f0f",
+  "metadata": {
+    "citations": [
+      {
+        "doi": "10.5281/zenodo.4249555",
+        "title": "Raw mouse mammary RNA-Seq data (fastq), Helena Rasche",
+        "url": "https://zenodo.org/records/4249555"
+      },
+      {
+        "title": "EGF-mediated induction of Mcl-1 at the switch to lactation is essential for alveolar cell survival (Fu et al., 2015, PMID 25730472)",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/25730472/"
+      }
+    ],
+    "description": "One thousand public single-end RNA-seq reads from SRR1552444 distributed by the Galaxy Training Network.",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "title": "Mouse mammary RNA-seq teaching subset"
+  },
+  "requests": [
+    {
+      "fingerprint": "request:sha256:d07cd7d84a90a9f2f6f5533fcccc03a13cfa488b16c4a726e4a0f2cdc88481c5",
+      "key": "reads",
+      "members": [
+        "mona.logical-input/1:sha256:32effa34becefe577b285bab0a1fb31c54f1af12d68f664f6c9dae285cef5a37"
+      ]
+    }
+  ],
+  "schema": "mona.snapshot/1",
+  "selections": [
+    {
+      "members": [
+        "mona.logical-input/1:sha256:32effa34becefe577b285bab0a1fb31c54f1af12d68f664f6c9dae285cef5a37"
+      ],
+      "name": "mouse-rnaseq-1000"
+    }
+  ],
+  "snapshot_id": "snapshot:sha256:e14b34fd1d70da3973ceda2f3d0445cccdd0a3db4029060d8b5d73fde58ebfc3"
+}

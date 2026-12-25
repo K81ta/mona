@@ -1,0 +1,33 @@
+{
+  "runs": [
+    {
+      "metadata": {
+        "run_accession": "ERR101", "experiment_accession": "ERX201", "sample_accession": "ERS301",
+        "secondary_sample_accession": "SAMEA501", "study_accession": "ERP401",
+        "secondary_study_accession": "PRJEB601", "library_layout": "PAIRED"
+      },
+      "fastq": {
+        "ERR101_1.fastq.gz": "@spot-one/1\nACGT\n+\nIIII\n",
+        "ERR101_2.fastq.gz": "@spot-one/2\nGCTA\n+\nIIII\n",
+        "ERR101.fastq.gz": "@orphan-spot\nTATC\n+\nIIII\n"
+      },
+      "submitted": {
+        "ERR101_1.fastq.gz": "@original-read-title\nACGT\n+\nIIII\n",
+        "lab-alpha_R1.fastq.gz": "@alpha\nATGC\n+\nIIII\n",
+        "lab-beta_R2.fastq.gz": "@beta\nATCG\n+\nIIII\n"
+      }
+    },
+    {
+      "metadata": {
+        "run_accession": "ERR102", "experiment_accession": "ERX202", "sample_accession": "ERS302",
+        "secondary_sample_accession": "SAMEA502", "study_accession": "ERP402",
+        "secondary_study_accession": "PRJEB602", "library_layout": "SINGLE"
+      },
+      "fastq": {"ERR102.fastq.gz": "@single-spot\nATCG\n+\nIIII\n"}
+    }
+  ],
+  "gencode": {
+    "46": {"GRCh38.primary_assembly.genome.fa.gz": ">chr1\nATCG\n"},
+    "43": {"gencode.v43.annotation.gtf.gz": "chr1\tGENCODE\tgene\t1\t4\t.\t+\t.\tgene_id \"G1\";\n"}
+  }
+}
