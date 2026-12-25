@@ -10,9 +10,9 @@ on:
         type: string
         default: ''
     outputs:
-      commit:
-        description: Commit verified by the workflow
-        value: ${{ jobs.lint.outputs.commit }}
+      revision:
+        description: Revision verified by the workflow
+        value: ${{ jobs.lint.outputs.revision }}
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     outputs:
-      commit: ${{ steps.revision.outputs.commit }}
+      revision: ${{ steps.revision.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,8 +34,8 @@ jobs:
       - run: ruff check src tests
       - id: revision
         run: |
-          commit=$(git rev-parse --verify HEAD^{commit})
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          revision=$(git rev-parse --verify HEAD^{commit})
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
 
   docs:
     runs-on: ubuntu-latest

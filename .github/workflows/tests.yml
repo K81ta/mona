@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Require the tag to still identify the verified commit
         env:
-          VERIFIED_COMMIT: ${{ needs.verify.outputs.commit }}
+          VERIFIED_COMMIT: ${{ needs.verify.outputs.revision }}
         run: |
           ref="refs/tags/$GITHUB_REF_NAME"
           refs=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}")

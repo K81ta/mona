@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlsplit
@@ -100,7 +101,7 @@ def mona_origin():
                 started.set()
                 assert resume.wait(10)
             offset = 0
-            validator = f'"fixture-{path}"'
+            validator = f'"fixture-{sha256(payload).hexdigest()}"'
             range_header = self.headers.get("Range")
             if range_header:
                 archive.range_calls.append((path, range_header))
