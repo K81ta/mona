@@ -1,6 +1,6 @@
-# mona 0.8.0 release notes (draft)
+# mona 0.8.0 release notes
 
-mona 0.8.0 pins the exact files a research workflow opens. Declare data in `mona.toml`, acquire and verify it with the CLI, and share a standalone Snapshot of the sources, paths, digests, and relationships. This draft has no release date.
+mona 0.8.0 pins the exact files a research workflow opens. Declare data in `mona.toml`, acquire and verify it with the CLI, and share a standalone Snapshot of the sources, paths, digests, and relationships.
 
 ## Acquisition and reproducibility
 

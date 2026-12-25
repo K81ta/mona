@@ -2,7 +2,7 @@
 
 ## Pin mona in a Pixi environment
 
-From an existing Pixi workspace, when the release is available:
+From an existing Pixi workspace:
 
 ```sh
 pixi add --pypi 'mona-biodata==0.8.0'

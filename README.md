@@ -8,7 +8,7 @@ Edit `mona.toml` (the **Intent**) as the study evolves. It describes the data yo
 
 ## Install and try it
 
-mona requires Python 3.11 or later. This guide describes mona 0.8.0. To try these commands before distribution, run `python -m pip install .` in the source checkout described by this README.
+mona requires Python 3.11 or later. Install mona 0.8.0 with `pip install mona-biodata==0.8.0`, `uv tool install mona-biodata==0.8.0`, or `pixi add --pypi 'mona-biodata==0.8.0'` (or run `python -m pip install .` from a source checkout).
 
 ```sh
 mona init

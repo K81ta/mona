@@ -4,7 +4,7 @@ Use the compressed UCSC hg38 mitochondrial FASTA to try a complete acquisition a
 
 ## Install
 
-For this source tree, run `python -m pip install .` from the checkout in your active Python environment. Once the corresponding distribution is available, use `pip install mona-biodata==0.8.0`, `uv tool install mona-biodata==0.8.0`, or [Pixi](../guides/workflows.md). Run `mona --version` to identify the executable you will use.
+Install mona 0.8.0 with `pip install mona-biodata==0.8.0`, `uv tool install mona-biodata==0.8.0`, or [Pixi](../guides/workflows.md) (or run `python -m pip install .` from a source checkout). Run `mona --version` to identify the executable you will use.
 
 ## Acquire and pin
 
